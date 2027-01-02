@@ -11,6 +11,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 export type CognitoIdentityProviderGroupKey = {
   UserPoolId: string;
@@ -43,11 +44,15 @@ export type CognitoIdentityProviderGroupSchema = {
   ReadResult: CognitoIdentityProviderGroupReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type CognitoIdentityProviderGroupDependencies = {
+  iAMRole: IAMRoleInstance;
+};
+
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
 // TODO: depend on aws/cognito-identity-provider/user-pool, which has no
 //   resource in the package yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 const cognitoIdentityProviderGroup =
   resource<CognitoIdentityProviderGroupSchema>({
     type: "aws/cognito-identity-provider/CognitoIdentityProviderGroup",
@@ -232,7 +237,11 @@ export const CognitoIdentityProviderGroup = cognitoIdentityProviderGroup
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<CognitoIdentityProviderGroupDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RoleArn: deps.iAMRole.output.Arn,
+  }));
 
 export type CognitoIdentityProviderGroupInstance = InstanceType<
   typeof CognitoIdentityProviderGroup

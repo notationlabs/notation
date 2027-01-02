@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/mediaconvert/queue",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": false,
+  "tags": false,
+  "waitForDelete": true,
+  "omitFields": ["ReservationPlanSettings"],
+  "fields": {
+    "ConcurrentJobs": {
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "Status": {
+      "required": true
+    },
+    "MaximumConcurrentFeeds": {
+      "rejectClear": "AWS does not document how to remove the limit of feeds. Set it to the value that you want instead."
+    }
+  }
+}

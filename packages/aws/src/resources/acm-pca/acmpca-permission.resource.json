@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/acm-pca/permission",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "CertificateAuthorityArn": {
+      "external": true
+    }
+  }
+}

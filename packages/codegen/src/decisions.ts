@@ -18,6 +18,7 @@ const field = z.strictObject({
   keyOnlyEvidence: text.optional(),
   replace: z.literal(true).optional(),
   membersEvidence: text.optional(),
+  urlEncoded: z.union([z.literal(false), text]).optional(),
 });
 
 // Keys are blueprint field paths. Both writers can derive keys, mutability,
@@ -52,6 +53,7 @@ export const decisions = z.strictObject({
   omitFields: z.array(text).default([]),
   secrets: z.record(text, z.boolean()).default({}),
   documents: z.record(text, text).default({}),
+  unordered: z.record(text, text).default({}),
   sendValues: z
     .array(
       z.strictObject({
@@ -88,7 +90,8 @@ export const decisions = z.strictObject({
   rejectReplacement: text.optional(),
   deletionRefused: text.optional(),
   completeList: text.optional(),
-  notFoundEvidence: text.optional(),
+  notFoundEvidence: z.union([text, z.literal(false)]).optional(),
+  parentCall: text.optional(),
   deletedWhenSet: text.optional(),
   deletedStates: z.record(text, z.array(text)).optional(),
   missingReasons: z.record(text, z.array(text)).optional(),

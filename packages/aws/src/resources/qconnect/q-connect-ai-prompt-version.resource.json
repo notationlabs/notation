@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/qconnect/ai-prompt-version",
+  "level": "untested",
+  "name": "QConnectAIPromptVersion",
+  "deletes": "snapshot of the AI prompt",
+  "waitStates": {
+    "status": ["CREATE_IN_PROGRESS"]
+  },
+  "waitForDelete": true,
+  "omitRequests": ["origin", "modifiedTime", "clientToken"],
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "fields": {
+    "assistantId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
+    "aiPromptId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    }
+  }
+}

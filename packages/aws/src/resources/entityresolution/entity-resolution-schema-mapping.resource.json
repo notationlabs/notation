@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/entityresolution/schema-mapping",
+  "level": "untested",
+  "outputs": ["schemaArn"],
+  "deletes": false,
+  "tags": {
+    "resource": "schemaArn"
+  },
+  "deletionRefused": "AWS only deletes a schema mapping that no workflow uses. Remove it from those workflows first.",
+  "fields": {
+    "description": {
+      "required": true
+    }
+  }
+}

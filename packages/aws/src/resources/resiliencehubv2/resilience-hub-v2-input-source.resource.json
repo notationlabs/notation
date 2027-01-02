@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/resiliencehubv2/input-source",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken", "type"],
+  "fields": {
+    "serviceArn": {
+      "external": true
+    },
+    "resourceConfiguration": {
+      "external": true
+    }
+  },
+  "name": "ResilienceHubV2InputSource"
+}

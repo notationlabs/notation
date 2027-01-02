@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/mq/user",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "BrokerId": {
+      "external": true
+    },
+    "ConsoleAccess": {
+      "clear": false
+    },
+    "Groups": {
+      "clear": []
+    },
+    "ReplicationUser": {
+      "clear": false
+    }
+  },
+  "waitStates": {}
+}

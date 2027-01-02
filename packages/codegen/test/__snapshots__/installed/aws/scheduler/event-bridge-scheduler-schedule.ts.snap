@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { eventBridgeSchedulerClient } from "src/resources/utils/aws-clients";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 export type EventBridgeSchedulerScheduleKey = {
   GroupName: string;
@@ -67,9 +68,13 @@ export type EventBridgeSchedulerScheduleSchema = {
   ReadResult: EventBridgeSchedulerScheduleReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type EventBridgeSchedulerScheduleDependencies = {
+  role: IAMRoleInstance;
+};
+
 // TODO: depend on aws/scheduler/schedule-group, which has no resource in the
 //   package yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 // TODO: depend on aws/sqs/queue, which has no resource in the package yet.
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: Target.EcsParameters.NetworkConfiguration: optional, since the
@@ -981,7 +986,9 @@ export const EventBridgeSchedulerSchedule = eventBridgeSchedulerSchedule
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<EventBridgeSchedulerScheduleDependencies>()
+  .deriveParams(async () => ({}));
 
 export type EventBridgeSchedulerScheduleInstance = InstanceType<
   typeof EventBridgeSchedulerSchedule

@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/rolesanywhere/trust-anchor",
+  "outputs": ["trustAnchorArn"],
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["UpdateTrustAnchor"],
+  "newKeyEvidence": "The blueprint records that CreateTrustAnchor returns the created trust anchor and its ID, which AWS assigns. It records no lookup by name, and AWS refuses an alias that another trust anchor has.",
+  "omitFields": ["source.sourceData.acmPcaArn"],
+  "fields": {
+    "crlDpRevocationEnabled": {
+      "rejectClear": "AWS does not document how to reset this setting. Set it to true or false instead."
+    },
+    "enabled": {
+      "required": true,
+      "rejectReplace": "Enable or disable the trust anchor in AWS instead, and leave this value in the code as it is"
+    },
+    "notificationSettings": {
+      "rejectReplace": "Change the notification settings in AWS instead, and leave them in the code as they are"
+    }
+  }
+}

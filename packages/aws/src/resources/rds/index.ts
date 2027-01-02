@@ -5,3 +5,4 @@ export * from "./rdsdb-cluster-endpoint";
 export * from "./rdsdb-proxy-endpoint";
 export * from "./rdsdb-proxy";
 export * from "./rdsdb-shard-group";
+export * from "./rdsdb-subnet-group";

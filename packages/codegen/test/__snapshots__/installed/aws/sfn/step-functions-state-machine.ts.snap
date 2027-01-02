@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { stepFunctionsClient } from "src/resources/sfn/client";
+import { IAMRole, type IAMRoleInstance } from "src/resources/iam/iam-role";
 
 const values = (
   await optionalPackage(
@@ -73,11 +74,15 @@ export type StepFunctionsStateMachineSchema = {
   ReadResult: StepFunctionsStateMachineReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type StepFunctionsStateMachineDependencies = {
+  role: IAMRoleInstance;
+};
+
 // TODO: A name identifies one state machine within the account and Region. A
 //   replacement can have the same ARN and a later creationDate.
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since AWS assigns StateMachineArn.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 // TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
 //   package yet.
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
@@ -86,6 +91,10 @@ const stepFunctionsStateMachine = resource<StepFunctionsStateMachineSchema>({
   provider: "@notation/aws/resources/sfn",
   // TODO: Name the data a delete loses, or set deletes to false if it loses none.
   deletes: "data",
+  // After IAM confirmed deletion of the role, the machine remained ACTIVE and
+  // retained its ARN in roleArn. A Pass execution still succeeded and its
+  // snapshot included that role.
+  blocksDeleteOf: [IAMRole.type],
 });
 
 const stepFunctionsStateMachineItems = {
@@ -510,7 +519,11 @@ export const StepFunctionsStateMachine = stepFunctionsStateMachine
         throw mapToStandardError(error);
       }
     },
-  });
+  })
+  .requireDependencies<StepFunctionsStateMachineDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RoleArn: deps.role.output.Arn,
+  }));
 
 export type StepFunctionsStateMachineInstance = InstanceType<
   typeof StepFunctionsStateMachine

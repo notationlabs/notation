@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/omics/configuration",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "arn"
+  },
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "fields": {
+    "runConfigurations": {
+      "external": true
+    }
+  }
+}

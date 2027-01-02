@@ -1,0 +1,38 @@
+{
+  "blueprint": "aws/ecs/cluster",
+  "level": "standard",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "Tested in eu-west-2 on 2 January 2027: CreateCluster with the same arguments returns the existing cluster, and refuses other tags or settings with InvalidParameterException. The cluster stays unchanged each time.",
+    "readEvidence": "DescribeClusters accepts the unique cluster name in the current account and Region.",
+    "readByNameEvidence": "DescribeClusters takes a list of cluster names or full ARNs."
+  },
+  "deletedStates": { "status": ["INACTIVE"] },
+  "missingReasons": { "failures[].reason": ["MISSING"] },
+  "fields": {
+    "clusterName": { "required": true },
+    "settings": {
+      "default": [{ "name": "containerInsights", "value": "disabled" }],
+      "clear": [{ "name": "containerInsights", "value": "disabled" }]
+    },
+    "configuration": {
+      "default": null,
+      "clear": { "executeCommandConfiguration": { "logging": "DEFAULT" } },
+      "external": true
+    },
+    "capacityProviders": { "default": [], "clear": [], "external": true },
+    "defaultCapacityProviderStrategy": {
+      "default": [],
+      "clear": [],
+      "external": true
+    },
+    "serviceConnectDefaults": {
+      "default": null,
+      "clear": { "namespace": "" },
+      "external": true
+    }
+  },
+  "updateCalls": ["UpdateCluster", "PutClusterCapacityProviders"],
+  "omitRequests": [],
+  "waitStates": { "attachmentsStatus": ["UPDATE_IN_PROGRESS"] }
+}

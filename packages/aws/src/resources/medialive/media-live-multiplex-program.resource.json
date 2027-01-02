@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/medialive/multiplex-program",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "MultiplexId": {
+      "external": true
+    }
+  }
+}

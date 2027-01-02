@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/ses/email-template",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "SubjectPart": {
+      "rejectClear": "AWS doesn't document how an update removes SubjectPart. Set the value that you want instead."
+    },
+    "TextPart": {
+      "rejectClear": "AWS doesn't document how an update removes TextPart. Set the value that you want instead."
+    },
+    "HtmlPart": {
+      "rejectClear": "AWS doesn't document how an update removes HtmlPart. Set the value that you want instead."
+    }
+  }
+}

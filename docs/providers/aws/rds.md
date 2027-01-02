@@ -1,9 +1,10 @@
 # AWS RDS
 
-RDS runs relational databases, including Aurora clusters. Notation manages resources that surround a database, such as proxies and endpoints. It has no resource for a DB instance or a DB cluster yet, so create the database with another tool and pass its identifier or ARN.
+RDS runs relational databases, including Aurora clusters. Notation manages resources that surround a database, such as subnet groups, proxies and endpoints. It has no resource for a DB instance or a DB cluster yet, so create the database with another tool and pass its identifier or ARN.
 
 | Class                                             | Manages                                                       | Status       |
 | :------------------------------------------------ | :------------------------------------------------------------ | :----------- |
+| [`RDSDBSubnetGroup`](#subnet-group)               | The subnets that a database can be placed in                  |              |
 | [`RDSDBProxy`](#proxy)                            | A pool of connections between your application and a database | **Untested** |
 | [`RDSDBProxyEndpoint`](#proxy-endpoint)           | Another address of a proxy, for reads or for another VPC      | **Untested** |
 | [`RDSDBClusterEndpoint`](#cluster-endpoint)       | An address for some of the instances of an Aurora cluster     | **Untested** |
@@ -12,7 +13,7 @@ RDS runs relational databases, including Aurora clusters. Notation manages resou
 | [`RDSBlueGreenDeployment`](#bluegreen-deployment) | A staging copy of a database that can take over from it       | **Untested** |
 | [`RDSEventSubscription`](#event-subscription)     | Messages to an SNS topic about events of your databases       | **Untested** |
 
-> **These resources are Untested.** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
+> **Untested resources only follow AWS's documentation.** No test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
 
 RDS is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -24,13 +25,42 @@ Import the classes from the path of the service, `@notation/aws/resources/rds`.
 
 ## Changes and deletes
 
-The tables below call a parameter **fixed** if it can't change after the resource is created. Deploy refuses such a change, and can't see one that was made outside your code. The name of each resource is fixed too.
+The tables below call a parameter **fixed** if it can't change after the resource is created. Deploy refuses such a change, and can't see one that was made outside your code. The name of each resource is fixed too, except that a new name [replaces a subnet group](#subnet-group).
 
-Deploy fails if the name already exists, and never takes over a resource that it didn't create. It waits until a new resource is available. It also waits until a deleted one is gone, except for a global database.
+Deploy fails if the name already exists, and never takes over a resource that it didn't create. It waits until a new proxy, endpoint, shard group, global database or blue/green deployment is available. It also waits until a deleted one is gone, except for a global database.
 
 All of these resources except the blue/green deployment take `Tags`, an object with a value for each key. You can change the tags in place.
 
 **AWS can return a list in another order than your code**, such as the security groups of a proxy. Every deploy then shows a change. If this happens, write the list in the order that AWS returned.
+
+## Subnet group
+
+A subnet group tells RDS which subnets of a VPC a database can use. Create the group here, then give its name to the database:
+
+```ts [infra/database.ts]
+import { RDSDBSubnetGroup } from "@notation/aws/resources/rds";
+
+export const subnets = new RDSDBSubnetGroup("subnets", {
+  config: {
+    DBSubnetGroupName: "shop-database",
+    DBSubnetGroupDescription: "Private subnets of the shop",
+    Subnets: [
+      { SubnetIdentifier: "subnet-0fedcba9876543210" },
+      { SubnetIdentifier: "subnet-0123456789abcdef0" },
+    ],
+  },
+});
+```
+
+| Parameter                  | Description                                                                                                                            |
+| :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
+| `DBSubnetGroupName`        | Required. Up to 255 lowercase letters, digits, periods, underscores, spaces and hyphens, starting with a letter. It can't be `default` |
+| `DBSubnetGroupDescription` | Required. It can't be empty                                                                                                            |
+| `Subnets`                  | Required. Up to 20 subnets of one VPC, in at least two Availability Zones. Each is an object with a `SubnetIdentifier`                 |
+
+Deploy can change the description, the subnets and the tags in place. The order of the subnets doesn't matter.
+
+**A new name replaces the group.** Deploy deletes the old group before it creates the new one. AWS refuses to delete a group while a database uses it, so move the database to another group first. A subnet group is free and holds no data.
 
 ## Proxy
 
@@ -267,6 +297,7 @@ Deploy needs these permissions of `rds`, and `ListTagsForResource`, `AddTagsToRe
 
 | Class                    | Permissions                                                                                                      |
 | :----------------------- | :--------------------------------------------------------------------------------------------------------------- |
+| `RDSDBSubnetGroup`       | `CreateDBSubnetGroup`, `DescribeDBSubnetGroups`, `ModifyDBSubnetGroup`, `DeleteDBSubnetGroup`                    |
 | `RDSDBProxy`             | `CreateDBProxy`, `DescribeDBProxies`, `ModifyDBProxy`, `DeleteDBProxy`, and `iam:PassRole` for `RoleArn`         |
 | `RDSDBProxyEndpoint`     | `CreateDBProxyEndpoint`, `DescribeDBProxyEndpoints`, `ModifyDBProxyEndpoint`, `DeleteDBProxyEndpoint`            |
 | `RDSDBClusterEndpoint`   | `CreateDBClusterEndpoint`, `DescribeDBClusterEndpoints`, `ModifyDBClusterEndpoint`, `DeleteDBClusterEndpoint`    |
