@@ -328,7 +328,9 @@ export const UserLoadBalancerMonitor = userLoadBalancerMonitor
           ExpectedCodes: ["MonitorType", ["http", "https"]],
           FollowRedirects: ["MonitorType", ["http", "https"]],
           Header: ["MonitorType", ["http", "https"]],
+          Method: ["MonitorType", null],
           Path: ["MonitorType", ["http", "https"]],
+          Port: ["MonitorType", null],
           ProbeZone: ["MonitorType", ["http", "https"]],
         },
       );

@@ -352,13 +352,14 @@ export const DevicesPostureRule = devicesPostureRule
 
     update: async (key, patch, params) => {
       const current = await readOutput(key);
-      const unset = unsetSettings(patch, params, readParams(current), [
-        "Description",
-        "Expiration",
-        "Input",
-        "Match",
-        "Schedule",
-      ]);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        ["Description", "Expiration", "Input", "Match", "Schedule"],
+        [],
+        { Input: ["Type", null] },
+      );
       try {
         await devices.updatePostureRule(
           updateRequest(key, { ...params, ...unset }),

@@ -253,9 +253,14 @@ export const DigitalExperienceTest = digitalExperienceTest
 
     update: async (key, patch, params) => {
       const current = await readOutput(key);
-      const unset = unsetSettings(patch, params, readParams(current), [
-        "TargetPolicies",
-      ]);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        ["TargetPolicies"],
+        [],
+        { TargetPolicies: ["Targeted", null] },
+      );
       try {
         await digitalExperience.updateTest(
           updateRequest(key, { ...params, ...unset }),

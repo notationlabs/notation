@@ -461,11 +461,14 @@ export const NotificationPolicy = notificationPolicy
           "Notation doesn't know how Cloudflare removes the filters of a policy. Keep them, or declare another policy with a new resource ID.",
         );
       const current = await readOutput(key);
-      const unset = unsetSettings(patch, params, readParams(current), [
-        "AlertInterval",
-        "Description",
-        "Filters",
-      ]);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        ["AlertInterval", "Description", "Filters"],
+        [],
+        { AlertInterval: ["AlertType", null], Filters: ["AlertType", null] },
+      );
       try {
         await notifications.updatePolicy(
           updateRequest(key, { ...params, ...unset }),

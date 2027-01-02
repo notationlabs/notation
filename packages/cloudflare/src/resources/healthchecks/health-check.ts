@@ -407,7 +407,7 @@ export const HealthCheck = healthCheck
         readParams(current),
         ["CheckRegions", "Description", "TcpConfig"],
         [],
-        { TcpConfig: ["Type", ["TCP"]] },
+        { TcpConfig: ["Type", ["TCP"], "HTTP"] },
       );
       try {
         await healthchecks.replaceHealthCheck(

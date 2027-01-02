@@ -1424,6 +1424,19 @@ export function generate(
       `Remove notSentBack from fields.${needless}, because no update would send the value back`,
     );
   }
+  for (const [path, { sentBackWith }] of Object.entries(spec.fields)) {
+    if (!sentBackWith) continue;
+    if (!needed.some(({ keeps }) => isIn(keeps, path))) {
+      unsupported(
+        `Remove sentBackWith from fields.${path}, because no update sends the value back`,
+      );
+    }
+    if (!params.some((param) => param.path === sentBackWith)) {
+      unsupported(
+        `sentBackWith of fields.${path} needs a setting, and ${sentBackWith} is none`,
+      );
+    }
+  }
   for (const pair of spec.exclusive) {
     const isSent = pair.some((path) =>
       needed.some(({ keeps }) => isIn(keeps, path)),
@@ -7739,12 +7752,20 @@ function operationBodies(
         pair.map((path) => params.find((param) => param.path === path)!.name),
       );
     // The service accepts such a setting only with some values of another one.
-    const accepted = keeps.flatMap(({ name, field }) => {
+    const accepted = keeps.flatMap(({ name, path, field }) => {
       const when = field.acceptedWhen;
-      const other = params.find((param) => param.path === when?.field);
-      return when && "is" in when && other
-        ? [[name, [other.name, when.is]] as const]
-        : [];
+      const partner = spec?.fields[path]?.sentBackWith;
+      const values = !partner && when && "is" in when ? when.is : null;
+      const decider = partner ?? (values ? when?.field : undefined);
+      const other = params.find((param) => param.path === decider);
+      if (!other) return [];
+      const fallback = spec?.fields[other.path]?.default;
+      const rule = [
+        other.name,
+        values,
+        ...(fallback == null ? [] : [fallback]),
+      ];
+      return [[name, rule] as const];
     });
     const rules = [
       ...(pairs.length || accepted.length ? [pairs] : []),

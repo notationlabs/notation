@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { explainUnsetSettings, unsetSettings } from "src/unset-settings";
 
 type Params = { a?: string; b?: number; c?: string[]; d?: boolean };
@@ -73,4 +73,38 @@ it("names the settings in an error, and hides their values", () => {
   expect(explainUnsetSettings(new Error("Refused"), {}).message).toBe(
     "Refused",
   );
+});
+
+describe("a setting that depends on another one", () => {
+  type Monitor = { type?: string; method?: string };
+  const method = (
+    patch: Monitor,
+    params: Monitor,
+    current: Monitor,
+    values: string[] | null,
+    fallback?: string,
+  ) =>
+    unsetSettings<Monitor>(patch, params, current, ["method"], [], {
+      method: ["type", values, fallback],
+    }).method;
+  const http = { type: "http", method: "HEAD" };
+  const tcp = { type: "tcp", method: "HEAD" };
+
+  it("is sent back while the other one stays", () => {
+    expect(method({}, { type: "http" }, http, null)).toBe("HEAD");
+    expect(method({}, {}, http, null)).toBe("HEAD");
+  });
+
+  it("isn't sent back if the update changes or resets the other one", () => {
+    const next = { type: "tcp" };
+    expect(method(next, next, http, null)).toBeUndefined();
+    expect(method({ type: undefined }, {}, tcp, null)).toBeUndefined();
+    expect(method({}, {}, tcp, null, "http")).toBeUndefined();
+  });
+
+  it("is checked against the value that the update sends", () => {
+    expect(method({}, {}, tcp, ["tcp"])).toBe("HEAD");
+    expect(method({}, {}, tcp, ["tcp"], "http")).toBeUndefined();
+    expect(method({ type: undefined }, {}, tcp, ["tcp"])).toBeUndefined();
+  });
 });

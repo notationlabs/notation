@@ -411,10 +411,13 @@ export const AccessMcpPortal = accessMcpPortal
           "The description of a portal can't be removed, because Cloudflare doesn't document how. Set another one.",
         );
       const current = await readOutput(key);
-      const unset = unsetSettings(patch, params, readParams(current), [
-        "CodeMode",
-        "Description",
-      ]);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        ["CodeMode", "Description"],
+        [["CodeMode", "AllowCodeMode"]],
+      );
       try {
         await access.updateMcpPortal(
           updateRequest(key, { ...params, ...unset }),

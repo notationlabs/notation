@@ -11,6 +11,12 @@
     },
     "type": {
       "name": "MonitorType"
+    },
+    "method": {
+      "sentBackWith": "type"
+    },
+    "port": {
+      "sentBackWith": "type"
     }
   }
 }

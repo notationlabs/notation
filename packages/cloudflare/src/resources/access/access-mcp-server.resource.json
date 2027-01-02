@@ -13,7 +13,8 @@
       "rejectClear": "Cloudflare keeps the client secret of a server when an update leaves it out. Set a new one, or declare another server."
     },
     "automatic_xaa_enabled": {
-      "rejectClear": "Cloudflare keeps this setting when an update leaves it out. Set it to the value that fits XaaMode."
+      "rejectClear": "Cloudflare keeps this setting when an update leaves it out. Set it to the value that fits XaaMode.",
+      "notSentBack": "It repeats xaa_mode. Cloudflare keeps the mode if an update leaves it out."
     },
     "description": {
       "rejectClear": "The description of a server can't be removed, because Cloudflare's API can't send null for it. Set another one."
@@ -32,5 +33,6 @@
   },
   "updateCalls": [
     "PUT /accounts/{account_id}/access/ai-controls/mcp/servers/{id}"
-  ]
+  ],
+  "exclusive": [["xaa_mode", "automatic_xaa_enabled"]]
 }

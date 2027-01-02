@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { hideSentBack } from "./hide-sent-back";
 
 /**
@@ -11,8 +12,11 @@ import { hideSentBack } from "./hide-sent-back";
  * config doesn't have. If the config has neither, it leaves out the second, or
  * both if the config has just removed one of them.
  *
- * `accepted` names the other setting, and the values of it, with which the
- * provider accepts a setting. This leaves out a setting that it doesn't accept.
+ * `accepted` names another setting that decides whether the provider accepts a
+ * setting. It has the values with which the provider does, or `null` if it does
+ * as long as the update doesn't change the other setting. Its last entry is the
+ * value that the update sends for the other setting if the config has none. This
+ * leaves out a setting that the provider doesn't accept.
  */
 export function unsetSettings<P extends object>(
   patch: object,
@@ -20,13 +24,27 @@ export function unsetSettings<P extends object>(
   current: Partial<Record<keyof P, unknown>>,
   names: (keyof P & string)[],
   exclusive: [keyof P & string, keyof P & string][] = [],
-  accepted: { [Name in keyof P]?: [other: keyof P, values: unknown[]] } = {},
+  accepted: {
+    [Name in keyof P]?: [
+      other: keyof P,
+      values: unknown[] | null,
+      fallback?: unknown,
+    ];
+  } = {},
 ): Partial<P> {
   const settings: Partial<P> = {};
   for (const name of names) {
     if (name in patch || params[name] !== undefined) continue;
-    const [other, values] = accepted[name] ?? [];
-    if (other && !values?.includes(params[other] ?? current[other])) continue;
+    const rule = accepted[name];
+    if (rule) {
+      const [other, values = null, fallback] = rule;
+      const kept = other in patch ? undefined : current[other];
+      const next = params[other] ?? fallback ?? kept;
+      const isAccepted = values
+        ? values.includes(next)
+        : isDeepStrictEqual(next, current[other]);
+      if (!isAccepted) continue;
+    }
     const value = current[name];
     if (!isEmpty(value)) settings[name] = value as P[typeof name];
   }
