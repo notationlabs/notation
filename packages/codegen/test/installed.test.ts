@@ -104,6 +104,7 @@ const refused: Record<string, string> = {
     "ModifyCluster sends ExtendedSupport, which the update can't send, since the param is immutable. The blueprint doesn't record that ModifyCluster leaves ExtendedSupport unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names ModifyCluster would",
   "aws/iam/access-key": "The blueprint has no read operation",
   "aws/iam/group": "GetGroup sends GroupName, which the request can't set",
+  "aws/iam/service-linked-role": "The blueprint has no read operation",
   "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
   "aws/kafka/scram-secret-association":
     "BatchDisassociateScramSecret sends SecretArnList, which the request can't set",
@@ -130,6 +131,8 @@ const refused: Record<string, string> = {
   "aws/s3/versioning": "The blueprint has no delete operation",
   "aws/secrets-manager/resource-policy":
     "PutResourcePolicy sends SecretARN, which the update can't send, since the param is immutable. The blueprint doesn't record that PutResourcePolicy leaves SecretARN unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutResourcePolicy would",
+  "aws/secrets-manager/rotation": "The blueprint has no create operation",
+  "aws/secrets-manager/secret-version": "The blueprint has no read operation",
   "aws/sfn/state-machine-version": "The blueprint has no read operation",
   "aws/sns/topic": "CreateTopic sends two values at Tags",
   "aws/ssm/association":

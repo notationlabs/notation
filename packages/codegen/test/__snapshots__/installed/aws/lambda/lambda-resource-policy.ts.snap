@@ -1,0 +1,187 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutResourcePolicyInput,
+  GetResourcePolicyOutput,
+} from "@notation/blueprints-aws-lambda";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lambdaClient } from "src/resources/utils/aws-clients";
+
+export type LambdaResourcePolicyKey = {
+  ResourceArn: string;
+};
+
+export type LambdaResourcePolicyCreateParams = {
+  ResourceArn: string;
+  Policy: string;
+};
+
+export type LambdaResourcePolicyUpdateParams = {
+  Policy: string;
+};
+
+export type LambdaResourcePolicyReadResult = {
+  RevisionId?: string;
+};
+
+export type LambdaResourcePolicySchema = {
+  Key: LambdaResourcePolicyKey;
+  CreateParams: LambdaResourcePolicyCreateParams;
+  UpdateParams: LambdaResourcePolicyUpdateParams;
+  ReadResult: LambdaResourcePolicyReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Use an unqualified ARN for the function or a qualified ARN for a
+//   version or alias. Wildcards are not accepted in ResourceArn.
+// TODO: depend on aws/lambda/function, which has no resource in the package
+//   yet.
+const lambdaResourcePolicy = resource<LambdaResourcePolicySchema>({
+  type: "aws/lambda/LambdaResourcePolicy",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const lambdaResourcePolicyItems = {
+  // TODO: check: 0 to 512 characters, matching
+  //   ^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:(function:[a-zA-Z0-9-_]+(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_])+)?|runtime/[a-zA-Z0-9-_./]+)$.
+  /**
+   * The Amazon Resource Name (ARN) of the Lambda resource you want to add the policy to.
+   *
+   * Constraint: 0 to 512 characters, matching ^arn:(aws[a-zA-Z-]*)?:lambda:(eusc-)?[a-z]{2}((-gov)|(-iso([a-z]?)))?-[a-z]+-\d{1}:\d{12}:(function:[a-zA-Z0-9-_]+(:(\$LATEST(\.PUBLISHED)?|[a-zA-Z0-9-_])+)?|runtime/[a-zA-Z0-9-_./]+)$
+   */
+  ResourceArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 20480 characters, matching ^[\s\S]+$.
+  /**
+   * The policy document you want to add to your Lambda resource.
+   *
+   * Constraint: 1 to 20480 characters, matching ^[\s\S]+$
+   */
+  Policy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 36 characters, matching
+  //   ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$.
+  // TODO: a precondition of PutResourcePolicy, DeleteResourcePolicy.
+  /**
+   * The current revision of the resource-based policy.
+   *
+   * Constraint: 36 characters, matching ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+   */
+  RevisionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: LambdaResourcePolicyCreateParams,
+): PutResourcePolicyInput => ({
+  ResourceArn: params.ResourceArn,
+  Policy: params.Policy,
+});
+
+const updateRequest = (
+  key: LambdaResourcePolicyKey,
+  params: LambdaResourcePolicyUpdateParams,
+): PutResourcePolicyInput => ({
+  ResourceArn: key.ResourceArn,
+  Policy: params.Policy,
+});
+
+const keyRequest = (key: LambdaResourcePolicyKey) => ({
+  ResourceArn: key.ResourceArn,
+});
+
+const readParams = (output: GetResourcePolicyOutput) => ({
+  Policy: output.Policy,
+  RevisionId: output.RevisionId,
+});
+
+/**
+ * Manages the complete JSON resource-based policy on a Lambda function, version
+ * or alias.
+ *
+ * Follows the blueprint `aws/lambda/resource-policy` at version 1.0.0.
+ */
+export const LambdaResourcePolicy = lambdaResourcePolicy
+  .defineSchema(lambdaResourcePolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    // TODO: the request of PutResourcePolicy leaves out RevisionId, since
+    //   RevisionId is an output, which the params don't have.
+    create: async (params) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.putResourcePolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetResourcePolicyOutput | undefined;
+      const lambda = lambdaClient();
+      try {
+        output = await lambda.getResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.getResourcePolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("LambdaResourcePolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: AddPermission appends statements and RemovePermission removes
+    //   individual statements from this same policy. A full replacement
+    //   overwrites statements added through AddPermission.
+    // TODO: the request of PutResourcePolicy leaves out RevisionId, since
+    //   RevisionId is an output, which the params don't have.
+    update: async (key, _patch, params) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.putResourcePolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A successful delete removes the complete policy and returns HTTP
+    //   204.
+    // TODO: the request of DeleteResourcePolicy leaves out RevisionId, since
+    //   the request is built from the key.
+    delete: async (key) => {
+      const lambda = lambdaClient();
+      try {
+        await lambda.deleteResourcePolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lambda.deleteResourcePolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type LambdaResourcePolicyInstance = InstanceType<
+  typeof LambdaResourcePolicy
+>;
