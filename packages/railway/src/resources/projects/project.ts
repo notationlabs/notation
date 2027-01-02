@@ -172,7 +172,7 @@ const readParams = (output: NonNullable<ProjectsOutput["edges"]>[number]) => ({
   Description: output.node?.description,
   IsPublic: output.node?.isPublic,
   PrDeploys: output.node?.prDeploys,
-  PrimaryEnvironmentId: output.node?.primaryEnvironmentId,
+  PrimaryEnvironmentId: output.node?.primaryEnvironmentId ?? undefined,
 });
 
 const readOutput = async (key: ProjectKey) => {
