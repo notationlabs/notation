@@ -2659,7 +2659,7 @@ function withoutFields(blueprint: Blueprint, omitted: string[]): Blueprint {
 function checkOmittedFields(
   /** Of the blueprint with these fields. */
   index: FieldIndex,
-  { documents, omitFields: omitted }: Decisions,
+  { documents, omitEvidence, omitFields: omitted }: Decisions,
   create: Call,
   updates: Call[],
   unsupported: (reason: string) => never,
@@ -2674,6 +2674,7 @@ function checkOmittedFields(
     const resets = updates.find(
       (call) =>
         call.onOmittedFields !== "kept" &&
+        !omitEvidence[path] &&
         sentFields(index, index.call(call.name)).includes(path),
     );
     // Another resource can manage a whole field, such as a network policy.
@@ -2692,7 +2693,7 @@ function checkOmittedFields(
     );
     if (shared && resets) {
       unsupported(
-        `${resets.name} might reset ${path}, so omitFields can't have it`,
+        `${resets.name} might reset ${path}, so omitFields can't have it. If nothing can get lost, set omitEvidence.${path} to the evidence`,
       );
     }
     if (!refused && !managedElsewhere) {
@@ -2977,8 +2978,10 @@ function checkOmittedValues(
         continue;
       }
       if (
-        call.onOmittedFields === "removed" ||
-        (field.clearRequest?.omit && namesCall(field.clearedBy, name))
+        // Some fields only belong to one request, so an update loses nothing.
+        !(isSharedProvider(index.blueprint) && omitEvidence[path]) &&
+        (call.onOmittedFields === "removed" ||
+          (field.clearRequest?.omit && namesCall(field.clearedBy, name)))
       ) {
         unsupported(
           `${name} removes ${path} when a request leaves it out, so omitFields can't have it alone${advice.replace(", or", ". Set")}`,
