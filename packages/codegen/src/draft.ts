@@ -3134,8 +3134,11 @@ function changesPart(
   if (
     update !== create &&
     /^(POST|DELETE) /.test(update.name) &&
-    // Other providers often change a single value with POST.
-    (isCollection || !isSharedProvider(index.blueprint))
+    // Other providers often change a single value with POST, or replace a list.
+    !(
+      isSharedProvider(index.blueprint) &&
+      (!isCollection || index.get(path).onOmittedEntries?.entries === "removed")
+    )
   ) {
     return `${update.name} might add to ${path} or remove from it, and not replace it`;
   }

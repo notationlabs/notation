@@ -110,7 +110,7 @@ const readParams = (output: NonNullable<GetSecretOutput>) => ({
  * Untested. Replacement is disabled. A credential that E2B stores and injects
  * into outbound HTTPS requests of sandboxes.
  *
- * Follows the blueprint `e2b/secrets/secret` at version 1.1.0.
+ * Follows the blueprint `e2b/secrets/secret` at version 1.2.0.
  */
 export const Secret = secret.defineSchema(secretItems).defineOperations({
   create: async (params) => {
