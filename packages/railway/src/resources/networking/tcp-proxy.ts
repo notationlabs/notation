@@ -106,8 +106,8 @@ const readRequest = (key: TcpProxyKey) => ({
 const deleteRequest = (key: TcpProxyKey) => ({ id: key.TCPProxyId });
 
 const readParams = (output: TcpProxiesOutput[number]) => ({
-  Domain: output.domain,
-  ProxyPort: output.proxyPort,
+  Domain: output.domain ?? undefined,
+  ProxyPort: output.proxyPort ?? undefined,
 });
 
 const readOutput = async (key: TcpProxyKey) => {

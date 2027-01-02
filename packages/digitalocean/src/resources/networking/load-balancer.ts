@@ -480,7 +480,7 @@ const readParams = (output: NonNullable<GetLoadBalancerOutput>) => ({
   TargetLoadBalancerIds: output.load_balancer?.target_load_balancer_ids,
   TlsCipherPolicy: output.load_balancer?.tls_cipher_policy,
   Tag: output.load_balancer?.tag,
-  Ipv6: output.load_balancer?.ipv6,
+  Ipv6: output.load_balancer?.ipv6 ?? undefined,
 });
 
 const readOutput = async (key: LoadBalancerKey) => {

@@ -117,7 +117,7 @@ const readParams = (output: NonNullable<GetEndpointOutput>) => ({
   Ttl: output.endpoint?.ttl,
   CertificateId: output.endpoint?.certificate_id,
   CustomDomain: output.endpoint?.custom_domain,
-  Endpoint: output.endpoint?.endpoint,
+  Endpoint: output.endpoint?.endpoint ?? undefined,
 });
 
 const readOutput = async (key: EndpointKey) => {

@@ -7656,12 +7656,12 @@ function readParams(
       const whole = secrets.length
         ? `withSecrets(${input}, config?.${param.name}, ${JSON.stringify(secrets)})`
         : input;
-      // A provider can return null for a field that the blueprint has as an input.
+      // A provider can return null for a value that the resource doesn't have.
       const isGenerated =
         context.spec &&
         param.propertyType === "computed" &&
         !param.role &&
-        param.field.role === "input";
+        (param.field.role === "input" || isSharedProvider(context.blueprint));
       const otherwise = isGenerated ? "undefined" : JSON.stringify(unset);
       return `  ${param.name}: ${whole}${otherwise === undefined ? "" : ` ?? ${otherwise}`},`;
     });
