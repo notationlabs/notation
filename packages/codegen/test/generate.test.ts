@@ -734,6 +734,77 @@ it("reads the state inside an object that the read returns whole", () => {
   ).not.toContain("DELETED");
 });
 
+describe("a create that answers with a list", () => {
+  const trustStore = loadBlueprint(
+    join(repo, `${awsInstalled}elastic-load-balancing-v2/trust-store.json`),
+  );
+  const spec = {
+    blueprint: trustStore.id,
+    deletes: false,
+    tags: false,
+    omitRequests: ["Names"],
+    fields: {
+      CaCertificatesBundleS3Bucket: { external: true, writeOnly: true },
+      CaCertificatesBundleS3Key: { writeOnly: true },
+      CaCertificatesBundleS3ObjectVersion: { required: true, writeOnly: true },
+    },
+  };
+  const newKeyEvidence = "A second create with the name is refused.";
+
+  it("takes the key only from an answer with one entry", () => {
+    const { code } = generate(trustStore, { ...spec, newKeyEvidence });
+    const body = /const created = [^]+?return \{ TrustStoreArn: [^}]+\};/;
+    const create = new Function("output", body.exec(code)![0]);
+    const answer = (...arns: unknown[]) => ({
+      TrustStores: arns.map((TrustStoreArn) => ({ TrustStoreArn })),
+    });
+    expect(create(answer("a"))).toEqual({ TrustStoreArn: "a" });
+    expect(() => create(answer("a", "b"))).toThrow(
+      "Create returned [a, b] instead of one TrustStoreArn",
+    );
+    for (const empty of [{}, answer(), answer(undefined), answer("")]) {
+      expect(() => create(empty)).toThrow("Create returned [] instead of one");
+    }
+  });
+
+  it("asks for evidence that the create makes one resource", () => {
+    const b = structuredClone(trustStore);
+    const create = b.operations.find((op) => op.name === "create")!;
+    create.onCreateIfExists!.sameInput = "refused";
+    expect(() => generate(b, spec)).toThrow(
+      "Set newKeyEvidence to the evidence that each request makes exactly one new resource, and that the answer lists only that resource",
+    );
+    expect(generate(b, { ...spec, newKeyEvidence }).code).toContain(
+      "const created =",
+    );
+  });
+
+  it("asks about the list in the other questions about the new key", () => {
+    const one =
+      ", that each request makes exactly one, and that the answer lists only that resource";
+    const change = (edit: (b: typeof trustStore) => void) => {
+      const b = structuredClone(trustStore);
+      const create = b.operations.find((op) => op.name === "create")!;
+      delete create.onCreateIfExists;
+      create.notes = [];
+      edit(b);
+      return () => generate(b, spec);
+    };
+    expect(
+      change((b) => {
+        b.calls.find((call) => call.name === "CreateTrustStore")!.name =
+          "AuthorizeTrustStore";
+        b.operations.find((op) => op.name === "create")!.steps[0]!.oneOfCalls =
+          ["AuthorizeTrustStore"];
+      }),
+    ).toThrow(`makes a new resource and changes no other one${one}`);
+    expect(change(() => {})).toThrow(`returns a fresh key${one}`);
+    expect(change((b) => delete b.identity.lookups)).toThrow(
+      `it fails or returns a new key${one}`,
+    );
+  });
+});
+
 it("finds an AWS resource by a key that the request and the list share", () => {
   const b = structuredClone(scheduleGroup);
   const call = (name: string) => b.calls.find((call) => call.name === name)!;

@@ -635,6 +635,21 @@ export function generate(
             note.conflicts?.length &&
             /idempoten|duplicate|already exist/i.test(JSON.stringify(note)),
         )));
+  // A create can answer with a list, and an answer with several entries would
+  // leave resources that deploy doesn't know. So each question about the new key
+  // asks about the list too.
+  const listed =
+    blueprint.provider === "AWS" &&
+    !chosenKey &&
+    create.call.returns
+      .filter(isMapped)
+      .some(
+        ({ field, path }) =>
+          keys.includes(field) && !sent.includes(field) && path.includes("[]"),
+      )
+      ? ", and that the answer lists only that resource"
+      : "";
+  const single = listed && `, that each request makes exactly one${listed}`;
   // A call such as `AllocateAddress` can make a new resource each time. Its name
   // doesn't say so, and neither does the blueprint.
   const mayBeNew =
@@ -662,7 +677,7 @@ export function generate(
   }
   if (mayBeNew && !spec.newKeyEvidence) {
     unsupported(
-      `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
+      `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one${single}`,
     );
   }
   if (!chosenKey && createsAnotherWay(creation) && !spec.newKeyEvidence) {
@@ -803,18 +818,23 @@ export function generate(
       ))
   ) {
     unsupported(
-      "Record newKeyEvidence that a successful create returns a fresh key",
+      `Record newKeyEvidence that a successful create returns a fresh key${single}`,
     );
   }
   const given = assigned.length ? givenName(index, create.call) : undefined;
   if (given && outcomes.includes(undefined) && !spec.newKeyEvidence) {
     unsupported(
-      `${create.call.name} might return an existing resource with the same ${given}. Set newKeyEvidence to the evidence that it fails or returns a new key`,
+      `${create.call.name} might return an existing resource with the same ${given}. Set newKeyEvidence to the evidence that it fails or returns a new key${single}`,
     );
   }
   if (replayToken && !spec.newKeyEvidence) {
     unsupported(
-      `replayToken needs newKeyEvidence that ${create.call.name} with a new ${replayToken} never returns an existing resource`,
+      `replayToken needs newKeyEvidence that ${create.call.name} with a new ${replayToken} never returns an existing resource${single}`,
+    );
+  }
+  if (listed && !spec.newKeyEvidence) {
+    unsupported(
+      `${create.call.name} returns a list of resources. Set newKeyEvidence to the evidence that each request makes exactly one new resource${listed}`,
     );
   }
   context.keys = assignedLast(keys, (path) => assigned.includes(path));
@@ -5657,7 +5677,23 @@ function createdKey(
     if (oneEntry && path.startsWith("[].")) {
       inList = true;
       path = path.slice(3);
-    } else if (path.includes("[]")) {
+    } else if (context.spec && blueprint.provider === "AWS") {
+      // `generate` has checked that the create makes one resource.
+      const entry = /^([^[]+)\[\]\.?([^[]*)$/.exec(path);
+      if (entry) {
+        const list = `output.${entry[1]!.replace(/\./g, "?.")}`;
+        const member = entry[2]?.replace(/\./g, "?.");
+        const shown = param.field.sensitive
+          ? "${created.length} values"
+          : '[${created.join(", ")}]';
+        guards.push(
+          `const created = ${list}${member ? `?.map((entry) => entry.${member})` : ""} ?? [];`,
+          `if (created.length !== 1 || created[0] == null${param.field.type === "string" ? ' || created[0] === ""' : ""}) { throw new Error(\`Create returned ${shown} instead of one ${param.name}. Check the provider before retrying.\`); }`,
+        );
+        return `${param.name}: created[0]`;
+      }
+    }
+    if (path.includes("[]")) {
       throw new Error(
         `${create.call.name} returns ${param.path} at ${returned.path}, in a list, so the draft can't tell which entry is the resource's`,
       );
