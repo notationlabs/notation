@@ -142,6 +142,32 @@ it("updates a work team with the settings that config leaves out", async () => {
   ]);
 });
 
+it("keeps an access restriction that someone else added to a team", async () => {
+  const access = (constraints: object) => ({
+    WorkerAccessConfiguration: {
+      S3Presign: { IamPolicyConstraints: constraints },
+    },
+  });
+  await deployTeam(access({ SourceIp: "Disabled" }));
+  Object.assign(
+    fake.stores.Workteam.get("labels")!,
+    access({ SourceIp: "Disabled", VpcSourceIp: "Enabled" }),
+  );
+  fake.takeWrites();
+  await deployTeam(access({ SourceIp: "Enabled" }));
+  expect(fake.takeWrites()).toEqual([
+    [
+      "UpdateWorkteam",
+      {
+        WorkteamName: "labels",
+        Description: "Labels photos",
+        MemberDefinitions: members("staff"),
+        ...access({ SourceIp: "Enabled", VpcSourceIp: "Enabled" }),
+      },
+    ],
+  ]);
+});
+
 it("refuses a team with the name, and a removed setting", async () => {
   const config = { NotificationConfiguration: { NotificationTopicArn: "t" } };
   fake.stores.Workteam.set("labels", { WorkteamName: "labels" });

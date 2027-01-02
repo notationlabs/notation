@@ -1,0 +1,411 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateIdentityProviderInput,
+  ReplaceIdentityProviderInput,
+  GetIdentityProviderOutput,
+} from "@notation/blueprints-cloudflare/access";
+import { values } from "@notation/blueprints-cloudflare/access/identity-provider";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { access } from "src/api/access";
+
+export type AccessIdentityProviderKey = {
+  AccountId: string;
+  IdentityProviderId: string;
+};
+
+export type AccessIdentityProviderCreateParams = {
+  AccountId: string;
+  Config: v.InferOutput<
+    (typeof accessIdentityProviderItems)["Config"]["value"]
+  >;
+  IdentityProviderName: string;
+  SamlCertificateSetId?: string;
+  ScimConfig?: v.InferOutput<
+    (typeof accessIdentityProviderItems)["ScimConfig"]["value"]
+  >;
+  Type: (typeof values)["type"][number];
+};
+
+export type AccessIdentityProviderUpdateParams = {
+  Config: v.InferOutput<
+    (typeof accessIdentityProviderItems)["Config"]["value"]
+  >;
+  IdentityProviderName: string;
+  SamlCertificateSetId?: string;
+  ScimConfig?: v.InferOutput<
+    (typeof accessIdentityProviderItems)["ScimConfig"]["value"]
+  >;
+  Type: (typeof values)["type"][number];
+};
+
+export type AccessIdentityProviderReadResult = {
+  ReadOnly?: boolean;
+  SamlCertificateSet?: v.InferOutput<
+    (typeof accessIdentityProviderItems)["SamlCertificateSet"]["value"]
+  >;
+};
+
+export type AccessIdentityProviderSchema = {
+  Key: AccessIdentityProviderKey;
+  CreateParams: AccessIdentityProviderCreateParams;
+  UpdateParams: AccessIdentityProviderUpdateParams;
+  ReadResult: AccessIdentityProviderReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: A resource belongs to an account or to a zone, and each has its own
+//   calls. Use the calls of the same scope for its whole life. The zone calls
+//   take `zone_id` in place of `account_id`.
+// TODO: A new Zero Trust organization has the Cloudflare identity provider
+//   configured as its default login method, so an account can have identity
+//   providers that the consumer did not create.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns IdentityProviderId.
+// TODO: depend on cloudflare/access/saml-certificate, which has no resource in
+//   the package yet.
+const accessIdentityProvider = resource<AccessIdentityProviderSchema>({
+  type: "cloudflare/access/AccessIdentityProvider",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const accessIdentityProviderItems = {
+  // TODO: check: at most 32 characters.
+  // TODO: derive AccountId, or leave it a param that the user sets.
+  /**
+   * The account that owns the identity provider.
+   *
+   * Constraint: at most 32 characters
+   */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at most 36 characters.
+  /**
+   * The ID of the identity provider.
+   *
+   * Constraint: at most 36 characters
+   */
+  IdentityProviderId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: config.max_sso_url_length: check: 512 to 100000.
+  // TODO: config.sign_request: With `sign_request` on, the external identity
+  //   provider has to verify requests with the team domain's current public
+  //   certificate, which Cloudflare rotates.
+  // TODO: config.redirect_url: an output inside an input value, left out.
+  /** The settings of the identity provider. The members depend on `type`. */
+  Config: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /** Your OAuth Client ID */
+      client_id: v.optional(v.string()),
+      /** Your OAuth Client Secret */
+      client_secret: v.optional(v.string()),
+      /** OAuth scopes to request. */
+      scopes: v.optional(v.array(v.string())),
+      /** Custom claims */
+      claims: v.optional(v.array(v.string())),
+      /** The claim name for email in the id_token response. */
+      email_claim_name: v.optional(v.string()),
+      /** Should Cloudflare try to load authentication contexts from your account */
+      conditional_access_enabled: v.optional(v.boolean()),
+      /** Your Azure directory uuid */
+      directory_id: v.optional(v.string()),
+      /** Indicates the type of user interaction that is required. prompt=login forces the user to enter their credentials on that request, negating single-sign on. prompt=none is the opposite. */
+      prompt: v.optional(v.picklist(values["config.prompt"])),
+      /** Should Cloudflare try to load groups from your account */
+      support_groups: v.optional(v.boolean()),
+      /** Your centrify account url */
+      centrify_account: v.optional(v.string()),
+      /** Your centrify app id */
+      centrify_app_id: v.optional(v.string()),
+      /** Your companies TLD */
+      apps_domain: v.optional(v.string()),
+      /** Whether to use a previously authenticated Access email as a Google login hint when exactly one email matches the Workspace domain. */
+      use_login_hint: v.optional(v.boolean()),
+      /** The authorization_endpoint URL of your IdP */
+      auth_url: v.optional(v.string()),
+      /** The jwks_uri endpoint of your IdP to allow the IdP keys to sign the tokens */
+      certs_url: v.optional(v.string()),
+      /** Enable Proof Key for Code Exchange (PKCE) */
+      pkce_enabled: v.optional(v.boolean()),
+      /** Use PKCE without client authentication. */
+      public_client: v.optional(v.boolean()),
+      /** The token_endpoint URL of your IdP. */
+      token_url: v.optional(v.string()),
+      /** The issuer URL from the Duo Generic OIDC Relying Party metadata. */
+      issuer_url: v.optional(v.string()),
+      /** Your okta authorization server id */
+      authorization_server_id: v.optional(v.string()),
+      /** Your okta account url */
+      okta_account: v.optional(v.string()),
+      /** Your OneLogin account url */
+      onelogin_account: v.optional(v.string()),
+      /** Your PingOne environment identifier */
+      ping_env_id: v.optional(v.string()),
+      /** A list of SAML attribute names that will be added to your signed JWT token and can be used in SAML policy rules. */
+      attributes: v.optional(v.array(v.string())),
+      /** The attribute name for email in the SAML response. */
+      email_attribute_name: v.optional(v.string()),
+      /** Enable SAML assertion encryption. */
+      enable_encryption: v.optional(v.boolean()),
+      /** Asks the IdP to reauthenticate the user for each SAML authentication request. */
+      force_authn: v.optional(v.boolean()),
+      /** Add a list of attribute names that will be returned in the response header from the Access callback. */
+      header_attributes: v.optional(
+        v.array(
+          v.object({
+            /** attribute name from the IDP */
+            attribute_name: v.optional(v.string()),
+            /** header that will be added on the request to the origin */
+            header_name: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** X509 certificate to verify the signature in the SAML authentication response. */
+      idp_public_certs: v.optional(v.array(v.string())),
+      /**
+       * The maximum URL length the IdP accepts for the SSO redirect URL.
+       *
+       * Constraint: 512 to 100000
+       */
+      max_sso_url_length: v.optional(v.pipe(v.number(), v.integer())),
+      /** HTTPS URL of the IdP's SAML metadata document from which Access reads the signing certificates used to verify SAML authentication responses. */
+      metadata_url: v.optional(v.string()),
+      /** Sign the SAML authentication request with Access credentials. */
+      sign_request: v.optional(v.boolean()),
+      /** URL to send the SAML authentication requests to */
+      sso_target_url: v.optional(v.string()),
+      /** When enabled, only users who are members of your Cloudflare account can authenticate through this identity provider. */
+      restrict_to_account_members: v.optional(v.boolean()),
+      /** When enabled, the Access login page automatically prompts the user to authenticate with a passkey. */
+      login_page_auto_prompt: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: check: At most 350 characters.
+  /**
+   * The name of the identity provider, shown to users on the login page.
+   *
+   * Constraint: At most 350 characters.
+   */
+  IdentityProviderName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: To turn on SAML encryption, first create a certificate set for the
+  //   identity provider, then update the provider with `config.enable_encryption`
+  //   `true` and this ID, then give the public key to the external provider.
+  /** The UID of the SAML encryption certificate set assigned to this Identity Provider. */
+  SamlCertificateSetId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: scim_config.identity_update_behavior: `automatic` updates a user
+  //   identity on a SCIM event and augments it with SCIM fields, `reauth` ends
+  //   the session so that the user logs in again, and `no_action` changes
+  //   nothing.
+  // TODO: scim_config.seat_deprovision: `seat_deprovision` cannot be enabled
+  //   unless `user_deprovision` is also enabled.
+  // TODO: scim_config.user_deprovision: With user deprovisioning on, removing a
+  //   user from the SCIM application revokes their active Access sessions.
+  // TODO: scim_config.scim_base_url: an output inside an input value, left out.
+  // TODO: scim_config.secret: an output inside an input value, left out.
+  // TODO: scim_config.secret: The SCIM secret is a read-only token generated
+  //   when SCIM is first enabled, and later responses redact it. Keep it from
+  //   that response. A lost secret has to be refreshed.
+  /** The configuration settings for enabling a System for Cross-Domain Identity Management (SCIM) with the identity provider. */
+  ScimConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A flag to enable or disable SCIM for the identity provider. */
+      enabled: v.optional(v.boolean()),
+      /** Indicates how a SCIM event updates a user identity used for policy evaluation. */
+      identity_update_behavior: v.optional(
+        v.picklist(values["scim_config.identity_update_behavior"]),
+      ),
+      /** A flag to remove a user's seat in Zero Trust when they have been deprovisioned in the Identity Provider. */
+      seat_deprovision: v.optional(v.boolean()),
+      /** A flag to enable revoking a user's session in Access and Gateway when they have been deprovisioned in the Identity Provider. */
+      user_deprovision: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: A one-time PIN login is an identity provider with `type` `onetimepin`
+  //   and an empty `config`.
+  /** The kind of identity provider, which decides the members of `config`. */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.type),
+  },
+  // TODO: while true, blocks PUT
+  //   /accounts/{account_id}/access/identity_providers/{identity_provider_id},
+  //   PUT /zones/{zone_id}/access/identity_providers/{identity_provider_id},
+  //   DELETE
+  //   /accounts/{account_id}/access/identity_providers/{identity_provider_id},
+  //   DELETE /zones/{zone_id}/access/identity_providers/{identity_provider_id}.
+  // TODO: An identity provider that another account shares through IdP
+  //   federation appears in this account as a read-only connection.
+  /** Indicates that the identity provider is immutable and cannot be updated or deleted via the API. */
+  ReadOnly: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The SAML encryption certificate set details, including current and previous certificates. */
+  SamlCertificateSet: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Timestamp when the certificate set was created */
+      created_at: v.optional(v.string()),
+      /** The currently active certificate used for encrypting SAML assertions */
+      current_certificate: v.optional(
+        v.object({
+          /** Indicates whether this is the currently active certificate */
+          is_current: v.optional(v.boolean()),
+          /** Certificate expiration date. */
+          not_after: v.optional(v.string()),
+          /** PEM-encoded X.509 certificate containing the public key. */
+          public_certificate: v.optional(v.string()),
+          /** Unique identifier for the certificate */
+          uid: v.optional(v.string()),
+        }),
+      ),
+      /** The previous certificate, maintained during rotation to ensure continuity. */
+      previous_certificate: v.optional(v.unknown()),
+      /** Unique identifier for the certificate set */
+      uid: v.optional(v.string()),
+      /** Timestamp when the certificate set was last updated (e.g., during rotation) */
+      updated_at: v.optional(v.string()),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: AccessIdentityProviderCreateParams,
+): CreateIdentityProviderInput => ({
+  account_id: params.AccountId,
+  config: params.Config,
+  name: params.IdentityProviderName,
+  saml_certificate_set_id: params.SamlCertificateSetId,
+  scim_config: params.ScimConfig,
+  type: params.Type,
+});
+
+const updateRequest = (
+  key: AccessIdentityProviderKey,
+  params: AccessIdentityProviderUpdateParams,
+): ReplaceIdentityProviderInput => ({
+  identity_provider_id: key.IdentityProviderId,
+  account_id: key.AccountId,
+  config: params.Config,
+  name: params.IdentityProviderName,
+  saml_certificate_set_id: params.SamlCertificateSetId,
+  scim_config: params.ScimConfig,
+  type: params.Type,
+});
+
+const keyRequest = (key: AccessIdentityProviderKey) => ({
+  identity_provider_id: key.IdentityProviderId,
+  account_id: key.AccountId,
+});
+
+const readParams = (output: GetIdentityProviderOutput) => ({
+  Config: output.config,
+  IdentityProviderName: output.name,
+  SamlCertificateSetId: output.saml_certificate_set_id,
+  ScimConfig: output.scim_config,
+  Type: output.type,
+  ReadOnly: output.read_only,
+  SamlCertificateSet: output.saml_certificate_set,
+});
+
+/**
+ * A login method that Access offers to users, such as Microsoft Entra ID, Okta,
+ * a generic SAML or OIDC provider, or a one-time PIN.
+ *
+ * Follows the blueprint `cloudflare/access/identity-provider` at version 1.0.0.
+ */
+export const AccessIdentityProvider = accessIdentityProvider
+  .defineSchema(accessIdentityProviderItems)
+  .defineOperations({
+    // TODO: POST /zones/{zone_id}/access/identity_providers can make the step
+    //   instead of POST /accounts/{account_id}/access/identity_providers.
+    // TODO: the request of POST
+    //   /accounts/{account_id}/access/identity_providers leaves out id, which no
+    //   field maps. The model lists the property in the request, but it is read
+    //   from the resource.
+    create: async (params) => {
+      try {
+        const output = await access.createIdentityProvider(
+          createRequest(params),
+        );
+        return { IdentityProviderId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: GET
+    //   /zones/{zone_id}/access/identity_providers/{identity_provider_id} can
+    //   make the step instead of GET
+    //   /accounts/{account_id}/access/identity_providers/{identity_provider_id}.
+    read: async (key) => {
+      let output: GetIdentityProviderOutput | undefined;
+      try {
+        output = await access.getIdentityProvider(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("AccessIdentityProvider was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PUT
+    //   /zones/{zone_id}/access/identity_providers/{identity_provider_id} can
+    //   make the step instead of PUT
+    //   /accounts/{account_id}/access/identity_providers/{identity_provider_id}.
+    update: async (key, _patch, params) => {
+      try {
+        await access.replaceIdentityProvider(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DELETE
+    //   /zones/{zone_id}/access/identity_providers/{identity_provider_id} can
+    //   make the step instead of DELETE
+    //   /accounts/{account_id}/access/identity_providers/{identity_provider_id}.
+    // TODO: A source identity provider cannot be deleted while it has a
+    //   federation grant.
+    delete: async (key) => {
+      try {
+        await access.deleteIdentityProvider(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type AccessIdentityProviderInstance = InstanceType<
+  typeof AccessIdentityProvider
+>;

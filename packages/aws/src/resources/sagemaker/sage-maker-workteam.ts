@@ -21,10 +21,12 @@ import {
   writeTags,
 } from "./shared";
 
-const { values } = await optionalPackage(
-  "sagemaker",
-  () => import("@notation/blueprints-aws-sagemaker/workteam"),
-);
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/workteam"),
+  )
+).values;
 
 const PRESIGN = "WorkerAccessConfiguration.S3Presign.IamPolicyConstraints";
 
@@ -203,10 +205,13 @@ export const SageMakerWorkteam = resource<SageMakerWorkteamSchema>({
     update: async (key, patch, params) => {
       const live = await read(key);
       if (changesSettings(patch)) {
+        // The blueprint doesn't say whether SageMaker clears what an update
+        // leaves out. So each setting goes with its live members that config
+        // doesn't set. `rejectChange` refuses to remove a member.
         await change(() =>
           sageMakerClient().updateWorkteam({
             WorkteamName: key.WorkteamName,
-            ...settingsToSend(SETTINGS, settingsOf(live), patch, params),
+            ...settingsToSend(SETTINGS, settingsOf(live), {}, params),
           }),
         );
       }

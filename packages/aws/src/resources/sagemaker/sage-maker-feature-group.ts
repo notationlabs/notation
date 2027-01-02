@@ -31,10 +31,12 @@ import {
   writeTags,
 } from "./shared";
 
-const { values } = await optionalPackage(
-  "sagemaker",
-  () => import("@notation/blueprints-aws-sagemaker/feature-group"),
-);
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/feature-group"),
+  )
+).values;
 
 const name = v.pipe(
   v.string(),

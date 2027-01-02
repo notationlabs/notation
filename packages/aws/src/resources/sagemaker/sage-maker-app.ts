@@ -19,10 +19,12 @@ import {
 } from "./shared";
 import { resourceSpec } from "./studio-settings";
 
-const { values } = await optionalPackage(
-  "sagemaker",
-  () => import("@notation/blueprints-aws-sagemaker/app"),
-);
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/app"),
+  )
+).values;
 
 type AppType = (typeof values)["AppType"][number];
 

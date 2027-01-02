@@ -16,10 +16,12 @@ import {
   writeTags,
 } from "./shared";
 
-const { values } = await optionalPackage(
-  "sagemaker",
-  () => import("@notation/blueprints-aws-sagemaker/model-package-group"),
-);
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/model-package-group"),
+  )
+).values;
 
 const managedConfiguration = v.strictObject({
   ManagedStorageType: v.optional(

@@ -149,9 +149,73 @@ export function createOnce<T>(
   });
 }
 
+export const codeOf = (error: unknown) =>
+  (errorMetadata(error) as { code?: string } | undefined)?.code;
+
 const hasNoCapacity = (error: unknown) =>
-  (errorMetadata(error) as { code?: string } | undefined)?.code ===
-  "InsufficientInstanceCapacity";
+  codeOf(error) === "InsufficientInstanceCapacity";
+
+/** Reads something that a create needs. Waits if EC2 can't find it yet. */
+export async function readNeeded<T>(
+  context: ResourceOperationContext | undefined,
+  read: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (!canAppear(error, context)) throw error;
+    throw waiting("EC2 to find a resource that this one needs", context);
+  }
+}
+
+/**
+ * Makes a create that takes no client token. When no clear answer arrives, the
+ * next attempt gets `sent` in its context. It must then look for the resource
+ * before it calls this again, because EC2 might have made it.
+ */
+export async function createSent<T>(
+  context: ResourceOperationContext | undefined,
+  create: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await create();
+  } catch (error) {
+    if (awsCallMayHaveTakenEffect(error) && Number(context?.waits ?? 0) < 5) {
+      throw waiting("EC2 to answer the create", context, { sent: true });
+    }
+    const thrown = createError(error, context);
+    if (!context?.sent || ResourceOperationPendingError.is(thrown)) {
+      throw thrown;
+    }
+    throw new ResourceCreationUnknownError((error as Error).message, {
+      cause: error,
+    });
+  }
+}
+
+/** Deletes something, and waits until EC2 no longer has it. */
+export const deleteAndWait = (
+  name: string,
+  context: ResourceOperationContext | undefined,
+  calls: { delete: () => Promise<unknown>; exists: () => Promise<boolean> },
+): Promise<void> =>
+  keepContext(context, async () => {
+    if (!context?.deleting) await remove(calls.delete);
+    if (await calls.exists()) {
+      throw waiting(`EC2 to delete ${name}`, context, { deleting: true });
+    }
+  });
+
+/** Whether a read finds the resource. */
+export async function isFound(read: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await read();
+    return true;
+  } catch (error) {
+    if (ResourceNotFoundError.is(error)) return false;
+    throw error;
+  }
+}
 
 /**
  * Configures a resource that the create has just made. EC2 assigned its ID, so

@@ -37,10 +37,12 @@ import {
   domainSettings,
 } from "./studio-settings";
 
-const { values } = await optionalPackage(
-  "sagemaker",
-  () => import("@notation/blueprints-aws-sagemaker/domain"),
-);
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/domain"),
+  )
+).values;
 
 type Values = typeof values;
 

@@ -29,10 +29,12 @@ import {
   writeTags,
 } from "./shared";
 
-const { values } = await optionalPackage(
-  "sagemaker",
-  () => import("@notation/blueprints-aws-sagemaker/endpoint"),
-);
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/endpoint"),
+  )
+).values;
 
 const ROUTING =
   "DeploymentConfig.BlueGreenUpdatePolicy.TrafficRoutingConfiguration";

@@ -1,0 +1,647 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateRuleInput,
+  ReplaceRuleInput,
+  GetRuleOutput,
+} from "@notation/blueprints-cloudflare/gateway";
+import { values } from "@notation/blueprints-cloudflare/gateway/rule";
+import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
+import { gateway } from "src/api/gateway";
+import type { DNSInternalViewInstance } from "src/resources/dns/dns-internal-view";
+
+export type GatewayRuleKey = {
+  AccountId: string;
+  RuleId: string;
+};
+
+export type GatewayRuleCreateParams = {
+  AccountId: string;
+  Action: (typeof values)["action"][number];
+  Description?: string;
+  DevicePosture?: string;
+  Enabled?: boolean;
+  Expiration?: v.InferOutput<(typeof gatewayRuleItems)["Expiration"]["value"]>;
+  Filters?: Array<(typeof values)["filters"][number]>;
+  Identity?: string;
+  RuleName: string;
+  Precedence?: number;
+  RuleSettings?: v.InferOutput<
+    (typeof gatewayRuleItems)["RuleSettings"]["value"]
+  >;
+  Schedule?: v.InferOutput<(typeof gatewayRuleItems)["Schedule"]["value"]>;
+  Traffic?: string;
+};
+
+export type GatewayRuleUpdateParams = {
+  Action: (typeof values)["action"][number];
+  Description?: string;
+  DevicePosture?: string;
+  Enabled?: boolean;
+  Expiration?: v.InferOutput<(typeof gatewayRuleItems)["Expiration"]["value"]>;
+  Filters?: Array<(typeof values)["filters"][number]>;
+  Identity?: string;
+  RuleName: string;
+  Precedence?: number;
+  RuleSettings?: v.InferOutput<
+    (typeof gatewayRuleItems)["RuleSettings"]["value"]
+  >;
+  Schedule?: v.InferOutput<(typeof gatewayRuleItems)["Schedule"]["value"]>;
+  Traffic?: string;
+};
+
+export type GatewayRuleReadResult = {
+  CreatedAt?: string;
+  DeletedAt?: string;
+  ReadOnly?: boolean;
+  Sharable?: boolean;
+  SourceAccount?: string;
+  UpdatedAt?: string;
+  Version?: number;
+  WarningStatus?: string;
+};
+
+export type GatewayRuleSchema = {
+  Key: GatewayRuleKey;
+  CreateParams: GatewayRuleCreateParams;
+  UpdateParams: GatewayRuleUpdateParams;
+  ReadResult: GatewayRuleReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type GatewayRuleDependencies = {
+  internalDNSView: DNSInternalViewInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from Cloudflare's documentation and API
+//   model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since Cloudflare assigns RuleId.
+// TODO: depend on cloudflare/tunnels/virtual-network, which has no resource in
+//   the package yet.
+const gatewayRule = resource<GatewayRuleSchema>({
+  type: "cloudflare/gateway/GatewayRule",
+  provider: "@notation/cloudflare/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const gatewayRuleItems = {
+  /** The ID of the Cloudflare account that owns the resource. */
+  AccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** Identify the API resource with a UUID. */
+  RuleId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** Specify the action to perform when the associated traffic, identity, and device posture expressions either absent or evaluate to `true`. */
+  Action: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.action),
+  },
+  /** Specify the rule description. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Use expand("<profile_id>") to reference a same-account traffic
+  //   profile whose section matches device_posture and whose compatible_filters
+  //   include the rule’s filter. Rules that reference profiles cannot be shared
+  //   across accounts.
+  // TODO: Gateway normalizes this expression before storage. Use the returned
+  //   expression when comparing configured state.
+  /** Specify the wirefilter expression used for device posture check. */
+  DevicePosture: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specify whether the rule is enabled. */
+  Enabled: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Reset requires both expiration.expires_at and expiration.duration and
+  //   applies after the duration has elapsed.
+  // TODO: expiration.duration: check: at least 5.
+  // TODO: expiration.expired: an output inside an input value, left out.
+  /** Defines the expiration time stamp and default duration of a DNS policy. */
+  Expiration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Defines the default duration a policy active in minutes.
+       *
+       * Constraint: at least 5
+       */
+      duration: v.optional(v.pipe(v.number(), v.integer())),
+      /** Show the timestamp when the policy expires and stops applying. */
+      expires_at: v.string(),
+    }),
+  },
+  // TODO: check: 1 entries.
+  // TODO: Each rule applies to a single policy filter.
+  /**
+   * Specify the protocol or layer to evaluate the traffic, identity, and device posture expressions.
+   *
+   * Constraint: 1 entries
+   */
+  Filters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.filters)),
+  },
+  // TODO: Use expand("<profile_id>") to reference a same-account traffic
+  //   profile whose section matches identity and whose compatible_filters include
+  //   the rule’s filter. Rules that reference profiles cannot be shared across
+  //   accounts.
+  // TODO: Gateway normalizes this expression before storage. Use the returned
+  //   expression when comparing configured state.
+  /** Specify the wirefilter expression used for identity matching. */
+  Identity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specify the rule name. */
+  RuleName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Gateway evaluates applicable rules in ascending precedence within
+  //   each phase.
+  /** Set the order of your rules. */
+  Precedence: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: rule_settings.biso_admin_controls.wm_id: check: 1 to 36 characters.
+  // TODO: rule_settings.forward.worker_id: check: matching ^[0-9a-f]{32}$.
+  // TODO: rule_settings.forward.worker_id: Forward uses the public ID of the
+  //   target Worker.
+  // TODO: rule_settings.resolve_dns_through_cloudflare: This setting requires a
+  //   resolver rule with action resolve. It cannot be combined with dns_resolvers
+  //   or resolve_dns_internally.
+  /** Defines settings for this rule. */
+  RuleSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Add custom headers to allowed requests as key-value pairs. */
+      add_headers: v.optional(v.record(v.string(), v.unknown())),
+      /** Set to enable MSP children to bypass this rule. */
+      allow_child_bypass: v.optional(v.boolean()),
+      /** Configure browser isolation behavior. */
+      biso_admin_controls: v.optional(
+        v.object({
+          /** Configure copy behavior. */
+          copy: v.optional(
+            v.picklist(values["rule_settings.biso_admin_controls.copy"]),
+          ),
+          /** Set to false to enable copy-pasting. */
+          dcp: v.optional(v.boolean()),
+          /** Set to false to enable downloading. */
+          dd: v.optional(v.boolean()),
+          /** Set to false to enable keyboard usage. */
+          dk: v.optional(v.boolean()),
+          /** Configure download behavior. */
+          download: v.optional(
+            v.picklist(values["rule_settings.biso_admin_controls.download"]),
+          ),
+          /** Set to false to enable printing. */
+          dp: v.optional(v.boolean()),
+          /** Set to false to enable uploading. */
+          du: v.optional(v.boolean()),
+          /** Configure keyboard usage behavior. */
+          keyboard: v.optional(
+            v.picklist(values["rule_settings.biso_admin_controls.keyboard"]),
+          ),
+          /** Configure paste behavior. */
+          paste: v.optional(
+            v.picklist(values["rule_settings.biso_admin_controls.paste"]),
+          ),
+          /** Configure print behavior. */
+          printing: v.optional(
+            v.picklist(values["rule_settings.biso_admin_controls.printing"]),
+          ),
+          /** Configure upload behavior. */
+          upload: v.optional(
+            v.picklist(values["rule_settings.biso_admin_controls.upload"]),
+          ),
+          /** Indicate which version of the browser isolation controls should apply. */
+          version: v.optional(
+            v.picklist(values["rule_settings.biso_admin_controls.version"]),
+          ),
+          /**
+           * Specify the watermark ID (UUID) to apply to the isolated browser session.
+           *
+           * Constraint: 1 to 36 characters
+           */
+          wm_id: v.optional(v.string()),
+        }),
+      ),
+      /** Configure custom block page settings. */
+      block_page: v.optional(
+        v.object({
+          /** Specify whether to pass the context information as query parameters. */
+          include_context: v.optional(v.boolean()),
+          /** Specify the URI to which the user is redirected. */
+          target_uri: v.string(),
+        }),
+      ),
+      /** Enable the custom block page. */
+      block_page_enabled: v.optional(v.boolean()),
+      /** Explain why the rule blocks the request. */
+      block_reason: v.optional(v.string()),
+      /** Set to enable MSP accounts to bypass their parent's rules. */
+      bypass_parent_rule: v.optional(v.boolean()),
+      /** Configure session check behavior. */
+      check_session: v.optional(
+        v.object({
+          /** Sets the required session freshness threshold. */
+          duration: v.optional(v.string()),
+          /** Enable session enforcement. */
+          enforce: v.optional(v.boolean()),
+        }),
+      ),
+      /** Remove headers from allowed requests by name. */
+      delete_headers: v.optional(v.array(v.string())),
+      /** Configure custom resolvers to route queries that match the resolver policy. */
+      dns_resolvers: v.optional(
+        v.object({
+          ipv4: v.optional(
+            v.array(
+              v.object({
+                /** Specify the IPv4 address of the upstream resolver. */
+                ip: v.string(),
+                /** Specify a port number to use for the upstream resolver. */
+                port: v.optional(v.pipe(v.number(), v.integer())),
+                /** Indicate whether to connect to this resolver over a private network. */
+                route_through_private_network: v.optional(v.boolean()),
+                /** Specify an optional virtual network for this resolver. */
+                vnet_id: v.optional(v.string()),
+              }),
+            ),
+          ),
+          ipv6: v.optional(
+            v.array(
+              v.object({
+                /** Specify the IPv6 address of the upstream resolver. */
+                ip: v.string(),
+                /** Specify a port number to use for the upstream resolver. */
+                port: v.optional(v.pipe(v.number(), v.integer())),
+                /** Indicate whether to connect to this resolver over a private network. */
+                route_through_private_network: v.optional(v.boolean()),
+                /** Specify an optional virtual network for this resolver. */
+                vnet_id: v.optional(v.string()),
+              }),
+            ),
+          ),
+        }),
+      ),
+      /** Configure how Gateway Proxy traffic egresses. */
+      egress: v.optional(
+        v.object({
+          /** Specify the IPv4 address to use for egress. */
+          ipv4: v.optional(v.string()),
+          /** Specify the fallback IPv4 address to use for egress when the primary IPv4 fails. */
+          ipv4_fallback: v.optional(v.string()),
+          /** Specify the IPv6 range to use for egress. */
+          ipv6: v.optional(v.string()),
+        }),
+      ),
+      /** Configure whether a copy of the HTTP request will be sent to storage when the rule matches. */
+      forensic_copy: v.optional(
+        v.object({
+          /** Enable sending the copy to storage. */
+          enabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** Forward matching HTTP requests to a Worker. */
+      forward: v.optional(
+        v.object({
+          /**
+           * Specify the public Worker ID of the target Worker.
+           *
+           * Constraint: matching ^[0-9a-f]{32}$
+           */
+          worker_id: v.string(),
+        }),
+      ),
+      /** Ignore category matches at CNAME domains in a response. */
+      ignore_cname_category_matches: v.optional(v.boolean()),
+      /** Specify whether to disable DNSSEC validation (for Allow actions) [INSECURE]. */
+      insecure_disable_dnssec_validation: v.optional(v.boolean()),
+      /** Enable IPs in DNS resolver category blocks. */
+      ip_categories: v.optional(v.boolean()),
+      /** Indicates whether to include IPs in DNS resolver indicator feed blocks. */
+      ip_indicator_feeds: v.optional(v.boolean()),
+      /** Send matching traffic to the supplied destination IP address and port. */
+      l4override: v.optional(
+        v.object({
+          /** Defines the IPv4 or IPv6 address. */
+          ip: v.optional(v.string()),
+          /** Defines a port number to use for TCP/UDP overrides. */
+          port: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+      /** Configure a notification to display on the user's device when this rule matched. */
+      notification_settings: v.optional(
+        v.object({
+          /** Enable notification. */
+          enabled: v.optional(v.boolean()),
+          /** Indicates whether to pass the context information as query parameters. */
+          include_context: v.optional(v.boolean()),
+          /** Customize the message shown in the notification. */
+          msg: v.optional(v.string()),
+          /** Defines an optional URL to direct users to additional information. */
+          support_url: v.optional(v.string()),
+        }),
+      ),
+      /** Defines a hostname for override, for the matching DNS queries. */
+      override_host: v.optional(v.string()),
+      /** Defines a an IP or set of IPs for overriding matched DNS queries. */
+      override_ips: v.optional(v.array(v.string())),
+      /** Configure DLP payload logging. */
+      payload_log: v.optional(
+        v.object({
+          /** Enable DLP payload logging for this rule. */
+          enabled: v.optional(v.boolean()),
+        }),
+      ),
+      /** Configure settings that apply to quarantine rules. */
+      quarantine: v.optional(
+        v.object({
+          /** Specify the types of files to sandbox. */
+          file_types: v.optional(
+            v.array(v.picklist(values["rule_settings.quarantine.file_types"])),
+          ),
+        }),
+      ),
+      /** Apply settings to redirect rules. */
+      redirect: v.optional(
+        v.object({
+          /** Specify whether to pass the context information as query parameters. */
+          include_context: v.optional(v.boolean()),
+          /** Specify whether to append the path and query parameters from the original request to target_uri. */
+          preserve_path_and_query: v.optional(v.boolean()),
+          /** Specify the URI to which the user is redirected. */
+          target_uri: v.string(),
+        }),
+      ),
+      /** Configure to forward the query to the internal DNS service, passing the specified 'view_id' as input. */
+      resolve_dns_internally: v.optional(
+        v.object({
+          /** Specify the fallback behavior to apply when the internal DNS response code differs from 'NOERROR' or when the response data contains only CNAME records for 'A' or 'AAAA' queries. */
+          fallback: v.optional(
+            v.picklist(values["rule_settings.resolve_dns_internally.fallback"]),
+          ),
+          /** Specify the internal DNS view identifier to pass to the internal DNS service. */
+          view_id: v.optional(v.string()),
+        }),
+      ),
+      /** Enable to send queries that match the policy to Cloudflare's default 1.1.1.1 DNS resolver. */
+      resolve_dns_through_cloudflare: v.optional(v.boolean()),
+      /** Replace existing headers on allowed requests with the specified key-value pairs. */
+      set_headers: v.optional(v.record(v.string(), v.unknown())),
+      /** Configure behavior when an upstream certificate is invalid or an SSL error occurs. */
+      untrusted_cert: v.optional(
+        v.object({
+          /** Defines the action performed when an untrusted certificate seen. */
+          action: v.optional(
+            v.picklist(values["rule_settings.untrusted_cert.action"]),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** Defines the schedule for activating DNS policies. */
+  Schedule: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specify the time intervals when the rule is active on Fridays, in the increasing order from 00:00-24:00. */
+      fri: v.optional(v.string()),
+      /** Specify the time intervals when the rule is active on Mondays, in the increasing order from 00:00-24:00(capped at maximum of 6 time splits). */
+      mon: v.optional(v.string()),
+      /** Specify the time intervals when the rule is active on Saturdays, in the increasing order from 00:00-24:00. */
+      sat: v.optional(v.string()),
+      /** Specify the time intervals when the rule is active on Sundays, in the increasing order from 00:00-24:00. */
+      sun: v.optional(v.string()),
+      /** Specify the time intervals when the rule is active on Thursdays, in the increasing order from 00:00-24:00. */
+      thu: v.optional(v.string()),
+      /** Specify the time zone for rule evaluation. */
+      time_zone: v.optional(v.string()),
+      /** Specify the time intervals when the rule is active on Tuesdays, in the increasing order from 00:00-24:00. */
+      tue: v.optional(v.string()),
+      /** Specify the time intervals when the rule is active on Wednesdays, in the increasing order from 00:00-24:00. */
+      wed: v.optional(v.string()),
+    }),
+  },
+  // TODO: Use expand("<profile_id>") to reference a same-account traffic
+  //   profile whose section matches traffic and whose compatible_filters include
+  //   the rule’s filter. Rules that reference profiles cannot be shared across
+  //   accounts.
+  // TODO: Gateway normalizes this expression before storage. Use the returned
+  //   expression when comparing configured state.
+  // TODO: Gateway selectors can match DNS locations and Zero Trust lists
+  //   embedded in expressions.
+  /** Specify the wirefilter expression used for traffic matching. */
+  Traffic: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicate the date of deletion, if any. */
+  DeletedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicate that this rule is shared via the Orgs API and read only. */
+  ReadOnly: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Indicate that this rule is sharable via the Orgs API. */
+  Sharable: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Provide the account tag of the account that created the rule. */
+  SourceAccount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicate the version number of the rule(read-only). */
+  Version: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Indicate a warning for a misconfigured rule, if any. */
+  WarningStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (params: GatewayRuleCreateParams): CreateRuleInput => ({
+  account_id: params.AccountId,
+  action: params.Action,
+  description: params.Description,
+  device_posture: params.DevicePosture,
+  enabled: params.Enabled,
+  expiration: params.Expiration,
+  filters: params.Filters,
+  identity: params.Identity,
+  name: params.RuleName,
+  precedence: params.Precedence,
+  rule_settings: params.RuleSettings,
+  schedule: params.Schedule,
+  traffic: params.Traffic,
+});
+
+const updateRequest = (
+  key: GatewayRuleKey,
+  params: GatewayRuleUpdateParams,
+): ReplaceRuleInput => ({
+  rule_id: key.RuleId,
+  account_id: key.AccountId,
+  action: params.Action,
+  description: params.Description,
+  device_posture: params.DevicePosture,
+  enabled: params.Enabled,
+  expiration: params.Expiration,
+  filters: params.Filters,
+  identity: params.Identity,
+  name: params.RuleName,
+  precedence: params.Precedence,
+  rule_settings: params.RuleSettings,
+  schedule: params.Schedule,
+  traffic: params.Traffic,
+});
+
+const keyRequest = (key: GatewayRuleKey) => ({
+  rule_id: key.RuleId,
+  account_id: key.AccountId,
+});
+
+const readParams = (output: GetRuleOutput) => ({
+  Action: output.action,
+  Description: output.description,
+  DevicePosture: output.device_posture,
+  Enabled: output.enabled,
+  Expiration: output.expiration,
+  Filters: output.filters,
+  Identity: output.identity,
+  RuleName: output.name,
+  Precedence: output.precedence,
+  RuleSettings: output.rule_settings,
+  Schedule: output.schedule,
+  Traffic: output.traffic,
+  CreatedAt: output.created_at,
+  DeletedAt: output.deleted_at,
+  ReadOnly: output.read_only,
+  Sharable: output.sharable,
+  SourceAccount: output.source_account,
+  UpdatedAt: output.updated_at,
+  Version: output.version,
+  WarningStatus: output.warning_status,
+});
+
+/**
+ * Manages DNS, network, HTTP, egress and resolver policies.
+ *
+ * Follows the blueprint `cloudflare/gateway/rule` at version 1.0.0.
+ */
+export const GatewayRule = gatewayRule
+  .defineSchema(gatewayRuleItems)
+  .defineOperations({
+    // TODO: Pass enabled=true to make a new rule effective. Otherwise it
+    //   defaults to disabled.
+    create: async (params) => {
+      try {
+        const output = await gateway.createRule(createRequest(params));
+        return { RuleId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetRuleOutput | undefined;
+      try {
+        output = await gateway.getRule(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("GatewayRule was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PATCH /accounts/{account_id}/gateway/rules/{rule_id} can make the
+    //   step instead of PUT /accounts/{account_id}/gateway/rules/{rule_id}.
+    // TODO: make PUT /accounts/{account_id}/gateway/rules/{rule_id} only when
+    //   The caller wants to change fields of a single rule.
+    // TODO: after PUT /accounts/{account_id}/gateway/rules/{rule_id}, make
+    //   PATCH /accounts/{account_id}/gateway/rules when The caller wants to patch
+    //   selected fields on multiple rules.
+    // TODO: after PUT /accounts/{account_id}/gateway/rules/{rule_id}, make POST
+    //   /accounts/{account_id}/gateway/rules/{rule_id}/reset_expiration when The
+    //   caller wants to reset an elapsed expiration using the default duration.
+    // TODO: Batch PATCH takes an array of rule IDs and the fields to change for
+    //   each rule: name, description, precedence or enabled.
+    update: async (key, _patch, params) => {
+      try {
+        await gateway.replaceRule(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      try {
+        await gateway.deleteRule(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<GatewayRuleDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AccountId: deps.internalDNSView.output.AccountId,
+  }));
+
+export type GatewayRuleInstance = InstanceType<typeof GatewayRule>;

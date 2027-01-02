@@ -17,10 +17,12 @@ import {
   writeTags,
 } from "./shared";
 
-const { values } = await optionalPackage(
-  "sagemaker",
-  () => import("@notation/blueprints-aws-sagemaker/endpoint-config"),
-);
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/endpoint-config"),
+  )
+).values;
 
 const maybe = <const S extends v.GenericSchema>(schema: S) =>
   v.optional(schema);

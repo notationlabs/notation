@@ -29,10 +29,12 @@ import {
 } from "./shared";
 import { spaceSettings } from "./studio-settings";
 
-const { values } = await optionalPackage(
-  "sagemaker",
-  () => import("@notation/blueprints-aws-sagemaker/space"),
-);
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/space"),
+  )
+).values;
 
 const settings = {
   SpaceSettings: v.strictObject({

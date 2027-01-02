@@ -5,10 +5,12 @@ import { plainUrl, text, whole } from "./shared";
 // The settings that Studio domains and spaces share. SageMaker checks the
 // forms of ARNs, paths and names.
 
-const { values } = await optionalPackage(
-  "sagemaker",
-  () => import("@notation/blueprints-aws-sagemaker/domain"),
-);
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/domain"),
+  )
+).values;
 
 const maybe = <const S extends v.GenericSchema>(schema: S) =>
   v.optional(schema);

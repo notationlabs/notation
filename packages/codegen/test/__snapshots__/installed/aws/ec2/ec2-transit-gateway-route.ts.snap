@@ -1,0 +1,287 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateTransitGatewayRouteInput,
+  ReplaceTransitGatewayRouteInput,
+  SearchTransitGatewayRoutesOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2TransitGatewayRouteTableInstance } from "src/resources/ec2/ec2-transit-gateway-route-table";
+import type { EC2ManagedPrefixListInstance } from "src/resources/ec2/ec2-managed-prefix-list";
+import type { EC2TransitGatewayRouteTableAnnouncementInstance } from "src/resources/ec2/ec2-transit-gateway-route-table-announcement";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/transit-gateway-route"),
+  )
+).values;
+
+export type EC2TransitGatewayRouteKey = {
+  TransitGatewayRouteTableId: string;
+  DestinationCidrBlock: string;
+};
+
+export type EC2TransitGatewayRouteCreateParams = {
+  TransitGatewayRouteTableId: string;
+  DestinationCidrBlock: string;
+  TransitGatewayAttachmentId?: string;
+  Blackhole?: boolean;
+};
+
+export type EC2TransitGatewayRouteUpdateParams = {
+  TransitGatewayAttachmentId?: string;
+  Blackhole?: boolean;
+};
+
+export type EC2TransitGatewayRouteReadResult = {
+  TransitGatewayAttachments?: v.InferOutput<
+    (typeof ec2TransitGatewayRouteItems)["TransitGatewayAttachments"]["value"]
+  >;
+  Type?: (typeof values)["Type"][number];
+  State?: (typeof values)["State"][number];
+  PrefixListId?: string;
+  TransitGatewayRouteTableAnnouncementId?: string;
+};
+
+export type EC2TransitGatewayRouteSchema = {
+  Key: EC2TransitGatewayRouteKey;
+  CreateParams: EC2TransitGatewayRouteCreateParams;
+  UpdateParams: EC2TransitGatewayRouteUpdateParams;
+  ReadResult: EC2TransitGatewayRouteReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2TransitGatewayRouteDependencies = {
+  transitGatewayRouteTable: EC2TransitGatewayRouteTableInstance;
+  managedPrefixList: EC2ManagedPrefixListInstance;
+  transitGatewayRouteTableAnnouncement: EC2TransitGatewayRouteTableAnnouncementInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const ec2TransitGatewayRoute = resource<EC2TransitGatewayRouteSchema>({
+  type: "aws/ec2/EC2TransitGatewayRoute",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2TransitGatewayRouteItems = {
+  /** The ID of the transit gateway route table. */
+  TransitGatewayRouteTableId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The CIDR range used for destination matches. */
+  DestinationCidrBlock: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: SearchTransitGatewayRoutes doesn't return it.
+  /** The ID of the attachment. */
+  TransitGatewayAttachmentId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: SearchTransitGatewayRoutes doesn't return it.
+  /** Indicates whether to drop traffic that matches this route. */
+  Blackhole: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The attachments. */
+  TransitGatewayAttachments: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The ID of the resource. */
+        ResourceId: v.optional(v.string()),
+        /** The ID of the attachment. */
+        TransitGatewayAttachmentId: v.optional(v.string()),
+        /** The resource type. */
+        ResourceType: v.optional(
+          v.picklist(values["TransitGatewayAttachments[].ResourceType"]),
+        ),
+      }),
+    ),
+  },
+  /** The route type. */
+  Type: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Type),
+  },
+  /** The state of the route. */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.State),
+  },
+  /** The ID of the prefix list used for destination matches. */
+  PrefixListId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the transit gateway route table announcement. */
+  TransitGatewayRouteTableAnnouncementId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2TransitGatewayRouteCreateParams,
+): CreateTransitGatewayRouteInput => ({
+  DestinationCidrBlock: params.DestinationCidrBlock,
+  TransitGatewayRouteTableId: params.TransitGatewayRouteTableId,
+  TransitGatewayAttachmentId: params.TransitGatewayAttachmentId,
+  Blackhole: params.Blackhole,
+});
+
+const updateRequest = (
+  key: EC2TransitGatewayRouteKey,
+  params: EC2TransitGatewayRouteUpdateParams,
+): ReplaceTransitGatewayRouteInput => ({
+  DestinationCidrBlock: key.DestinationCidrBlock,
+  TransitGatewayRouteTableId: key.TransitGatewayRouteTableId,
+  TransitGatewayAttachmentId: params.TransitGatewayAttachmentId,
+  Blackhole: params.Blackhole,
+});
+
+const readRequest = (key: EC2TransitGatewayRouteKey) => ({
+  TransitGatewayRouteTableId: key.TransitGatewayRouteTableId,
+});
+
+const deleteRequest = (key: EC2TransitGatewayRouteKey) => ({
+  TransitGatewayRouteTableId: key.TransitGatewayRouteTableId,
+  DestinationCidrBlock: key.DestinationCidrBlock,
+});
+
+const readParams = (
+  output: NonNullable<SearchTransitGatewayRoutesOutput["Routes"]>[number],
+) => ({
+  TransitGatewayAttachments: output.TransitGatewayAttachments,
+  Type: output.Type,
+  State: output.State,
+  PrefixListId: output.PrefixListId,
+  TransitGatewayRouteTableAnnouncementId:
+    output.TransitGatewayRouteTableAnnouncementId,
+});
+
+/**
+ * Manages transit gateway route in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/transit-gateway-route` at version 1.1.0.
+ */
+export const EC2TransitGatewayRoute = ec2TransitGatewayRoute
+  .defineSchema(ec2TransitGatewayRouteItems)
+  .defineOperations({
+    // TODO: Choose an attachment as the next hop or create a blackhole route to
+    //   drop traffic. A destination is an IPv4 or IPv6 CIDR.
+    // TODO: the request of CreateTransitGatewayRoute leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.createTransitGatewayRoute(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match TransitGatewayRouteTableId, DestinationCidrBlock in the
+    //   results. Follow pagination when the request can return more than one
+    //   page.
+    // TODO: the request of SearchTransitGatewayRoutes leaves out Filters, which
+    //   no field maps, though SearchTransitGatewayRoutes requires it. One or more
+    //   filters.
+    // TODO: the request of SearchTransitGatewayRoutes leaves out
+    //   Filters[].Name, which no field maps. The name of the filter.
+    // TODO: the request of SearchTransitGatewayRoutes leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: the request of SearchTransitGatewayRoutes leaves out MaxResults,
+    //   which no field maps. The maximum number of routes to return.
+    // TODO: the request of SearchTransitGatewayRoutes leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of SearchTransitGatewayRoutes leaves out NextToken,
+    //   which no field maps. The token for the next page of results.
+    // TODO: SearchTransitGatewayRoutes returns its result in pages, and the
+    //   draft reads only the first page.
+    read: async (key) => {
+      let output: SearchTransitGatewayRoutesOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.searchTransitGatewayRoutes(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const entry = output?.Routes?.find(
+        (entry) => entry.DestinationCidrBlock === key.DestinationCidrBlock,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2TransitGatewayRoute was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Replace the target or convert the route to a blackhole using the
+    //   same table and destination.
+    // TODO: the request of ReplaceTransitGatewayRoute leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.replaceTransitGatewayRoute(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: the request of DeleteTransitGatewayRoute leaves out DryRun, which
+    //   no field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteTransitGatewayRoute(deleteRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<EC2TransitGatewayRouteDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    TransitGatewayRouteTableId:
+      deps.transitGatewayRouteTable.output.TransitGatewayRouteTableId,
+  }));
+
+export type EC2TransitGatewayRouteInstance = InstanceType<
+  typeof EC2TransitGatewayRoute
+>;
