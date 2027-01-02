@@ -1,25 +1,34 @@
 # Amazon SageMaker AI
 
-Amazon SageMaker AI builds, trains and hosts machine learning models. These resources manage tuning jobs, monitoring job definitions, experiments, inference routing, human review and other parts of that work.
+Amazon SageMaker AI builds, trains and hosts machine learning models. These resources manage tuning and processing jobs, model monitoring, experiments, inference routing, human review and other parts of that work.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class                                                              | Manages                                               | Status       |
-| :----------------------------------------------------------------- | :---------------------------------------------------- | :----------- |
-| [`SageMakerAction`](#actions-and-contexts)                         | An action in the lineage of your models               | **Untested** |
-| [`SageMakerContext`](#actions-and-contexts)                        | A context in the lineage of your models               | **Untested** |
-| [`SageMakerExperiment`](#experiment)                               | A group of trials                                     | **Untested** |
-| [`SageMakerAiWorkloadConfig`](#ai-workload-config)                 | Datasets and benchmark settings for performance tests | **Untested** |
-| [`SageMakerHyperParameterTuningJob`](#hyperparameter-tuning-job)   | A job that searches for the best hyperparameters      | **Untested** |
-| [`SageMakerImage`](#image)                                         | A custom image for SageMaker Studio                   | **Untested** |
-| [`SageMakerHub`](#hub)                                             | A private collection of models and other content      | **Untested** |
-| [`SageMakerHumanTaskUi`](#human-review)                            | The web page that a human reviewer works on           | **Untested** |
-| [`SageMakerFlowDefinition`](#human-review)                         | When people review predictions, and who does          | **Untested** |
-| [`SageMakerDataQualityJobDefinition`](#monitoring-job-definitions) | A job that checks the data that a model gets          | **Untested** |
-| [`SageMakerModelBiasJobDefinition`](#monitoring-job-definitions)   | A job that checks a model for bias                    | **Untested** |
-| [`SageMakerInferenceExperiment`](#inference-experiment)            | A test of a new model on the traffic of an endpoint   | **Untested** |
-| [`SageMakerInferenceRouter`](#inference-router)                    | Where requests for inference go                       | **Untested** |
-| [`SageMakerMlflowTrackingServer`](#mlflow-tracking-server)         | A managed MLflow server                               | **Untested** |
+| Class                                                                      | Manages                                                 | Status       |
+| :------------------------------------------------------------------------- | :------------------------------------------------------ | :----------- |
+| [`SageMakerAction`](#actions-and-contexts)                                 | An action in the lineage of your models                 | **Untested** |
+| [`SageMakerContext`](#actions-and-contexts)                                | A context in the lineage of your models                 | **Untested** |
+| [`SageMakerExperiment`](#experiment)                                       | A group of trials                                       | **Untested** |
+| [`SageMakerTrial`](#trials-and-trial-components)                           | A set of steps in an experiment                         | **Untested** |
+| [`SageMakerTrialComponent`](#trials-and-trial-components)                  | A step of a trial, such as a training run               | **Untested** |
+| [`SageMakerAiWorkloadConfig`](#ai-workload-config)                         | Datasets and benchmark settings for performance tests   | **Untested** |
+| [`SageMakerHyperParameterTuningJob`](#hyperparameter-tuning-job)           | A job that searches for the best hyperparameters        | **Untested** |
+| [`SageMakerProcessingJob`](#processing-job)                                | A job that prepares data or evaluates a model           | **Untested** |
+| [`SageMakerImage`](#image)                                                 | A custom image for SageMaker Studio                     | **Untested** |
+| [`SageMakerUserProfile`](#user-profile)                                    | A person's access and settings in a Studio domain       | **Untested** |
+| [`SageMakerStudioLifecycleConfig`](#studio-lifecycle-config)               | A script that runs when a Studio app starts             | **Untested** |
+| [`SageMakerHub`](#hub)                                                     | A private collection of models and other content        | **Untested** |
+| [`SageMakerHumanTaskUi`](#human-review)                                    | The web page that a human reviewer works on             | **Untested** |
+| [`SageMakerFlowDefinition`](#human-review)                                 | When people review predictions, and who does            | **Untested** |
+| [`SageMakerDataQualityJobDefinition`](#monitoring-job-definitions)         | A job that checks the data that a model gets            | **Untested** |
+| [`SageMakerModelBiasJobDefinition`](#monitoring-job-definitions)           | A job that checks a model for bias                      | **Untested** |
+| [`SageMakerModelQualityJobDefinition`](#monitoring-job-definitions)        | A job that checks the predictions of a model            | **Untested** |
+| [`SageMakerModelExplainabilityJobDefinition`](#monitoring-job-definitions) | A job that checks how features affect predictions       | **Untested** |
+| [`SageMakerMonitoringSchedule`](#monitoring-schedule)                      | When a monitoring job runs                              | **Untested** |
+| [`SageMakerModelMonitorConfig`](#model-monitor-config)                     | Scheduled evaluations of an endpoint or a Bedrock model | **Untested** |
+| [`SageMakerInferenceExperiment`](#inference-experiment)                    | A test of a new model on the traffic of an endpoint     | **Untested** |
+| [`SageMakerInferenceRouter`](#inference-router)                            | Where requests for inference go                         | **Untested** |
+| [`SageMakerMlflowTrackingServer`](#mlflow-tracking-server)                 | A managed MLflow server                                 | **Untested** |
 
 SageMaker AI is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -35,6 +44,7 @@ Import the classes from the path of the service, `@notation/aws/resources/sagema
 - **Some descriptions and settings are required.** AWS doesn't document whether an update that leaves out a setting also clears it.
 - **Only settings that AWS can update can change.** The sections below say which. Deploy doesn't compare the others with the live resource.
 - **`Tags` is an object**, such as `{ team: "ml" }`. Deploy removes a tag that isn't in your code.
+- **Keep secrets out of scripts, `Environment` and arguments.** The state stores them as plain text. Read a secret from AWS Secrets Manager when the code runs.
 - **Roles and other resources are set by ARN or name.** Create them outside these resources, or use the outputs of other resources.
 
 ## Actions and contexts
@@ -94,6 +104,46 @@ export const churn = new SageMakerExperiment("sagemaker:experiment", {
 
 `DisplayName`, `Description` and `Tags` can change. AWS only deletes an experiment without trials, so delete its trials first. Deploy doesn't do this.
 
+## Trials and trial components
+
+A trial belongs to an experiment. A trial component describes one step, with its parameters and artifacts:
+
+```ts [infra/experiments.ts]
+import {
+  SageMakerTrial,
+  SageMakerTrialComponent,
+} from "@notation/aws/resources/sagemaker";
+
+export const baseline = new SageMakerTrial("sagemaker:baseline", {
+  config: {
+    TrialName: `${app}-${stage}-baseline`,
+    ExperimentName: churn.outputRef("ExperimentName"),
+    DisplayName: "Baseline",
+  },
+});
+
+export const training = new SageMakerTrialComponent("sagemaker:training", {
+  config: {
+    TrialComponentName: `${app}-${stage}-training`,
+    DisplayName: "Training",
+    Status: { PrimaryStatus: "Completed" },
+    StartTime: new Date("2027-01-10T09:00:00Z"),
+    EndTime: new Date("2027-01-10T10:00:00Z"),
+    Parameters: { depth: { NumberValue: 6 } },
+    InputArtifacts: { data: { Value: "s3://datasets/churn" } },
+    OutputArtifacts: {},
+  },
+});
+```
+
+`DisplayName` and `Tags` of a trial can change. All settings of a component can change, except its name and `MetadataProperties`.
+
+These resources don't add a component to a trial, so associate them outside Notation. Remove the components of a trial before you destroy the trial, and remove a component from its trials before you destroy the component. Deploy doesn't do this.
+
+**Check a component in AWS after you remove a parameter or an artifact from your code.** Deploy sends the ones that you declare, and doesn't ask AWS to remove the others. If each deploy plans the same change, AWS kept it.
+
+**A destroy of a component also removes its metrics.**
+
 ## AI workload config
 
 A workload config stores the datasets and settings that performance tests of generative AI inference use:
@@ -123,6 +173,36 @@ Set `HyperParameterTuningJobName` and `HyperParameterTuningJobConfig`. `Training
 
 Deploy doesn't stop a job, so stop a running job before you destroy it. A destroy removes the record of the job and of its results from SageMaker AI. AWS keeps the training jobs, their model artifacts and the IAM role.
 
+## Processing job
+
+A processing job runs a container once, to prepare data or evaluate a model. **Deploy starts the job, and doesn't wait for it to finish.** It also doesn't report a job that fails.
+
+```ts [infra/processing.ts]
+import { SageMakerProcessingJob } from "@notation/aws/resources/sagemaker";
+
+export const prepare = new SageMakerProcessingJob("sagemaker:prepare", {
+  config: {
+    ProcessingJobName: `${app}-${stage}-prepare`,
+    RoleArn: "arn:aws:iam::123456789012:role/sagemaker-processing",
+    AppSpecification: {
+      ImageUri: "123456789012.dkr.ecr.eu-west-1.amazonaws.com/prepare:1",
+    },
+    ProcessingResources: {
+      ClusterConfig: {
+        InstanceCount: 1,
+        InstanceType: "ml.m5.xlarge",
+        VolumeSizeInGB: 20,
+      },
+    },
+    StoppingCondition: { MaxRuntimeInSeconds: 3600 },
+  },
+});
+```
+
+`ProcessingInputs` and `ProcessingOutputConfig` copy data from and to S3. Only `Tags` can change. To run the job again, declare one with a new resource ID and name.
+
+AWS only deletes a job that has ended, so stop a running job before you destroy it. A destroy removes the record of the job from SageMaker AI.
+
 ## Image
 
 An image is a name for the versions of a container image that you use in SageMaker Studio:
@@ -143,6 +223,50 @@ export const notebooks = new SageMakerImage("sagemaker:image", {
 `DisplayName`, `Description`, `RoleArn` and `Tags` can change. Create the versions of the image outside Notation.
 
 **A destroy also deletes every version of the image.** The container images in Amazon ECR stay.
+
+## User profile
+
+A user profile gives a person access to a Studio domain, and holds their settings:
+
+```ts [infra/studio.ts]
+import { SageMakerUserProfile } from "@notation/aws/resources/sagemaker";
+
+export const ada = new SageMakerUserProfile("sagemaker:ada", {
+  config: {
+    DomainId: "d-abcdefghijkl",
+    UserProfileName: "ada",
+    UserSettings: {
+      ExecutionRole: "arn:aws:iam::123456789012:role/sagemaker-studio",
+    },
+  },
+});
+```
+
+`UserSettings` and `Tags` can change. Set `UserSettings` to `{}` to declare no settings. AWS doesn't document whether it clears a setting that you remove from `UserSettings`, so check the profile after you remove one.
+
+Delete the apps of the profile before you destroy it. Deploy doesn't do this. The person then loses access, but their files stay on the Amazon EFS volume of the domain.
+
+## Studio lifecycle config
+
+A lifecycle config is a shell script that runs when a Studio app starts. AWS takes it as Base64:
+
+```ts [infra/studio.ts]
+import { SageMakerStudioLifecycleConfig } from "@notation/aws/resources/sagemaker";
+
+const script = `#!/bin/bash
+pip install polars
+`;
+
+export const setup = new SageMakerStudioLifecycleConfig("sagemaker:setup", {
+  config: {
+    StudioLifecycleConfigName: `${app}-${stage}-setup`,
+    StudioLifecycleConfigAppType: "JupyterLab",
+    StudioLifecycleConfigContent: Buffer.from(script).toString("base64"),
+  },
+});
+```
+
+Use the output `StudioLifecycleConfigArn` in the settings of a user profile. Only `Tags` can change. For a new script, declare a config with a new resource ID and name.
 
 ## Hub
 
@@ -203,7 +327,7 @@ Only the `Tags` of the two resources can change. For other changes, declare a ne
 
 ## Monitoring job definitions
 
-A job definition says how SageMaker Model Monitor checks a model. A monitoring schedule runs it. These resources don't manage schedules:
+A job definition says how SageMaker Model Monitor checks a model. A [monitoring schedule](#monitoring-schedule) runs it:
 
 ```ts [infra/monitoring.ts]
 import { SageMakerDataQualityJobDefinition } from "@notation/aws/resources/sagemaker";
@@ -246,7 +370,64 @@ export const churn = new SageMakerDataQualityJobDefinition(
 );
 ```
 
-`SageMakerModelBiasJobDefinition` is similar, with `ModelBiasAppSpecification`, `ModelBiasJobInput` and `ModelBiasJobOutputConfig`. Only `Tags` can change. For other changes, declare a definition with a new resource ID and name, and move your schedules to it.
+The other definitions are similar, with fields named after the kind of job:
+
+| Class                                       | Fields                                                                                                        |
+| :------------------------------------------ | :------------------------------------------------------------------------------------------------------------ |
+| `SageMakerModelBiasJobDefinition`           | `ModelBiasAppSpecification`, `ModelBiasJobInput` and `ModelBiasJobOutputConfig`                               |
+| `SageMakerModelQualityJobDefinition`        | `ModelQualityAppSpecification`, `ModelQualityJobInput` and `ModelQualityJobOutputConfig`                      |
+| `SageMakerModelExplainabilityJobDefinition` | `ModelExplainabilityAppSpecification`, `ModelExplainabilityJobInput` and `ModelExplainabilityJobOutputConfig` |
+
+`ModelQualityJobInput` also needs the correct labels in `GroundTruthS3Input`. Only `Tags` can change. For other changes, declare a definition with a new resource ID and name, and move your schedules to it.
+
+## Monitoring schedule
+
+A schedule runs a monitoring job at regular times. Each run is a processing job that AWS bills:
+
+```ts [infra/monitoring.ts]
+import { SageMakerMonitoringSchedule } from "@notation/aws/resources/sagemaker";
+
+export const hourly = new SageMakerMonitoringSchedule("sagemaker:hourly", {
+  config: {
+    MonitoringScheduleName: `${app}-${stage}-churn-hourly`,
+    MonitoringScheduleConfig: {
+      ScheduleConfig: { ScheduleExpression: "cron(0 * ? * * *)" },
+      MonitoringJobDefinitionName: churn.outputRef("JobDefinitionName"),
+      MonitoringType: "DataQuality",
+    },
+  },
+});
+```
+
+`MonitoringJobDefinition` describes the job in the schedule itself, in place of a separate definition. `MonitoringScheduleConfig` and `Tags` can change. Deploy doesn't start or stop a schedule. If its status is `Failed`, deploy fails.
+
+A destroy stops the schedule, and keeps the history of its runs.
+
+## Model monitor config
+
+A model monitor config evaluates samples of the requests to a SageMaker AI endpoint or an Amazon Bedrock model:
+
+```ts [infra/monitoring.ts]
+import { SageMakerModelMonitorConfig } from "@notation/aws/resources/sagemaker";
+
+export const answers = new SageMakerModelMonitorConfig("sagemaker:answers", {
+  config: {
+    ModelMonitorConfigName: `${app}-${stage}-answers`,
+    MonitoringSource: { SageMakerEndpoint: { EndpointName: "chat" } },
+    EvaluationConfig: {
+      EvalCriteria: {
+        EvalCriteriaArn:
+          "arn:aws:sagemaker:eu-west-1:123456789012:hub-content/models/EvalCriteria/answers/1.0.0",
+        Sampling: { SamplingPercentage: 5 },
+      },
+    },
+    ScheduleConfig: { ScheduleExpression: "cron(0 * ? * * *)" },
+    RoleArn: "arn:aws:iam::123456789012:role/sagemaker-monitoring",
+  },
+});
+```
+
+`EvaluationConfig`, `ScheduleConfig`, `RoleArn` and `Tags` can change. `MonitoringSource` is fixed. Deploy doesn't turn a config on or off.
 
 ## Inference experiment
 
@@ -355,10 +536,10 @@ export const tracking = new SageMakerMlflowTrackingServer("sagemaker:mlflow", {
 
 ## Permissions
 
-Deploy needs the permissions of `sagemaker` to create, describe and delete each resource that you declare, such as `sagemaker:CreateHub`, `sagemaker:DescribeHub` and `sagemaker:DeleteHub`. These are the additions:
+Deploy needs the permissions of `sagemaker` to create, describe and delete each resource that you declare, such as `sagemaker:CreateHub`, `sagemaker:DescribeHub` and `sagemaker:DeleteHub`. These are the additions: To read a model monitor config, it needs `sagemaker:GetModelMonitorConfig`.
 
-| Resource                                                                                                     | Permissions                                                          |
-| :----------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
-| Action, context, experiment, image, hub, inference experiment, inference router, MLflow tracking server      | The update permission, such as `sagemaker:UpdateHub`                 |
-| Every resource with `Tags`                                                                                   | `sagemaker:ListTags`, `sagemaker:AddTags` and `sagemaker:DeleteTags` |
-| Tuning job, image, flow definition, monitoring job definitions, inference experiment, MLflow tracking server | `iam:PassRole` for the role                                          |
+| Resource                                                                                                                                                                                 | Permissions                                                          |
+| :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
+| Action, context, experiment, trial, trial component, image, user profile, hub, monitoring schedule, model monitor config, inference experiment, inference router, MLflow tracking server | The update permission, such as `sagemaker:UpdateHub`                 |
+| Every resource with `Tags`                                                                                                                                                               | `sagemaker:ListTags`, `sagemaker:AddTags` and `sagemaker:DeleteTags` |
+| Tuning job, processing job, image, user profile, flow definition, monitoring job definitions, monitoring schedule, model monitor config, inference experiment, MLflow tracking server    | `iam:PassRole` for the role                                          |
