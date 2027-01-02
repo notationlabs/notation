@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/redshift/qev2-idc-application",
+  "level": "untested",
+  "deletes": false,
+  "tags": { "resource": "Qev2IdcApplicationArn" },
+  "fields": { "IdcInstanceArn": { "external": true } }
+}

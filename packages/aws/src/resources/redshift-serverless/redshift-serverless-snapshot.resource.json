@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/redshift-serverless/snapshot",
+  "level": "untested",
+  "deletes": "the backup in the snapshot",
+  "createCall": "CreateSnapshot",
+  "fields": {
+    "namespaceName": { "external": true },
+    "retentionPeriod": { "required": true }
+  },
+  "omitRequests": ["ownerAccount", "snapshotArn"]
+}

@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/redshift/scheduled-action",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "TargetAction": { "external": true },
+    "IamRole": { "external": true },
+    "ScheduledActionDescription": { "required": true },
+    "Enable": { "required": true, "writeOnly": true },
+    "StartTime": { "required": true },
+    "EndTime": { "required": true }
+  },
+  "omitRequests": ["TargetActionType", "Active", "StartTime", "EndTime"]
+}

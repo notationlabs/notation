@@ -1,0 +1,646 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateUserPoolClientInput,
+  UpdateUserPoolClientInput,
+  DescribeUserPoolClientOutput,
+} from "@notation/blueprints-aws-cognito-identity-provider";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+
+const values = (
+  await optionalPackage(
+    "cognito-identity-provider",
+    () =>
+      import("@notation/blueprints-aws-cognito-identity-provider/user-pool-client"),
+  )
+).values;
+
+export type CognitoIdentityProviderUserPoolClientKey = {
+  UserPoolId: string;
+  ClientId: string;
+};
+
+export type CognitoIdentityProviderUserPoolClientCreateParams = {
+  UserPoolId: string;
+  ClientName: string;
+  GenerateSecret?: boolean;
+  ClientSecret?: string;
+  RefreshTokenValidity?: number;
+  AccessTokenValidity?: number;
+  IdTokenValidity?: number;
+  TokenValidityUnits?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolClientItems)["TokenValidityUnits"]["value"]
+  >;
+  ReadAttributes?: Array<string>;
+  WriteAttributes?: Array<string>;
+  ExplicitAuthFlows?: Array<(typeof values)["ExplicitAuthFlows"][number]>;
+  SupportedIdentityProviders?: Array<string>;
+  CallbackURLs?: Array<string>;
+  LogoutURLs?: Array<string>;
+  DefaultRedirectURI?: string;
+  AllowedOAuthFlows?: Array<(typeof values)["AllowedOAuthFlows"][number]>;
+  AllowedOAuthScopes?: Array<string>;
+  AllowedOAuthFlowsUserPoolClient?: boolean;
+  AnalyticsConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolClientItems)["AnalyticsConfiguration"]["value"]
+  >;
+  PreventUserExistenceErrors?: (typeof values)["PreventUserExistenceErrors"][number];
+  EnableTokenRevocation?: boolean;
+  EnablePropagateAdditionalUserContextData?: boolean;
+  AuthSessionValidity?: number;
+  RefreshTokenRotation?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolClientItems)["RefreshTokenRotation"]["value"]
+  >;
+  PublishSecretsInAWSSecretsManager?: boolean;
+};
+
+export type CognitoIdentityProviderUserPoolClientUpdateParams = {
+  ClientName: string;
+  RefreshTokenValidity?: number;
+  AccessTokenValidity?: number;
+  IdTokenValidity?: number;
+  TokenValidityUnits?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolClientItems)["TokenValidityUnits"]["value"]
+  >;
+  ReadAttributes?: Array<string>;
+  WriteAttributes?: Array<string>;
+  ExplicitAuthFlows?: Array<(typeof values)["ExplicitAuthFlows"][number]>;
+  SupportedIdentityProviders?: Array<string>;
+  CallbackURLs?: Array<string>;
+  LogoutURLs?: Array<string>;
+  DefaultRedirectURI?: string;
+  AllowedOAuthFlows?: Array<(typeof values)["AllowedOAuthFlows"][number]>;
+  AllowedOAuthScopes?: Array<string>;
+  AllowedOAuthFlowsUserPoolClient?: boolean;
+  AnalyticsConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolClientItems)["AnalyticsConfiguration"]["value"]
+  >;
+  PreventUserExistenceErrors?: (typeof values)["PreventUserExistenceErrors"][number];
+  EnableTokenRevocation?: boolean;
+  EnablePropagateAdditionalUserContextData?: boolean;
+  AuthSessionValidity?: number;
+  RefreshTokenRotation?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolClientItems)["RefreshTokenRotation"]["value"]
+  >;
+  PublishSecretsInAWSSecretsManager?: boolean;
+};
+
+export type CognitoIdentityProviderUserPoolClientReadResult = {
+  ClientSecretArn?: string;
+  LastModifiedDate?: Date;
+  CreationDate?: Date;
+  ClientType?: (typeof values)["ClientType"][number];
+};
+
+export type CognitoIdentityProviderUserPoolClientSchema = {
+  Key: CognitoIdentityProviderUserPoolClientKey;
+  CreateParams: CognitoIdentityProviderUserPoolClientCreateParams;
+  UpdateParams: CognitoIdentityProviderUserPoolClientUpdateParams;
+  ReadResult: CognitoIdentityProviderUserPoolClientReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns ClientId.
+// TODO: depend on aws/cognito-identity-provider/user-pool, which has no
+//   resource in the package yet.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/secrets-manager/secret, which has no resource in the
+//   package yet.
+const cognitoIdentityProviderUserPoolClient =
+  resource<CognitoIdentityProviderUserPoolClientSchema>({
+    type: "aws/cognito-identity-provider/CognitoIdentityProviderUserPoolClient",
+    provider: "@notation/aws/resources/cognito-identity-provider",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const cognitoIdentityProviderUserPoolClientItems = {
+  // TODO: check: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$.
+  // TODO: derive UserPoolId, or leave it a param that the user sets.
+  /**
+   * The ID of the user pool where you want to create an app client.
+   *
+   * Constraint: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$
+   */
+  UserPoolId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the app client. */
+  ClientId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\w\s+=,.@-]+$.
+  /**
+   * A friendly name for the app client that you want to create.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w\s+=,.@-]+$
+   */
+  ClientName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: DescribeUserPoolClient doesn't return it.
+  /** When true, generates a client secret for the app client. */
+  GenerateSecret: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: check: 24 to 64 characters, matching ^[\w+]+$.
+  // TODO: This field represents the original app client secret. If that secret
+  //   is deleted after rotation, DescribeUserPoolClient and UpdateUserPoolClient
+  //   stop returning it.
+  /**
+   * A custom client secret that you want to use for the app client.
+   *
+   * Constraint: 24 to 64 characters, matching ^[\w+]+$
+   */
+  ClientSecret: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 315360000.
+  /**
+   * The refresh token time limit.
+   *
+   * Constraint: 0 to 315360000
+   */
+  RefreshTokenValidity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 1 to 86400.
+  /**
+   * The access token time limit.
+   *
+   * Constraint: 1 to 86400
+   */
+  AccessTokenValidity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: 1 to 86400.
+  /**
+   * The ID token time limit.
+   *
+   * Constraint: 1 to 86400
+   */
+  IdTokenValidity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The units that validity times are represented in. */
+  TokenValidityUnits: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A time unit for the value that you set in the AccessTokenValidity parameter. */
+      AccessToken: v.optional(
+        v.picklist(values["TokenValidityUnits.AccessToken"]),
+      ),
+      /** A time unit for the value that you set in the IdTokenValidity parameter. */
+      IdToken: v.optional(v.picklist(values["TokenValidityUnits.IdToken"])),
+      /** A time unit for the value that you set in the RefreshTokenValidity parameter. */
+      RefreshToken: v.optional(
+        v.picklist(values["TokenValidityUnits.RefreshToken"]),
+      ),
+    }),
+  },
+  // TODO: check: each entry 1 to 2048 characters.
+  /**
+   * The list of user attributes that you want your app client to have read access to.
+   *
+   * Constraint: each entry 1 to 2048 characters
+   */
+  ReadAttributes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: each entry 1 to 2048 characters.
+  /**
+   * The list of user attributes that you want your app client to have write access to.
+   *
+   * Constraint: each entry 1 to 2048 characters
+   */
+  WriteAttributes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The authentication flows that you want your user pool client to support. */
+  ExplicitAuthFlows: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.ExplicitAuthFlows)),
+  },
+  // TODO: check: each entry 1 to 32 characters, each entry matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\p{Z}]+$.
+  /**
+   * A list of provider names for the identity providers (IdPs) that are supported on this client.
+   *
+   * Constraint: each entry 1 to 32 characters, each entry matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\p{Z}]+$
+   */
+  SupportedIdentityProviders: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 100 entries, each entry 1 to 1024 characters, each entry
+  //   matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  // TODO: Register absolute URLs without fragments. Use HTTPS except for
+  //   loopback testing on localhost or supported application callback schemes.
+  //   Register DefaultRedirectURI in the callback list.
+  /**
+   * A list of allowed redirect, or callback, URLs for managed login authentication.
+   *
+   * Constraint: 0 to 100 entries, each entry 1 to 1024 characters, each entry matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+   */
+  CallbackURLs: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 100 entries, each entry 1 to 1024 characters, each entry
+  //   matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  /**
+   * A list of allowed logout URLs for managed login authentication.
+   *
+   * Constraint: 0 to 100 entries, each entry 1 to 1024 characters, each entry matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+   */
+  LogoutURLs: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  /**
+   * The default redirect URI.
+   *
+   * Constraint: 1 to 1024 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+   */
+  DefaultRedirectURI: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 3 entries.
+  // TODO: The client credentials grant must be the only flow when enabled.
+  /**
+   * The OAuth grant types that you want your app client to generate for clients in managed login authentication.
+   *
+   * Constraint: 0 to 3 entries
+   */
+  AllowedOAuthFlows: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.AllowedOAuthFlows)),
+  },
+  // TODO: check: 0 to 50 entries, each entry 1 to 256 characters, each entry
+  //   matching ^[\x21\x23-\x5B\x5D-\x7E]+$.
+  /**
+   * The OAuth, OpenID Connect (OIDC), and custom scopes that you want to permit your app client to authorize access with.
+   *
+   * Constraint: 0 to 50 entries, each entry 1 to 256 characters, each entry matching ^[\x21\x23-\x5B\x5D-\x7E]+$
+   */
+  AllowedOAuthScopes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: Set this to true to use authorization server features. When false,
+  //   the client can use only SDK-based sign-in.
+  /** Set to true to use OAuth 2.0 authorization server features in your app client. */
+  AllowedOAuthFlowsUserPoolClient: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: AnalyticsConfiguration.ApplicationId: check: matching ^[0-9a-fA-F]+$.
+  // TODO: AnalyticsConfiguration.ApplicationArn: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: AnalyticsConfiguration.RoleArn: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: AnalyticsConfiguration.ExternalId: check: 0 to 131072 characters.
+  /** The user pool analytics configuration for collecting metrics and sending them to your Amazon Pinpoint campaign. */
+  AnalyticsConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Your Amazon Pinpoint project ID.
+       *
+       * Constraint: matching ^[0-9a-fA-F]+$
+       */
+      ApplicationId: v.optional(v.string()),
+      /**
+       * The Amazon Resource Name (ARN) of an Amazon Pinpoint project that you want to connect to your user pool app client.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      ApplicationArn: v.optional(v.string()),
+      /**
+       * The ARN of an Identity and Access Management role that has the permissions required for Amazon Cognito to publish events to Amazon Pinpoint analytics.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      RoleArn: v.optional(v.string()),
+      /**
+       * The external ID of the role that Amazon Cognito assumes to send analytics data to Amazon Pinpoint.
+       *
+       * Constraint: 0 to 131072 characters
+       */
+      ExternalId: v.optional(v.string()),
+      /** If UserDataShared is true, Amazon Cognito includes user data in the events that it publishes to Amazon Pinpoint analytics. */
+      UserDataShared: v.optional(v.boolean()),
+    }),
+  },
+  /** When ENABLED, suppresses messages that might indicate a valid user exists when someone attempts sign-in. */
+  PreventUserExistenceErrors: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.PreventUserExistenceErrors),
+  },
+  /**
+   * Activates or deactivates token revocation in the target app client.
+   *
+   * Default: `true`.
+   */
+  EnableTokenRevocation: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** When true, your application can include additional UserContextData in authentication requests. */
+  EnablePropagateAdditionalUserContextData: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 3 to 15.
+  /**
+   * Amazon Cognito creates a session token for each API request in an authentication flow.
+   *
+   * Constraint: 3 to 15
+   */
+  AuthSessionValidity: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: RefreshTokenRotation.RetryGracePeriodSeconds: check: 0 to 60.
+  /** The configuration of your app client for refresh token rotation. */
+  RefreshTokenRotation: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The state of refresh token rotation for the current app client. */
+      Feature: v.picklist(values["RefreshTokenRotation.Feature"]),
+      /**
+       * When you request a token refresh with GetTokensFromRefreshToken, the original refresh token that you're rotating out can remain valid for a period of time of up to 60 seconds.
+       *
+       * Constraint: 0 to 60
+       */
+      RetryGracePeriodSeconds: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  // TODO: Omitting this field preserves the existing secret storage mode. For
+  //   an existing generated secret, enabling Secrets Manager migrates and rotates
+  //   it immediately. Disabling it returns management to Cognito and permanently
+  //   deletes the Secrets Manager secret.
+  // TODO: DescribeUserPoolClient doesn't return it.
+  /** Specifies whether Amazon Cognito stores and manages this app client's secret in Amazon Web Services Secrets Manager instead of returning the plaintext value. */
+  PublishSecretsInAWSSecretsManager: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: When Cognito manages the generated secret in Secrets Manager, the
+  //   response includes its ARN in place of the secret value.
+  /** The Amazon Resource Name (ARN) of the Amazon Web Services Secrets Manager secret that stores this app client's secret, when Amazon Cognito manages the secret in Secrets Manager. */
+  ClientSecretArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time when the item was modified. */
+  LastModifiedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time when the item was created. */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** How the app client was created. */
+  ClientType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ClientType),
+  },
+} as const;
+
+const createRequest = (
+  params: CognitoIdentityProviderUserPoolClientCreateParams,
+): CreateUserPoolClientInput => ({
+  UserPoolId: params.UserPoolId,
+  ClientName: params.ClientName,
+  GenerateSecret: params.GenerateSecret,
+  ClientSecret: params.ClientSecret,
+  RefreshTokenValidity: params.RefreshTokenValidity,
+  AccessTokenValidity: params.AccessTokenValidity,
+  IdTokenValidity: params.IdTokenValidity,
+  TokenValidityUnits: params.TokenValidityUnits,
+  ReadAttributes: params.ReadAttributes,
+  WriteAttributes: params.WriteAttributes,
+  ExplicitAuthFlows: params.ExplicitAuthFlows,
+  SupportedIdentityProviders: params.SupportedIdentityProviders,
+  CallbackURLs: params.CallbackURLs,
+  LogoutURLs: params.LogoutURLs,
+  DefaultRedirectURI: params.DefaultRedirectURI,
+  AllowedOAuthFlows: params.AllowedOAuthFlows,
+  AllowedOAuthScopes: params.AllowedOAuthScopes,
+  AllowedOAuthFlowsUserPoolClient: params.AllowedOAuthFlowsUserPoolClient,
+  AnalyticsConfiguration: params.AnalyticsConfiguration,
+  PreventUserExistenceErrors: params.PreventUserExistenceErrors,
+  EnableTokenRevocation: params.EnableTokenRevocation,
+  EnablePropagateAdditionalUserContextData:
+    params.EnablePropagateAdditionalUserContextData,
+  AuthSessionValidity: params.AuthSessionValidity,
+  RefreshTokenRotation: params.RefreshTokenRotation,
+  PublishSecretsInAWSSecretsManager: params.PublishSecretsInAWSSecretsManager,
+});
+
+const updateRequest = (
+  key: CognitoIdentityProviderUserPoolClientKey,
+  params: CognitoIdentityProviderUserPoolClientUpdateParams,
+): UpdateUserPoolClientInput => ({
+  UserPoolId: key.UserPoolId,
+  ClientId: key.ClientId,
+  ClientName: params.ClientName,
+  RefreshTokenValidity: params.RefreshTokenValidity,
+  AccessTokenValidity: params.AccessTokenValidity,
+  IdTokenValidity: params.IdTokenValidity,
+  TokenValidityUnits: params.TokenValidityUnits,
+  ReadAttributes: params.ReadAttributes,
+  WriteAttributes: params.WriteAttributes,
+  ExplicitAuthFlows: params.ExplicitAuthFlows,
+  SupportedIdentityProviders: params.SupportedIdentityProviders,
+  CallbackURLs: params.CallbackURLs,
+  LogoutURLs: params.LogoutURLs,
+  DefaultRedirectURI: params.DefaultRedirectURI,
+  AllowedOAuthFlows: params.AllowedOAuthFlows,
+  AllowedOAuthScopes: params.AllowedOAuthScopes,
+  AllowedOAuthFlowsUserPoolClient: params.AllowedOAuthFlowsUserPoolClient,
+  AnalyticsConfiguration: params.AnalyticsConfiguration,
+  PreventUserExistenceErrors: params.PreventUserExistenceErrors,
+  EnableTokenRevocation: params.EnableTokenRevocation,
+  EnablePropagateAdditionalUserContextData:
+    params.EnablePropagateAdditionalUserContextData,
+  AuthSessionValidity: params.AuthSessionValidity,
+  RefreshTokenRotation: params.RefreshTokenRotation,
+  PublishSecretsInAWSSecretsManager: params.PublishSecretsInAWSSecretsManager,
+});
+
+const keyRequest = (key: CognitoIdentityProviderUserPoolClientKey) => ({
+  UserPoolId: key.UserPoolId,
+  ClientId: key.ClientId,
+});
+
+const readParams = (output: DescribeUserPoolClientOutput) => ({
+  ClientName: output.UserPoolClient?.ClientName,
+  RefreshTokenValidity: output.UserPoolClient?.RefreshTokenValidity,
+  AccessTokenValidity: output.UserPoolClient?.AccessTokenValidity,
+  IdTokenValidity: output.UserPoolClient?.IdTokenValidity,
+  TokenValidityUnits: output.UserPoolClient?.TokenValidityUnits,
+  ReadAttributes: output.UserPoolClient?.ReadAttributes,
+  WriteAttributes: output.UserPoolClient?.WriteAttributes,
+  ExplicitAuthFlows: output.UserPoolClient?.ExplicitAuthFlows,
+  SupportedIdentityProviders: output.UserPoolClient?.SupportedIdentityProviders,
+  CallbackURLs: output.UserPoolClient?.CallbackURLs,
+  LogoutURLs: output.UserPoolClient?.LogoutURLs,
+  DefaultRedirectURI: output.UserPoolClient?.DefaultRedirectURI,
+  AllowedOAuthFlows: output.UserPoolClient?.AllowedOAuthFlows,
+  AllowedOAuthScopes: output.UserPoolClient?.AllowedOAuthScopes,
+  AllowedOAuthFlowsUserPoolClient:
+    output.UserPoolClient?.AllowedOAuthFlowsUserPoolClient,
+  AnalyticsConfiguration: output.UserPoolClient?.AnalyticsConfiguration,
+  PreventUserExistenceErrors: output.UserPoolClient?.PreventUserExistenceErrors,
+  EnableTokenRevocation: output.UserPoolClient?.EnableTokenRevocation,
+  EnablePropagateAdditionalUserContextData:
+    output.UserPoolClient?.EnablePropagateAdditionalUserContextData,
+  AuthSessionValidity: output.UserPoolClient?.AuthSessionValidity,
+  RefreshTokenRotation: output.UserPoolClient?.RefreshTokenRotation,
+  ClientSecretArn: output.UserPoolClient?.ClientSecretArn,
+  LastModifiedDate: output.UserPoolClient?.LastModifiedDate,
+  CreationDate: output.UserPoolClient?.CreationDate,
+  ClientType: output.UserPoolClient?.ClientType,
+});
+
+/**
+ * Application-specific authentication, token and OAuth configuration in a user
+ * pool.
+ *
+ * Follows the blueprint `aws/cognito-identity-provider/user-pool-client` at version 1.0.0.
+ */
+export const CognitoIdentityProviderUserPoolClient =
+  cognitoIdentityProviderUserPoolClient
+    .defineSchema(cognitoIdentityProviderUserPoolClientItems)
+    .defineOperations({
+      // TODO: Creating through the API does not assign a branding style. Assign
+      //   branding separately before the client can use the sign-in pages.
+      create: async (params) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          const output = await cognitoIdentityProvider.createUserPoolClient(
+            createRequest(params),
+          );
+          return { ClientId: output.UserPoolClient.ClientId };
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: DescribeUserPoolClientOutput | undefined;
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          output = await cognitoIdentityProvider.describeUserPoolClient(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            cognitoIdentityProvider.describeUserPoolClient,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "CognitoIdentityProviderUserPoolClient was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      update: async (key, _patch, params) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.updateUserPoolClient(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: Deleting the client blocks applications that use its client ID from
+      //   accessing the user pool.
+      delete: async (key) => {
+        const cognitoIdentityProvider = cognitoIdentityProviderClient();
+        try {
+          await cognitoIdentityProvider.deleteUserPoolClient(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            cognitoIdentityProvider.deleteUserPoolClient,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    });
+
+export type CognitoIdentityProviderUserPoolClientInstance = InstanceType<
+  typeof CognitoIdentityProviderUserPoolClient
+>;

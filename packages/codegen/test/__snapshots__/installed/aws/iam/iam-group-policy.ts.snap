@@ -1,0 +1,183 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutGroupPolicyInput,
+  GetGroupPolicyOutput,
+} from "@notation/blueprints-aws-iam";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamClient } from "src/resources/utils/aws-clients";
+import type { IAMGroupInstance } from "src/resources/iam/iam-group";
+
+export type IAMGroupPolicyKey = {
+  GroupName: string;
+  PolicyName: string;
+};
+
+export type IAMGroupPolicyCreateParams = {
+  GroupName: string;
+  PolicyName: string;
+  PolicyDocument: string;
+};
+
+export type IAMGroupPolicyUpdateParams = {
+  PolicyDocument: string;
+};
+
+export type IAMGroupPolicyReadResult = {};
+
+export type IAMGroupPolicySchema = {
+  Key: IAMGroupPolicyKey;
+  CreateParams: IAMGroupPolicyCreateParams;
+  UpdateParams: IAMGroupPolicyUpdateParams;
+  ReadResult: IAMGroupPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type IAMGroupPolicyDependencies = {
+  group: IAMGroupInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const iamGroupPolicy = resource<IAMGroupPolicySchema>({
+  type: "aws/iam/IAMGroupPolicy",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const iamGroupPolicyItems = {
+  // TODO: check: 1 to 128 characters, matching ^[\w+=,.@-]+$.
+  /**
+   * The name of the group to associate the policy with.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w+=,.@-]+$
+   */
+  GroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\w+=,.@-]+$.
+  /**
+   * The name of the policy document.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w+=,.@-]+$
+   */
+  PolicyName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 131072 characters, matching
+  //   ^[\u0009\u000A\u000D\u0020-\u00FF]+$.
+  /**
+   * The policy document.
+   *
+   * Constraint: 1 to 131072 characters, matching ^[\u0009\u000A\u000D\u0020-\u00FF]+$
+   */
+  PolicyDocument: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMGroupPolicyCreateParams,
+): PutGroupPolicyInput => ({
+  GroupName: params.GroupName,
+  PolicyName: params.PolicyName,
+  PolicyDocument: params.PolicyDocument,
+});
+
+const updateRequest = (
+  key: IAMGroupPolicyKey,
+  params: IAMGroupPolicyUpdateParams,
+): PutGroupPolicyInput => ({
+  GroupName: key.GroupName,
+  PolicyName: key.PolicyName,
+  PolicyDocument: params.PolicyDocument,
+});
+
+const keyRequest = (key: IAMGroupPolicyKey) => ({
+  GroupName: key.GroupName,
+  PolicyName: key.PolicyName,
+});
+
+const readParams = (output: GetGroupPolicyOutput) => ({
+  PolicyDocument: output.PolicyDocument,
+});
+
+/**
+ * An inline policy embedded in an IAM group.
+ *
+ * Follows the blueprint `aws/iam/group-policy` at version 1.0.0.
+ */
+export const IAMGroupPolicy = iamGroupPolicy
+  .defineSchema(iamGroupPolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    create: async (params) => {
+      const iam = iamClient();
+      try {
+        await iam.putGroupPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: IAM returns the policy document URL-encoded in the Query response.
+    //   Some SDKs decode it for the caller.
+    read: async (key) => {
+      let output: GetGroupPolicyOutput | undefined;
+      const iam = iamClient();
+      try {
+        output = await iam.getGroupPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.getGroupPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("IAMGroupPolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const iam = iamClient();
+      try {
+        await iam.putGroupPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const iam = iamClient();
+      try {
+        await iam.deleteGroupPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.deleteGroupPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<IAMGroupPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    GroupName: deps.group.output.GroupName,
+  }));
+
+export type IAMGroupPolicyInstance = InstanceType<typeof IAMGroupPolicy>;
