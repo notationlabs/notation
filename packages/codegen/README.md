@@ -82,7 +82,7 @@ Codegen recognises the list by its name, such as `failures`, `Unsuccessful`, `Er
 
 Codegen refuses an update that only adds to or removes from a value, such as `AddPrincipals`, because the service would keep an entry that was removed from the config.
 
-If an update requires a field that it isn't known to change, such as the type of the resource, it sends the value from the config. The value is the same as in the create, because a change of the field replaces the resource.
+If an update takes a field that it isn't known to change, such as the type of the resource, it sends the value from the config. The value is the same as in the create, because a change of the field replaces the resource. Codegen repeats an object only if the update requires it, because the update might not take all of its members. It never repeats a token or a version, because each update makes a new one.
 
 If an update or a delete requires an output of the resource, such as `LockToken`, deploy reads the resource first and sends the value from that read.
 

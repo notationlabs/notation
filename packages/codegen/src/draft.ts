@@ -3622,15 +3622,23 @@ function unchangedBy(field: Field, call: Call): boolean {
 }
 
 /**
- * Whether an update repeats the value that the create sent. The call requires a
+ * Whether an update repeats the value that the create sent, because it takes a
  * field that it isn't known to change, such as the type of the resource. The
- * param is immutable, so the value is always the same.
+ * param is immutable, so the value is always the same. Without it, the call
+ * could refuse the request or reset the field.
+ *
+ * An object can have members that the update doesn't take, so it is repeated
+ * only if the call requires it. A token such as `UpdateToken` changes with each
+ * update.
  */
 function repeats(blueprint: Blueprint, field: Field, call: Call): boolean {
   return (
     blueprint.provider === "AWS" &&
     !isUpdated(field) &&
-    isRequiredBy(field, call.name)
+    (isRequiredBy(field, call.name) ||
+      (!unchangedBy(field, call) &&
+        !/\b(object|json)\b/.test(field.type) &&
+        !/(token|hash|etag|version(id)?)$/i.test(field.name)))
   );
 }
 

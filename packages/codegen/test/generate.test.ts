@@ -1274,7 +1274,7 @@ describe("what an AWS service does without a word", () => {
     ).toThrow("AddZone and RemoveZone can change it");
   });
 
-  it("repeats a fixed field that the update requires", () => {
+  it("repeats a fixed field that the update takes", () => {
     const b = withField({});
     const kind = {
       ...named(b, "Config"),
@@ -1299,7 +1299,16 @@ describe("what an AWS service does without a word", () => {
     expect(() => choose(b, required)).toThrow("how to update Kind");
     Object.assign(named(b, "Kind"), { type: "string", fields: undefined });
     delete named(b, "Kind").requiredBy;
+    expect(choose(b, required)).toMatch(
+      /UpdateGroupInput => [^;]+Kind: params.Kind/,
+    );
+    // The client would drop a member that the update doesn't take.
+    Object.assign(named(b, "Kind"), { type: "json" });
     expect(() => choose(b, required)).toThrow("how to update Kind");
+    // A token of the create would be too old for an update.
+    Object.assign(named(b, "Kind"), { type: "string", name: "KindToken" });
+    send.field = "KindToken";
+    expect(() => choose(b, required)).toThrow("how to update KindToken");
   });
 
   it("doesn't compare a value that the read returns in the entries of a list", () => {
