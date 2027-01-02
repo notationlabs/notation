@@ -1,0 +1,356 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateUserInput,
+  ModifyUserInput,
+  DescribeUsersOutput,
+} from "@notation/blueprints-aws-elasticache";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { elastiCacheClient } from "src/resources/elasticache/client";
+import type { ElastiCacheUserGroupInstance } from "src/resources/elasticache/elasti-cache-user-group";
+
+const values = (
+  await optionalPackage(
+    "elasticache",
+    () => import("@notation/blueprints-aws-elasticache/user"),
+  )
+).values;
+
+export type ElastiCacheUserKey = {
+  UserId: string;
+};
+
+export type ElastiCacheUserCreateParams = {
+  UserId: string;
+  UserName: string;
+  Engine: string;
+  Passwords?: Array<string>;
+  AccessString: string;
+  NoPasswordRequired?: boolean;
+  Tags?: v.InferOutput<(typeof elastiCacheUserItems)["Tags"]["value"]>;
+  AuthenticationMode?: v.InferOutput<
+    (typeof elastiCacheUserItems)["AuthenticationMode"]["value"]
+  >;
+};
+
+export type ElastiCacheUserUpdateParams = {
+  Engine: string;
+  Passwords?: Array<string>;
+  AccessString: string;
+  NoPasswordRequired?: boolean;
+  AuthenticationMode?: v.InferOutput<
+    (typeof elastiCacheUserItems)["AuthenticationMode"]["value"]
+  >;
+};
+
+export type ElastiCacheUserReadResult = {
+  Status?: (typeof values)["Status"][number];
+  MinimumEngineVersion?: string;
+  UserGroupIds?: Array<string>;
+  ARN?: string;
+  Authentication?: v.InferOutput<
+    (typeof elastiCacheUserItems)["Authentication"]["value"]
+  >;
+};
+
+export type ElastiCacheUserSchema = {
+  Key: ElastiCacheUserKey;
+  CreateParams: ElastiCacheUserCreateParams;
+  UpdateParams: ElastiCacheUserUpdateParams;
+  ReadResult: ElastiCacheUserReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type ElastiCacheUserDependencies = {
+  userGroup: ElastiCacheUserGroupInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const elastiCacheUser = resource<ElastiCacheUserSchema>({
+  type: "aws/elasticache/ElastiCacheUser",
+  provider: "@notation/aws/resources/elasticache",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const elastiCacheUserItems = {
+  // TODO: check: Up to 40 characters by default. Starts with an ASCII letter,
+  //   uses only ASCII letters, digits or hyphens, and cannot contain consecutive
+  //   hyphens.
+  /**
+   * The identifier of the user.
+   *
+   * Constraint: Up to 40 characters by default. Starts with an ASCII letter, uses only ASCII letters, digits or hyphens, and cannot contain consecutive hyphens.
+   */
+  UserId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: at least 1 characters.
+  /**
+   * The username of the user.
+   *
+   * Constraint: at least 1 characters
+   */
+  UserName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: matching ^[a-zA-Z]*$.
+  /**
+   * The options are valkey or redis.
+   *
+   * Constraint: matching ^[a-zA-Z]*$
+   */
+  Engine: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: at least 1 entries.
+  // TODO: Password changes preserve existing cache connections.
+  /**
+   * Passwords used for this user.
+   *
+   * Constraint: at least 1 entries
+   */
+  Passwords: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.array(v.string()),
+  },
+  // TODO: check: matching \S.
+  // TODO: ModifyUser can replace the access string or append rules using
+  //   AppendAccessString. ElastiCache does not allow reset in access strings.
+  /**
+   * Access permissions string used for this user.
+   *
+   * Constraint: matching \S
+   */
+  AccessString: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: DescribeUsers doesn't return it.
+  /** Indicates a password is not required for this user. */
+  NoPasswordRequired: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of
+  //   aws/elasticache/tags, RemoveTagsFromResource of aws/elasticache/tags, which
+  //   the update doesn't make.
+  // TODO: DescribeUsers doesn't return it.
+  /** A list of tags to be added to this resource. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The key for the tag. */
+        Key: v.optional(v.string()),
+        /** The tag's value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: IAM authentication requires the user name to match the user ID.
+  //   Assign the user to a group on a cache with in-transit encryption.
+  //   Node-based replication groups must use required encryption mode.
+  // TODO: AuthenticationMode.Passwords: check: at least 1 entries.
+  // TODO: DescribeUsers doesn't return it.
+  /** Specifies how to authenticate the user. */
+  AuthenticationMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies the authentication type. */
+      Type: v.optional(v.picklist(values["AuthenticationMode.Type"])),
+      /**
+       * Specifies the passwords to use for authentication if Type is set to password.
+       *
+       * Constraint: at least 1 entries
+       */
+      Passwords: v.optional(v.array(v.string())),
+    }),
+  },
+  /** Indicates the user status. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The minimum engine version required, which is Redis OSS 6.0 */
+  MinimumEngineVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Returns a list of the user group IDs the user belongs to. */
+  UserGroupIds: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The Amazon Resource Name (ARN) of the user. */
+  ARN: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Denotes whether the user requires a password to authenticate. */
+  Authentication: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Indicates whether the user requires a password to authenticate. */
+      Type: v.optional(v.picklist(values["Authentication.Type"])),
+      /** The number of passwords belonging to the user. The maximum is two. */
+      PasswordCount: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: ElastiCacheUserCreateParams,
+): CreateUserInput => ({
+  UserId: params.UserId,
+  UserName: params.UserName,
+  Engine: params.Engine,
+  Passwords: params.Passwords,
+  AccessString: params.AccessString,
+  NoPasswordRequired: params.NoPasswordRequired,
+  Tags: params.Tags,
+  AuthenticationMode: params.AuthenticationMode,
+});
+
+const updateRequest = (
+  key: ElastiCacheUserKey,
+  params: ElastiCacheUserUpdateParams,
+): ModifyUserInput => ({
+  UserId: key.UserId,
+  AccessString: params.AccessString,
+  Passwords: params.Passwords,
+  NoPasswordRequired: params.NoPasswordRequired,
+  AuthenticationMode: params.AuthenticationMode,
+  Engine: params.Engine,
+});
+
+const keyRequest = (key: ElastiCacheUserKey) => ({ UserId: key.UserId });
+
+const readParams = (
+  output: NonNullable<DescribeUsersOutput["Users"]>[number],
+) => ({
+  UserName: output.UserName,
+  Engine: output.Engine,
+  AccessString: output.AccessString,
+  Status: output.Status,
+  MinimumEngineVersion: output.MinimumEngineVersion,
+  UserGroupIds: output.UserGroupIds,
+  ARN: output.ARN,
+  Authentication: output.Authentication,
+});
+
+/**
+ * A Valkey or Redis OSS access-control identity.
+ *
+ * Follows the blueprint `aws/elasticache/user` at version 1.0.0.
+ */
+export const ElastiCacheUser = elastiCacheUser
+  .defineSchema(elastiCacheUserItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   UserAlreadyExistsFault already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const elastiCache = elastiCacheClient();
+      try {
+        await elastiCache.createUser(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeUsers leaves out Engine, which no field
+    //   maps. The engine.
+    // TODO: the request of DescribeUsers leaves out Filters, which no field
+    //   maps. Filter to determine the list of User IDs to return.
+    // TODO: the request of DescribeUsers leaves out Filters[].Name, which no
+    //   field maps, though DescribeUsers requires it. The property being
+    //   filtered.
+    // TODO: the request of DescribeUsers leaves out Filters[].Values, which no
+    //   field maps, though DescribeUsers requires it. The property values to
+    //   filter on.
+    // TODO: the request of DescribeUsers leaves out MaxRecords, which no field
+    //   maps. The maximum number of records to include in the response.
+    // TODO: the request of DescribeUsers leaves out Marker, which no field
+    //   maps. An optional marker returned from a prior request.
+    // TODO: DescribeUsers returns its result in pages, and the draft reads only
+    //   the first page.
+    read: async (key) => {
+      let output: DescribeUsersOutput | undefined;
+      const elastiCache = elastiCacheClient();
+      try {
+        output = await elastiCache.describeUsers(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, elastiCache.describeUsers);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Users?.find((entry) => entry.UserId === key.UserId);
+      if (!entry) {
+        throw new ResourceNotFoundError("ElastiCacheUser was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Changes to a user propagate to associated groups and caches.
+    //   Existing connections are maintained.
+    // TODO: the request of ModifyUser leaves out AppendAccessString, which no
+    //   field maps. Adds additional user permissions to the access string.
+    update: async (key, _patch, params) => {
+      const elastiCache = elastiCacheClient();
+      try {
+        await elastiCache.modifyUser(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: The built-in default user cannot be deleted, and a replacement
+    //   default user cannot be deleted while associated with a user group that
+    //   requires it.
+    delete: async (key) => {
+      const elastiCache = elastiCacheClient();
+      try {
+        await elastiCache.deleteUser(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, elastiCache.deleteUser);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<ElastiCacheUserDependencies>()
+  .deriveParams(async () => ({}));
+
+export type ElastiCacheUserInstance = InstanceType<typeof ElastiCacheUser>;

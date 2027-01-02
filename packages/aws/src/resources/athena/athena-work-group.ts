@@ -341,7 +341,8 @@ export const AthenaWorkGroup = athenaWorkGroupSchema.defineOperations({
           WorkGroup: Name,
           Description:
             "Description" in patch ? (params.Description ?? "") : undefined,
-          State: "State" in patch ? params.State : undefined,
+          // A new workgroup is enabled, so this removes the setting.
+          State: "State" in patch ? (params.State ?? "ENABLED") : undefined,
           ConfigurationUpdates: configurationUpdates(
             patch,
             params,

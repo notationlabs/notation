@@ -1,0 +1,40 @@
+{
+  "blueprint": "cloudflare/magic-transit/site-wan",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A WAN can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "site_id": {
+      "external": true
+    },
+    "health_check_rate": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a WAN. Set another value instead."
+    },
+    "load_balance_inner_flows": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a WAN. Set another value instead."
+    },
+    "name": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a WAN. Set another value instead.",
+      "name": "WanName"
+    },
+    "priority": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a WAN. Set another value instead."
+    },
+    "provisioned_download_kbps": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a WAN. Set another value instead."
+    },
+    "provisioned_upload_kbps": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a WAN. Set another value instead."
+    },
+    "static_addressing": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a WAN. Set another value instead."
+    },
+    "vlan_tag": {
+      "rejectClear": "Cloudflare doesn't say how to clear this setting of a WAN. Set another value instead."
+    }
+  },
+  "updateCall": "PUT /accounts/{account_id}/magic/sites/{site_id}/wans/{wan_id}",
+  "newKeyEvidence": "Cloudflare's API reference says that the call \"creates a new Site WAN\", and answers with a list of WANs. It doesn't say whether the list can have the site's earlier WANs. If it does, the create fails and its error has the IDs of the whole list, so the new one is never mistaken for another one."
+}

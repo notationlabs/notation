@@ -44,15 +44,15 @@ const aws = useFakeAws({
       IdentityPoolId,
       ...pool(IdentityPoolId),
     }),
-    // Resets what the request leaves out, except for these three.
+    // Resets what the request leaves out. The tags are documented to reset too,
+    // although a test account kept them.
     UpdateIdentityPool({ IdentityPoolId, ...input }) {
-      const { AllowClassicFlow, DeveloperProviderName, IdentityPoolTags } =
-        pool(IdentityPoolId);
+      const { AllowClassicFlow, DeveloperProviderName } = pool(IdentityPoolId);
       pools.set(IdentityPoolId, {
         ...defined({
           AllowClassicFlow,
           DeveloperProviderName,
-          IdentityPoolTags,
+          IdentityPoolTags: {},
         }),
         ...defined(input),
       });
@@ -145,6 +145,18 @@ describe("CognitoIdentityPool", () => {
       SamlProviderARNs: ["arn:saml"],
       DeveloperProviderName: "backend",
     });
+  });
+
+  it("keeps the tags when another setting changes", async () => {
+    const Tags = { team: "shop", stage: "live" };
+    await deploy({ Tags });
+    await deploy({ Tags, IdentityPoolName: "shops" });
+    expect(live().IdentityPoolTags).toEqual(Tags);
+    await deploy({
+      Tags: { team: "web", stage: "live" },
+      AllowClassicFlow: true,
+    });
+    expect(live().IdentityPoolTags).toEqual({ team: "web", stage: "live" });
   });
 
   it("keeps the token check that someone else turned on", async () => {

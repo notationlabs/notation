@@ -10,7 +10,7 @@ import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
-import { resourcePolicyValue } from "src/resources/utils/resource-policy";
+import { resourcePolicy } from "src/resources/utils/resource-policy";
 import { secretsManagerClient } from "./client";
 import { SecretsManagerSecret } from "./secrets-manager-secret";
 
@@ -63,13 +63,7 @@ const secretsManagerResourcePolicySchema =
     ResourcePolicy: {
       propertyType: "param",
       presence: "required",
-      value: v.pipe(
-        resourcePolicyValue,
-        v.check(
-          (document) => JSON.stringify(document).length <= 20_480,
-          "Expected a document of at most 20,480 characters",
-        ),
-      ),
+      value: resourcePolicy(20_480),
     },
     /**
      * Whether AWS refuses a policy that gives broad access to the secret. AWS

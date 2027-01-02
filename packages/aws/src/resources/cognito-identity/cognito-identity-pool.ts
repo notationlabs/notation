@@ -196,8 +196,8 @@ export const CognitoIdentityPool = cognitoIdentityPoolSchema.defineOperations({
     };
   },
 
-  // An update resets most settings that it leaves out, so each one that has a
-  // value is sent. It keeps the tags, and ignores an empty map of them.
+  // AWS documents that an update resets what it leaves out, so each setting that
+  // has a value is sent, and the tags too. An update doesn't remove a tag.
   update: async ({ IdentityPoolId }, patch, params) => {
     const cognito = cognitoIdentityClient();
     const live = await describe(IdentityPoolId);
@@ -227,6 +227,7 @@ export const CognitoIdentityPool = cognitoIdentityPoolSchema.defineOperations({
           IdentityPoolId,
           IdentityPoolName: params.IdentityPoolName,
           AllowUnauthenticatedIdentities: params.AllowUnauthenticatedIdentities,
+          IdentityPoolTags: tagMap(params.Tags),
         });
       }
       if ("Tags" in patch) {

@@ -1,0 +1,339 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRestApiInput,
+  UpdateRestApiInput,
+  GetRestApiOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayResourceInstance } from "src/resources/api-gateway-rest/api-gateway-resource";
+import type { EC2VpcEndpointInstance } from "src/resources/ec2/ec2-vpc-endpoint";
+
+const values = (
+  await optionalPackage(
+    "api-gateway",
+    () => import("@notation/blueprints-aws-api-gateway/rest-api"),
+    "api-gateway-rest",
+  )
+).values;
+
+export type APIGatewayRestApiKey = {
+  RestApiId: string;
+};
+
+export type APIGatewayRestApiCreateParams = {
+  RestApiName: string;
+  Description?: string;
+  Version?: string;
+  BinaryMediaTypes?: Array<string>;
+  MinimumCompressionSize?: number;
+  ApiKeySource?: (typeof values)["apiKeySource"][number];
+  EndpointConfiguration?: v.InferOutput<
+    (typeof apiGatewayRestApiItems)["EndpointConfiguration"]["value"]
+  >;
+  Policy?: string;
+  Tags?: Record<string, string>;
+  DisableExecuteApiEndpoint?: boolean;
+  SecurityPolicy?: (typeof values)["securityPolicy"][number];
+  EndpointAccessMode?: (typeof values)["endpointAccessMode"][number];
+};
+
+export type APIGatewayRestApiUpdateParams = {
+  RestApiName: string;
+  Description?: string;
+  BinaryMediaTypes?: Array<string>;
+  MinimumCompressionSize?: number;
+  ApiKeySource?: (typeof values)["apiKeySource"][number];
+  EndpointConfiguration?: v.InferOutput<
+    (typeof apiGatewayRestApiItems)["EndpointConfiguration"]["value"]
+  >;
+  Policy?: string;
+  DisableExecuteApiEndpoint?: boolean;
+  SecurityPolicy?: (typeof values)["securityPolicy"][number];
+  EndpointAccessMode?: (typeof values)["endpointAccessMode"][number];
+};
+
+export type APIGatewayRestApiReadResult = {
+  CreatedDate?: Date;
+  RootResourceId?: string;
+  ApiStatus?: (typeof values)["apiStatus"][number];
+  ApiStatusMessage?: string;
+};
+
+export type APIGatewayRestApiSchema = {
+  Key: APIGatewayRestApiKey;
+  CreateParams: APIGatewayRestApiCreateParams;
+  UpdateParams: APIGatewayRestApiUpdateParams;
+  ReadResult: APIGatewayRestApiReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayRestApiDependencies = {
+  resource: APIGatewayResourceInstance;
+  vpcEndpoint: EC2VpcEndpointInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns RestApiId.
+const apiGatewayRestApi = resource<APIGatewayRestApiSchema>({
+  type: "aws/apiGatewayRest/APIGatewayRestApi",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayRestApiItems = {
+  /** The API's identifier. */
+  RestApiId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the RestApi. */
+  RestApiName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /** The description of the RestApi. */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A version identifier for the API. */
+  Version: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The list of binary media types supported by the RestApi. */
+  BinaryMediaTypes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** A nullable integer that is used to enable compression (with non-negative between 0 and 10485760 (10M) bytes, inclusive) or disable compression (with a null value) on an API. */
+  MinimumCompressionSize: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The source of the API key for metering requests according to a usage plan. */
+  ApiKeySource: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.apiKeySource),
+  },
+  /** The endpoint configuration of this RestApi showing the endpoint types and IP address types of the API. */
+  EndpointConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A list of endpoint types of an API (RestApi) or its custom domain name (DomainName). */
+      types: v.optional(
+        v.array(v.picklist(values["endpointConfiguration.types"])),
+      ),
+      /** The IP address types that can invoke an API (RestApi) or a DomainName. */
+      ipAddressType: v.optional(
+        v.picklist(values["endpointConfiguration.ipAddressType"]),
+      ),
+      /** A list of VpcEndpointIds of an API (RestApi) against which to create Route53 ALIASes. */
+      vpcEndpointIds: v.optional(v.array(v.string())),
+    }),
+  },
+  /** A stringified JSON policy document that applies to this RestApi regardless of the caller and Method configuration. */
+  Policy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/api-gateway/tags, UntagResource of aws/api-gateway/tags, which the
+  //   update doesn't make.
+  /** The key-value map of strings. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** Specifies whether clients can invoke your API by using the default execute-api endpoint. */
+  DisableExecuteApiEndpoint: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The Transport Layer Security (TLS) version + cipher suite for this RestApi. */
+  SecurityPolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.securityPolicy),
+  },
+  /** The endpoint access mode of the RestApi. */
+  EndpointAccessMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.endpointAccessMode),
+  },
+  /** The timestamp when the API was created. */
+  CreatedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The API's root resource ID. */
+  RootResourceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The API can still be invoked while its status is UPDATING.
+  /** The ApiStatus of the RestApi. */
+  ApiStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.apiStatus),
+  },
+  /** The status message of the RestApi. */
+  ApiStatusMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayRestApiCreateParams,
+): CreateRestApiInput => ({
+  name: params.RestApiName,
+  description: params.Description,
+  version: params.Version,
+  binaryMediaTypes: params.BinaryMediaTypes,
+  minimumCompressionSize: params.MinimumCompressionSize,
+  apiKeySource: params.ApiKeySource,
+  endpointConfiguration: params.EndpointConfiguration,
+  policy: params.Policy,
+  tags: params.Tags,
+  disableExecuteApiEndpoint: params.DisableExecuteApiEndpoint,
+  securityPolicy: params.SecurityPolicy,
+  endpointAccessMode: params.EndpointAccessMode,
+});
+
+const updateRequest = (
+  key: APIGatewayRestApiKey,
+  params: APIGatewayRestApiUpdateParams,
+): UpdateRestApiInput => ({ restApiId: key.RestApiId });
+
+const keyRequest = (key: APIGatewayRestApiKey) => ({
+  restApiId: key.RestApiId,
+});
+
+const readParams = (output: GetRestApiOutput) => ({
+  RestApiName: output.name,
+  Description: output.description,
+  Version: output.version,
+  BinaryMediaTypes: output.binaryMediaTypes,
+  MinimumCompressionSize: output.minimumCompressionSize,
+  ApiKeySource: output.apiKeySource,
+  EndpointConfiguration: output.endpointConfiguration,
+  Policy: output.policy,
+  Tags: output.tags,
+  DisableExecuteApiEndpoint: output.disableExecuteApiEndpoint,
+  SecurityPolicy: output.securityPolicy,
+  EndpointAccessMode: output.endpointAccessMode,
+  CreatedDate: output.createdDate,
+  RootResourceId: output.rootResourceId,
+  ApiStatus: output.apiStatus,
+  ApiStatusMessage: output.apiStatusMessage,
+});
+
+/**
+ * The API Gateway REST API configuration and parent of its resources, methods
+ * and deployments.
+ *
+ * Follows the blueprint `aws/api-gateway/rest-api` at version 1.0.0.
+ */
+export const APIGatewayRestApi = apiGatewayRestApi
+  .defineSchema(apiGatewayRestApiItems)
+  .defineOperations({
+    // TODO: ImportRestApi can make the step instead of CreateRestApi.
+    // TODO: the request of CreateRestApi leaves out cloneFrom, which no field
+    //   maps.
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        const output = await apiGateway.createRestApi(createRequest(params));
+        return { RestApiId: output.id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetRestApiOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getRestApi(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getRestApi);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayRestApi was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: PutRestApi can make the step instead of UpdateRestApi.
+    // TODO: the request of UpdateRestApi leaves out patchOperations, which no
+    //   field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateRestApi leaves out patchOperations[].op, which
+    //   no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateRestApi leaves out patchOperations[].path,
+    //   which no field maps. The op operation's target, as identified by a JSON
+    //   Pointer value that references a location within the targeted resource.
+    // TODO: the request of UpdateRestApi leaves out patchOperations[].value,
+    //   which no field maps. The new target value of the update operation.
+    // TODO: the request of UpdateRestApi leaves out patchOperations[].from,
+    //   which no field maps. The copy update operation's source as identified by
+    //   a JSON-Pointer value referencing the location within the targeted
+    //   resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateRestApi(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteRestApi(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteRestApi);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayRestApiDependencies>()
+  .deriveParams(async () => ({}));
+
+export type APIGatewayRestApiInstance = InstanceType<typeof APIGatewayRestApi>;

@@ -64,6 +64,17 @@ const pairs = (list: { Name: string; Value: string }[] = []) =>
 const byPlace = (list: any[]) =>
   new Map(list.map((entry) => [entry.Category + entry.ColorMode, entry]));
 
+/** Cognito needs its own style or settings, and only settings take images. */
+const checkStyle = (input: Record<string, any>) => {
+  const { Settings, UseCognitoProvidedValues, Assets } = input;
+  if (
+    Boolean(Settings) === Boolean(UseCognitoProvidedValues) ||
+    (UseCognitoProvidedValues && Assets)
+  ) {
+    throw refusal("InvalidParameterException");
+  }
+};
+
 const aws = useFakeAws({
   client: CognitoIdentityProviderClient,
   classes: [
@@ -133,6 +144,7 @@ const aws = useFakeAws({
       void user(Username).groups.delete(GroupName),
 
     CreateManagedLoginBranding({ UserPoolId: _, Assets, ...input }) {
+      checkStyle({ Assets, ...input });
       if ([...styles.values()].some((s) => s.ClientId === input.ClientId)) {
         throw refusal("ManagedLoginBrandingExistsException");
       }
@@ -147,9 +159,7 @@ const aws = useFakeAws({
     // Replaces the settings, and keeps the name and the images left out.
     UpdateManagedLoginBranding(input) {
       const live = style(input.ManagedLoginBrandingId);
-      if (Boolean(input.Settings) === Boolean(input.UseCognitoProvidedValues)) {
-        throw refusal("InvalidParameterException");
-      }
+      checkStyle(input);
       live.Settings = input.Settings;
       live.UseCognitoProvidedValues = input.UseCognitoProvidedValues;
       live.ManagedLoginBrandingName =
@@ -456,9 +466,34 @@ describe("CognitoManagedLoginBranding", () => {
     await deploy();
     expect(live()).toMatchObject({ UseCognitoProvidedValues: true });
     Object.assign(live(), { Settings, UseCognitoProvidedValues: undefined });
-    await deploy({ Assets: [image("new")] });
+    await deploy({ ManagedLoginBrandingName: "shop" });
+    expect(live()).toMatchObject({
+      Settings,
+      ManagedLoginBrandingName: "shop",
+    });
+  });
+
+  it("keeps the style of Cognito when only the name changes", async () => {
+    await deploy();
+    await deploy({ ManagedLoginBrandingName: "shop" });
+    expect(live()).toMatchObject({
+      UseCognitoProvidedValues: true,
+      ManagedLoginBrandingName: "shop",
+    });
+  });
+
+  it("refuses images without settings", async () => {
+    const message = "Assets needs Settings";
+    const Assets = [image("one")];
+    await expect(deploy({ Assets })).rejects.toThrow(message);
+    expect(takeWrites()).toEqual([]);
+
+    await deploy({ Settings, Assets });
+    takeWrites();
+    await expect(deploy({ Assets })).rejects.toThrow(message);
+    await expect(deploy({ Assets: [image("two")] })).rejects.toThrow(message);
+    expect(takeWrites()).toEqual([]);
     expect(live().Settings).toEqual(Settings);
-    expect(text()).toBe("new");
   });
 
   it("goes back to the style of Cognito without the settings", async () => {
@@ -469,11 +504,12 @@ describe("CognitoManagedLoginBranding", () => {
   });
 
   it("replaces an image, but refuses to remove it", async () => {
-    await deploy({ Assets: [image("one"), image("dark", "DARK")] });
-    await deploy({ Assets: [image("two"), image("dark", "DARK")] });
+    const dark = image("dark", "DARK");
+    await deploy({ Settings, Assets: [image("one"), dark] });
+    await deploy({ Settings, Assets: [image("two"), dark] });
     expect([text(0), text(1)]).toEqual(["two", "dark"]);
     takeWrites();
-    await expect(deploy({ Assets: [image("two")] })).rejects.toThrow(
+    await expect(deploy({ Settings, Assets: [image("two")] })).rejects.toThrow(
       "Cognito can't remove the image FORM_LOGO for the color mode DARK",
     );
     await expect(deploy()).rejects.toThrow("Cognito can't remove the image");
@@ -506,7 +542,7 @@ describe("CognitoManagedLoginBranding", () => {
   it.each([
     [{ Settings: {} }, "Expected at least one setting"],
     [
-      { Assets: [{ ...image("a"), Bytes: "<svg/>" }] },
+      { Settings, Assets: [{ ...image("a"), Bytes: "<svg/>" }] },
       "0.Bytes: Invalid sensitive value",
     ],
     [{ Assets: [image("a"), image("b")] }, "Expected one for each Category"],

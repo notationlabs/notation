@@ -4,7 +4,7 @@ import { isUnknownAfterApply, resource } from "@notation/resource";
 import { errorMetadata } from "@notation/blueprints-core";
 import type { DescribeManagedLoginBrandingOutput } from "@notation/blueprints-aws-cognito-identity-provider";
 import type { AwsDocument } from "@notation/blueprints-aws-cognito-identity-provider/managed-login-branding";
-import { knownValue } from "src/resources/utils/config-params";
+import { isSet, knownValue } from "src/resources/utils/config-params";
 import {
   callError,
   createError,
@@ -141,7 +141,10 @@ const cognitoManagedLoginBrandingSchema =
     },
     /** All the settings that differ from the style of Cognito. */
     Settings: { propertyType: "param", presence: "optional", value: settings },
-    /** The images. Cognito can replace one later, but not remove it. */
+    /**
+     * The images, which need Settings. Cognito can replace one later, but not
+     * remove it.
+     */
     Assets: {
       propertyType: "param",
       presence: "optional",
@@ -164,14 +167,14 @@ const cognitoManagedLoginBrandingSchema =
 export const CognitoManagedLoginBranding =
   cognitoManagedLoginBrandingSchema.defineOperations({
     create: async (params) => {
+      checkSettings(params);
       try {
         const { ManagedLoginBranding } =
           await cognitoIdentityProviderClient().createManagedLoginBranding({
             UserPoolId: params.UserPoolId,
             ClientId: params.ClientId,
             ManagedLoginBrandingName: params.ManagedLoginBrandingName,
-            ...styleToSend(params.Settings),
-            Assets: assetsToSend(params.Assets),
+            ...styleToSend(params.Settings, params.Assets),
           });
         if (!ManagedLoginBranding?.ManagedLoginBrandingId) {
           throw new Error(
@@ -213,6 +216,7 @@ export const CognitoManagedLoginBranding =
     // An update replaces all the settings, and refuses a request without them.
     // It keeps the name and each image that it leaves out.
     update: async (key, patch, params) => {
+      checkSettings(params);
       let { Settings } = params;
       if (!Settings && !("Settings" in patch)) {
         Settings = (await describe(key)).Settings as typeof Settings;
@@ -222,8 +226,10 @@ export const CognitoManagedLoginBranding =
           UserPoolId: key.UserPoolId,
           ManagedLoginBrandingId: key.ManagedLoginBrandingId,
           ManagedLoginBrandingName: params.ManagedLoginBrandingName,
-          ...styleToSend(Settings),
-          Assets: "Assets" in patch ? assetsToSend(params.Assets) : undefined,
+          ...styleToSend(
+            Settings,
+            "Assets" in patch ? params.Assets : undefined,
+          ),
         });
       } catch (error) {
         throw callError(error);
@@ -266,7 +272,10 @@ export const CognitoManagedLoginBranding =
     // The schema of a sensitive param can't say what is wrong.
     deriveParams: ({ config }) => {
       const list = knownValue(config, "Assets");
-      if (Array.isArray(list)) checkPlaces(list);
+      if (Array.isArray(list)) {
+        checkPlaces(list);
+        if (!isSet(config, "Settings")) checkSettings({ Assets: list });
+      }
       return {};
     },
   });
@@ -287,9 +296,26 @@ function checkPlaces(list: Asset[]): void {
 
 type LiveBranding = DescribeManagedLoginBrandingOutput["ManagedLoginBranding"];
 
-/** Cognito takes either the settings or its own style, and needs one of them. */
-const styleToSend = (Settings: AwsDocument | undefined) =>
-  Settings ? { Settings } : { UseCognitoProvidedValues: true };
+/** Throws if config has images and no settings. */
+function checkSettings(config: { Settings?: unknown; Assets?: unknown }): void {
+  const { Settings, Assets } = config;
+  if (Settings || !Array.isArray(Assets) || Assets.length === 0) return;
+  throw new Error(
+    "Assets needs Settings, because Cognito's own style can't have images. Set Settings to the JSON that the editor in the Cognito console exports.",
+  );
+}
+
+/**
+ * Cognito takes either the settings with their images, or its own style without
+ * images, and needs one of them.
+ */
+const styleToSend = (
+  Settings: AwsDocument | undefined,
+  Assets: Asset[] | undefined,
+) =>
+  Settings
+    ? { Settings, Assets: assetsToSend(Assets) }
+    : { UseCognitoProvidedValues: true };
 
 const assetsToSend = (list: Asset[] | undefined) =>
   list?.map(({ Bytes, ...entry }) => ({

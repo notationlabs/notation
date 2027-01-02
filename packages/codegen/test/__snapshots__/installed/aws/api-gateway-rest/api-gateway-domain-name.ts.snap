@@ -1,0 +1,428 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDomainNameInput,
+  UpdateDomainNameInput,
+  GetDomainNameOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+
+const values = (
+  await optionalPackage(
+    "api-gateway",
+    () => import("@notation/blueprints-aws-api-gateway/domain-name"),
+    "api-gateway-rest",
+  )
+).values;
+
+export type APIGatewayDomainNameKey = {
+  DomainName: string;
+  DomainNameId: string;
+};
+
+export type APIGatewayDomainNameCreateParams = {
+  DomainName: string;
+  CertificateName?: string;
+  CertificateBody?: string;
+  CertificatePrivateKey?: string;
+  CertificateChain?: string;
+  CertificateArn?: string;
+  RegionalCertificateName?: string;
+  RegionalCertificateArn?: string;
+  EndpointConfiguration?: v.InferOutput<
+    (typeof apiGatewayDomainNameItems)["EndpointConfiguration"]["value"]
+  >;
+  Tags?: Record<string, string>;
+  SecurityPolicy?: (typeof values)["securityPolicy"][number];
+  EndpointAccessMode?: (typeof values)["endpointAccessMode"][number];
+  MutualTlsAuthentication?: v.InferOutput<
+    (typeof apiGatewayDomainNameItems)["MutualTlsAuthentication"]["value"]
+  >;
+  OwnershipVerificationCertificateArn?: string;
+  Policy?: string;
+  RoutingMode?: (typeof values)["routingMode"][number];
+};
+
+export type APIGatewayDomainNameUpdateParams = {
+  CertificateName?: string;
+  CertificateArn?: string;
+  RegionalCertificateName?: string;
+  RegionalCertificateArn?: string;
+  EndpointConfiguration?: v.InferOutput<
+    (typeof apiGatewayDomainNameItems)["EndpointConfiguration"]["value"]
+  >;
+  SecurityPolicy?: (typeof values)["securityPolicy"][number];
+  EndpointAccessMode?: (typeof values)["endpointAccessMode"][number];
+  MutualTlsAuthentication?: v.InferOutput<
+    (typeof apiGatewayDomainNameItems)["MutualTlsAuthentication"]["value"]
+  >;
+  OwnershipVerificationCertificateArn?: string;
+  Policy?: string;
+  RoutingMode?: (typeof values)["routingMode"][number];
+};
+
+export type APIGatewayDomainNameReadResult = {
+  DomainNameArn?: string;
+  CertificateUploadDate?: Date;
+  RegionalDomainName?: string;
+  RegionalHostedZoneId?: string;
+  DistributionDomainName?: string;
+  DistributionHostedZoneId?: string;
+  DomainNameStatus?: (typeof values)["domainNameStatus"][number];
+  DomainNameStatusMessage?: string;
+};
+
+export type APIGatewayDomainNameSchema = {
+  Key: APIGatewayDomainNameKey;
+  CreateParams: APIGatewayDomainNameCreateParams;
+  UpdateParams: APIGatewayDomainNameUpdateParams;
+  ReadResult: APIGatewayDomainNameReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns DomainNameId.
+// TODO: managementPolicy is not a param, since CreateDomainName doesn't send
+//   it. It is set by UpdateDomainName.
+// TODO: depend on aws/acm/certificate, which has no resource in the package
+//   yet.
+const apiGatewayDomainName = resource<APIGatewayDomainNameSchema>({
+  type: "aws/apiGatewayRest/APIGatewayDomainName",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayDomainNameItems = {
+  // TODO: derive DomainName, or leave it a param that the user sets.
+  /** The name of the DomainName resource. */
+  DomainName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The identifier for the domain name resource. */
+  DomainNameId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The user-friendly name of the certificate that will be used by edge-optimized endpoint or private endpoint for this domain name. */
+  CertificateName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: GetDomainName doesn't return it.
+  /** [Deprecated] The body of the server certificate that will be used by edge-optimized endpoint or private endpoint for this domain name provided by your certificate authority. */
+  CertificateBody: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** [Deprecated] Your edge-optimized endpoint's domain name certificate's private key. */
+  CertificatePrivateKey: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: GetDomainName doesn't return it.
+  /** [Deprecated] The intermediate certificates and optionally the root certificate, one after the other without any blank lines, used by an edge-optimized endpoint for this domain name. */
+  CertificateChain: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The reference to an Amazon Web Services-managed certificate that will be used by edge-optimized endpoint or private endpoint for this domain name. */
+  CertificateArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The user-friendly name of the certificate that will be used by regional endpoint for this domain name. */
+  RegionalCertificateName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: A Regional domain uses an ACM certificate in the same AWS Region as
+  //   the API.
+  /** The reference to an Amazon Web Services-managed certificate that will be used by regional endpoint for this domain name. */
+  RegionalCertificateArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The endpoint configuration of this DomainName showing the endpoint types and IP address types of the domain name. */
+  EndpointConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A list of endpoint types of an API (RestApi) or its custom domain name (DomainName). */
+      types: v.optional(
+        v.array(v.picklist(values["endpointConfiguration.types"])),
+      ),
+      /** The IP address types that can invoke an API (RestApi) or a DomainName. */
+      ipAddressType: v.optional(
+        v.picklist(values["endpointConfiguration.ipAddressType"]),
+      ),
+      /** A list of VpcEndpointIds of an API (RestApi) against which to create Route53 ALIASes. */
+      vpcEndpointIds: v.optional(v.array(v.string())),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/api-gateway/tags, UntagResource of aws/api-gateway/tags, which the
+  //   update doesn't make.
+  /** The key-value map of strings. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** The Transport Layer Security (TLS) version + cipher suite for this DomainName. */
+  SecurityPolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.securityPolicy),
+  },
+  /** The endpoint access mode of the DomainName. */
+  EndpointAccessMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.endpointAccessMode),
+  },
+  // TODO: mutualTlsAuthentication.truststoreWarnings: an output inside an input
+  //   value, left out.
+  /** The mutual TLS authentication configuration for a custom domain name. */
+  MutualTlsAuthentication: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** An Amazon S3 URL that specifies the truststore for mutual TLS authentication, for example s3://bucket-name/key-name. */
+      truststoreUri: v.optional(v.string()),
+      /** The version of the S3 object that contains your truststore. */
+      truststoreVersion: v.optional(v.string()),
+    }),
+  },
+  // TODO: Mutual TLS requires this verification certificate when the Regional
+  //   certificate is imported into ACM or issued by a private CA.
+  /** The ARN of the public certificate issued by ACM to validate ownership of your custom domain. */
+  OwnershipVerificationCertificateArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A stringified JSON policy document that applies to the execute-api service for this DomainName regardless of the caller and Method configuration. */
+  Policy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: When the routing mode permits both rules and API mappings, API
+  //   Gateway evaluates routing rules before mappings.
+  /** The routing mode for this domain name. */
+  RoutingMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.routingMode),
+  },
+  /** The ARN of the domain name. */
+  DomainNameArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The timestamp when the certificate that was used by edge-optimized endpoint or private endpoint for this domain name was uploaded. */
+  CertificateUploadDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The domain name associated with the regional endpoint for this custom domain name. */
+  RegionalDomainName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The region-specific Amazon Route 53 Hosted Zone ID of the regional endpoint. */
+  RegionalHostedZoneId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The domain name of the Amazon CloudFront distribution associated with this custom domain name for an edge-optimized endpoint. */
+  DistributionDomainName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The region-agnostic Amazon Route 53 Hosted Zone ID of the edge-optimized endpoint. */
+  DistributionHostedZoneId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of the DomainName migration. */
+  DomainNameStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.domainNameStatus),
+  },
+  /** An optional text message containing detailed information about status of the DomainName migration. */
+  DomainNameStatusMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayDomainNameCreateParams,
+): CreateDomainNameInput => ({
+  domainName: params.DomainName,
+  certificateName: params.CertificateName,
+  certificateBody: params.CertificateBody,
+  certificatePrivateKey: params.CertificatePrivateKey,
+  certificateChain: params.CertificateChain,
+  certificateArn: params.CertificateArn,
+  regionalCertificateName: params.RegionalCertificateName,
+  regionalCertificateArn: params.RegionalCertificateArn,
+  endpointConfiguration: params.EndpointConfiguration,
+  tags: params.Tags,
+  securityPolicy: params.SecurityPolicy,
+  endpointAccessMode: params.EndpointAccessMode,
+  mutualTlsAuthentication: params.MutualTlsAuthentication,
+  ownershipVerificationCertificateArn:
+    params.OwnershipVerificationCertificateArn,
+  policy: params.Policy,
+  routingMode: params.RoutingMode,
+});
+
+const updateRequest = (
+  key: APIGatewayDomainNameKey,
+  params: APIGatewayDomainNameUpdateParams,
+): UpdateDomainNameInput => ({
+  domainName: key.DomainName,
+  domainNameId: key.DomainNameId,
+});
+
+const keyRequest = (key: APIGatewayDomainNameKey) => ({
+  domainName: key.DomainName,
+  domainNameId: key.DomainNameId,
+});
+
+const readParams = (output: GetDomainNameOutput) => ({
+  CertificateName: output.certificateName,
+  CertificateArn: output.certificateArn,
+  RegionalCertificateName: output.regionalCertificateName,
+  RegionalCertificateArn: output.regionalCertificateArn,
+  EndpointConfiguration: output.endpointConfiguration,
+  Tags: output.tags,
+  SecurityPolicy: output.securityPolicy,
+  EndpointAccessMode: output.endpointAccessMode,
+  MutualTlsAuthentication: output.mutualTlsAuthentication,
+  OwnershipVerificationCertificateArn:
+    output.ownershipVerificationCertificateArn,
+  Policy: output.policy,
+  RoutingMode: output.routingMode,
+  DomainNameArn: output.domainNameArn,
+  CertificateUploadDate: output.certificateUploadDate,
+  RegionalDomainName: output.regionalDomainName,
+  RegionalHostedZoneId: output.regionalHostedZoneId,
+  DistributionDomainName: output.distributionDomainName,
+  DistributionHostedZoneId: output.distributionHostedZoneId,
+  DomainNameStatus: output.domainNameStatus,
+  DomainNameStatusMessage: output.domainNameStatusMessage,
+});
+
+/**
+ * A public or private domain name for serving API Gateway endpoints.
+ *
+ * Follows the blueprint `aws/api-gateway/domain-name` at version 1.0.0.
+ */
+export const APIGatewayDomainName = apiGatewayDomainName
+  .defineSchema(apiGatewayDomainNameItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        const output = await apiGateway.createDomainName(createRequest(params));
+        return { DomainNameId: output.domainNameId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetDomainNameOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getDomainName(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getDomainName);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("APIGatewayDomainName was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A private domain ACM certificate update takes about 15 minutes. The
+    //   domain remains accessible during UPDATING.
+    // TODO: the request of UpdateDomainName leaves out patchOperations, which
+    //   no field maps. For more information about supported patch operations, see
+    //   Patch Operations.
+    // TODO: the request of UpdateDomainName leaves out patchOperations[].op,
+    //   which no field maps. An update operation to be performed with this PATCH
+    //   request.
+    // TODO: the request of UpdateDomainName leaves out patchOperations[].path,
+    //   which no field maps. The op operation's target, as identified by a JSON
+    //   Pointer value that references a location within the targeted resource.
+    // TODO: the request of UpdateDomainName leaves out patchOperations[].value,
+    //   which no field maps. The new target value of the update operation.
+    // TODO: the request of UpdateDomainName leaves out patchOperations[].from,
+    //   which no field maps. The copy update operation's source as identified by
+    //   a JSON-Pointer value referencing the location within the targeted
+    //   resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateDomainName(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteDomainName(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteDomainName);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type APIGatewayDomainNameInstance = InstanceType<
+  typeof APIGatewayDomainName
+>;

@@ -363,11 +363,11 @@ export const style = new CognitoManagedLoginBranding("style", {
 });
 ```
 
-`Settings` is the JSON that the editor in the Cognito console exports. **Put all the settings that you need in it, because an update replaces the whole JSON.** If your code never had `Settings`, a new style looks like Cognito's own, and deploy keeps what someone sets in the editor. If you remove `Settings`, deploy goes back to Cognito's own style.
+`Settings` is the JSON that the editor in the Cognito console exports. **Put all the settings that you need in it, because an update replaces the whole JSON.** If your code never had `Settings`, a new style looks like Cognito's own, and deploy keeps what someone sets in the editor. If you remove `Settings` from a style without `Assets`, deploy goes back to Cognito's own style.
 
-`Assets` has up to 40 images, one for each `Category` and `ColorMode`. An image can have 1,000,000 bytes, and `Bytes` is the file as Base64. State stores the images, but plans and logs hide them.
+`Assets` has up to 40 images, one for each `Category` and `ColorMode`. An image can have 1,000,000 bytes, and `Bytes` is the file as Base64. State stores the images, but plans and logs hide them. **Images need `Settings`**, because Cognito's own style can't have images. Deploy refuses `Assets` without `Settings`.
 
-Deploy refuses these changes, because Cognito keeps the old value:
+Deploy also refuses these changes, because Cognito keeps the old value:
 
 - To remove an image. Set another one for the same `Category` and `ColorMode`.
 - To remove `ManagedLoginBrandingName`. Set another name.

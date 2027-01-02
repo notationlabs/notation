@@ -100,7 +100,7 @@ Deploy fails if the account and region already have a workgroup with this name. 
 | :--- | :--- |
 | `Name` | Required. 1 to 128 letters, digits and `._-` |
 | `Description` | Up to 1,024 characters |
-| `State` | `"ENABLED"`, or `"DISABLED"` to stop new queries |
+| `State` | `"ENABLED"`, or `"DISABLED"` to stop new queries. If you remove it, deploy enables the workgroup |
 | `ResultConfiguration` | `OutputLocation`, `EncryptionConfiguration`, `ExpectedBucketOwner` and `AclConfiguration` for the results in S3 |
 | `ManagedQueryResultsConfiguration` | `Enabled: true` keeps the results in Athena instead of your bucket |
 | `EnforceWorkGroupConfiguration` | Whether these settings override those of a client. Athena's default is `true` |
@@ -143,7 +143,7 @@ Notation doesn't assign workgroups to a reservation. Assign them in the Athena c
 | `TargetDpus` | Required. A multiple of 4. AWS decides the smallest number for your region |
 | `Tags` | Tags as an object |
 
-Deploy waits until the capacity is there, and fails if Athena can't allocate it. After a failed resize, choose another `TargetDpus` or deploy again later.
+Deploy waits until the capacity is there, and fails if Athena can't allocate it. After a failed resize, choose another `TargetDpus` or deploy again later. If Athena couldn't allocate a new reservation, each later deploy fails, also with another `TargetDpus`. Destroy the reservation, and deploy again.
 
 Deploy fails if the account and region already have a reservation with this name. Destroying the reservation cancels it, waits and then deletes it, so that the name is free again. Its workgroups then share capacity with other customers again. Deploy asks for approval first.
 

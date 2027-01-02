@@ -125,7 +125,7 @@ const aws = useFakeAws({
         Name,
         TargetDpus,
         Status: "PENDING",
-        next: [{}, { Status: "ACTIVE" }],
+        next: [{}, { Status: created }],
       });
       tags.set(arn("capacity-reservation", Name), pairs(Tags));
       failAfter("CreateCapacityReservation");
@@ -158,6 +158,8 @@ const aws = useFakeAws({
   },
 });
 let allocation: Entry;
+/** The status that a new reservation gets. */
+let created: string;
 
 /** Returns the calls that changed something since the last time. */
 const takeWrites = () => {
@@ -173,6 +175,7 @@ beforeEach(() => {
   reservations = new Map();
   tags = new Map();
   failures = {};
+  created = "ACTIVE";
   allocation = { Status: "SUCCEEDED", RequestTime: new Date(2_000) };
 });
 
@@ -376,6 +379,16 @@ describe("AthenaWorkGroup", () => {
     ]);
   });
 
+  it("enables a workgroup when config no longer disables it", async () => {
+    await deploy({ State: "DISABLED" });
+    await deploy();
+    expect(live().State).toBe("ENABLED");
+    expect(lastInput("UpdateWorkGroup")).toEqual({
+      WorkGroup: "shop",
+      State: "ENABLED",
+    });
+  });
+
   it("deletes the new workgroup if Athena refuses to disable it", async () => {
     failures.RefuseUpdate = [invalid("No")];
     await expect(deploy({ State: "DISABLED" })).rejects.toThrow("No");
@@ -447,6 +460,17 @@ describe("AthenaCapacityReservation", () => {
       });
     });
   const live = () => reservations.get("shop")!;
+
+  it("can be destroyed and created again after a failed create", async () => {
+    created = "FAILED";
+    await expect(deploy()).rejects.toThrow("FAILED");
+    await expect(deploy(28)).rejects.toThrow("FAILED");
+    await aws.destroy();
+    expect(reservations.size).toBe(0);
+    created = "ACTIVE";
+    await deploy(28);
+    expect(live()).toMatchObject({ Status: "ACTIVE", TargetDpus: 28 });
+  });
 
   it("waits for a new, a resized and a cancelled reservation", async () => {
     await deploy();

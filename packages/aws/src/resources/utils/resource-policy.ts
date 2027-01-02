@@ -50,3 +50,15 @@ export const resourcePolicyValue: v.GenericSchema<BucketPolicyDocument> =
     Id: v.optional(v.string()),
     Statement: v.pipe(v.array(statement), v.minLength(1)),
   });
+
+/** The policy of a resource, with at most `maxLength` characters. */
+export const resourcePolicy = (
+  maxLength: number,
+): v.GenericSchema<BucketPolicyDocument> =>
+  v.pipe(
+    resourcePolicyValue,
+    v.check(
+      (document) => JSON.stringify(document).length <= maxLength,
+      `Expected a document of at most ${maxLength.toLocaleString("en-US")} characters`,
+    ),
+  );
