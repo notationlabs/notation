@@ -687,7 +687,7 @@ export function generate(
   }
   const shape =
     blueprint.provider === "AWS"
-      ? awsReadShape(context, read.call, spec)
+      ? awsReadShape(context, read.call, remove.call, spec)
       : readShape(read.call, outputPath(blueprint, read.call));
   if (
     blueprint.provider !== "AWS" &&
@@ -2542,6 +2542,7 @@ function entryProblem(
 function awsReadShape(
   context: Context,
   call: Call,
+  remove: Call,
   { deletedStates, readList }: Decisions,
 ): ReadShape {
   const { blueprint, index, keys, operations } = context;
@@ -2597,11 +2598,12 @@ function awsReadShape(
         }
       : readShape(call, (path) => path);
 
+  const states = statesOf(index, shape);
   // A service can return a deleted resource for a while, such as EC2 with the
   // state `deleted`. The wait for the delete names these states.
   if (deletedStates) {
     const [[field, values] = []] = Object.entries(deletedStates);
-    const state = shape.members.find((entry) => entry.field === field);
+    const state = states.find((entry) => entry.field === field);
     if (Object.keys(deletedStates).length > 1 || (field && !state)) {
       throw new Error(
         `${blueprint.id}: deletedStates needs one field that the read returns.`,
@@ -2610,18 +2612,28 @@ function awsReadShape(
     if (state) shape.deleted = { path: state.path, values: values! };
     return shape;
   }
-  for (const { poll } of operations.get("delete")?.steps ?? []) {
+  for (const { oneOfCalls, poll } of operations.get("delete")?.steps ?? []) {
+    // Another step can wait for the resource to stop, which doesn't delete it.
+    if (!namesCall(oneOfCalls, remove.name)) continue;
     if (poll?.call !== call.name || !Array.isArray(poll.succeedsWhen)) continue;
-    const state = shape.members.find((entry) => entry.field === poll.field);
+    const state = states.find((entry) => entry.field === poll.field);
     if (state && !state.path.includes("[")) {
+      const other = poll.succeedsWhen.find(
+        (value) => !stateWords(value).some((word) => GONE.test(word)),
+      );
+      if (other) {
+        throw new Error(
+          `${blueprint.id}: The state ${other} might not mean that the resource is gone. Set deletedStates to the values of ${poll.field}, or of another field, that only a deleted resource has.`,
+        );
+      }
       shape.deleted = { path: state.path, values: poll.succeedsWhen };
     }
   }
   if (shape.deleted) return shape;
-  const gone = shape.members.find(
+  const gone = ownStates(states, shape).find(
     (entry) =>
       !entry.path.includes("[") &&
-      /(state|status)$/i.test(entry.field) &&
+      isState(entry.field) &&
       index
         .get(entry.field)
         .values?.some((value) => /^(deleted|terminated)$/i.test(value)),
@@ -2632,6 +2644,38 @@ function awsReadShape(
     );
   }
   return shape;
+}
+
+/**
+ * Returns the members of a read with those inside an object that it returns
+ * whole, such as `State.Code` in `State`.
+ */
+function statesOf(index: FieldIndex, { members }: ReadShape) {
+  const inside = (entry: ReadShape["members"][number]): typeof members =>
+    index.has(entry.field) && index.get(entry.field).type === "object"
+      ? index.children(entry.field).flatMap((field) => {
+          const path = `${entry.path}.${index.get(field).name}`;
+          return [{ path, field }, ...inside({ path, field })];
+        })
+      : [];
+  const nested = members.flatMap(inside);
+  return [
+    ...members,
+    ...nested.filter(
+      ({ field }) => !members.some((entry) => entry.field === field),
+    ),
+  ];
+}
+
+/**
+ * Leaves out the states of a part of the resource, such as
+ * `EncryptionControl.State` of a VPC.
+ */
+function ownStates(states: ReadShape["members"], { members }: ReadShape) {
+  return states.filter(
+    (entry) =>
+      members.includes(entry) || /(state|status)\.\w+$/i.test(entry.field),
+  );
 }
 
 /**
@@ -2711,10 +2755,9 @@ function waitsOf(
   operations: Operations,
   unsupported: (reason: string) => never,
 ): Waits | undefined {
+  const states = statesOf(index, shape);
   const memberOf = (field: string) =>
-    shape.members.find(
-      (entry) => entry.field === field && !entry.path.includes("["),
-    );
+    states.find((entry) => entry.field === field && !entry.path.includes("["));
   const pollOf = (operation: DraftOperation | undefined) =>
     operation &&
     steps
@@ -2748,10 +2791,10 @@ function waitsOf(
       return { path: memberOf(field)!.path, changing, failed };
     }
     if (!poll && lifecycle === "create") {
-      const member = shape.members.find(
+      const member = ownStates(states, shape).find(
         (entry) =>
           !entry.path.includes("[") &&
-          /(state|status)$/i.test(entry.field) &&
+          isState(entry.field) &&
           index.get(entry.field).role === "output" &&
           index
             .get(entry.field)
@@ -2775,7 +2818,7 @@ function waitsOf(
       const isUpdating = (value: string) =>
         isChanging(value) && /updat|modif/i.test(value);
       const own = created && memberOf(created.field) && created.field;
-      const other = shape.members.find(
+      const other = ownStates(states, shape).find(
         ({ path, field }) =>
           !path.includes("[") && isState(field) && can(field, isUpdating),
       );
@@ -2915,7 +2958,7 @@ function waitsOf(
   }
 
   function failedDelete(): StateWait | undefined {
-    for (const { path, field } of shape.members) {
+    for (const { path, field } of ownStates(states, shape)) {
       if (path.includes("[") || !isState(field)) continue;
       const failed = index
         .get(field)
@@ -2931,8 +2974,14 @@ function waitsOf(
 }
 
 function isState(path: string): boolean {
-  return /(state|status)$/i.test(path);
+  // Such as `State`, and `State.Code` or `Status.StatusCode` inside an object.
+  return /(state|status)(\.(\w*code|name|value))?$/i.test(path);
 }
+
+// The words of a state that only a deleted resource has. A state such as
+// `STOPPED` or `INACTIVE` can have another cause.
+const GONE =
+  /^(delet|terminat|remov|destroy|deprovision)\w*$|^(disassociated|deregistered|detached|revoked|cancell?ed|rejected)$/;
 
 const DELETION = /^(delet|terminat|remov|destroy|deprovision)(e|ion|al)?$/;
 
