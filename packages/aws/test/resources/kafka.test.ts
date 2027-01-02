@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   KafkaCluster,
   KafkaClusterPolicy,
@@ -6,6 +6,10 @@ import {
   KafkaTopic,
 } from "src/resources/kafka";
 import { awsError, fakeDeploys, sdkClient } from "./fake-aws-deploy";
+
+vi.mock("src/resources/utils/wait", async (original) =>
+  (await import("./short-waits")).shortWaits(original),
+);
 
 const arn = "arn:aws:kafka:us-west-2:123456789012:cluster/shop/1";
 

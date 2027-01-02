@@ -432,6 +432,12 @@ aws/lambda/function read: GetFunction leaves out Qualifier, which no field maps.
 aws/lambda/function delete: DeleteFunction leaves out Qualifier, which no field maps. A version to delete. Without it, the function and all of its versions and aliases are deleted.
 aws/lambda/permission create: AddPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the request is built from the key
+aws/memorydb/cluster read: DescribeClusters leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
+aws/memorydb/cluster read: DescribeClusters leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
+aws/memorydb/cluster read: DescribeClusters leaves out ShowShardDetails, which no field maps. An optional flag that can be included in the request to retrieve information about the individual shard(s).
+aws/memorydb/cluster delete: DeleteCluster leaves out FinalSnapshotName, which no field maps. The user-supplied name of a final cluster snapshot.
+aws/memorydb/cluster delete: DeleteCluster leaves out MultiRegionClusterName, since the request is built from the key
+aws/memorydb/cluster update: UpdateCluster leaves out SnsTopicStatus, since the create doesn't send SnsTopicStatus
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
 aws/mwaa-serverless/workflow create: CreateWorkflow leaves out ClientToken, which no field maps. Optional case-sensitive idempotency token of 1 to 128 printable ASCII characters excluding spaces.

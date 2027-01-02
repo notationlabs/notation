@@ -3,6 +3,10 @@ import { sources } from "@notation/std/resources";
 import { ElastiCacheReplicationGroup } from "src/resources/elasticache";
 import { awsError, fakeDeploys, sdkClient } from "./fake-aws-deploy";
 
+vi.mock("src/resources/utils/wait", async (original) =>
+  (await import("./short-waits")).shortWaits(original),
+);
+
 const ReplicationGroupId = "shop";
 const ARN = "arn:aws:elasticache:us-west-2:123456789012:replicationgroup:shop";
 
