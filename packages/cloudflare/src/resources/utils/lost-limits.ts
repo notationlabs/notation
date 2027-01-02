@@ -1,3 +1,4 @@
+import { isLateState } from "@notation/resource";
 import { isDeepStrictEqual } from "node:util";
 import { storedIpRange } from "src/resources/access/ip-range";
 
@@ -68,7 +69,9 @@ export type Limits<P> = {
  *
  * The code has just removed a setting if `patch` names its param, and it is in
  * `state`. Neither is enough alone. After an update that failed, `patch` also
- * names params that the code never had. `state` comes from the last read.
+ * names params that the code never had. `state` comes from a read, and if that
+ * was later than the last write, it can have what someone else has set. So a late
+ * state doesn't count.
  */
 export function lostSettings<P extends object>(
   live: Partial<Record<keyof P, unknown>>,
@@ -107,7 +110,9 @@ export function lostSettings<P extends object>(
       name,
       live[name],
       params[name],
-      name in patch ? (state as Settings)[name] : undefined,
+      name in patch && !isLateState(state)
+        ? (state as Settings)[name]
+        : undefined,
     ),
   );
 }
