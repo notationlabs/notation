@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/eks/fargate-profile",
+  "level": "untested",
+  "deletes": "pods",
+  "omitRequests": ["clientRequestToken"],
+  "fields": {
+    "clusterName": { "external": true },
+    "podExecutionRoleArn": { "external": true },
+    "subnets": { "external": true }
+  }
+}

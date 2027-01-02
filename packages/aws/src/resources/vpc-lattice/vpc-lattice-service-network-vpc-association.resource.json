@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/vpc-lattice/service-network-vpc-association",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "serviceNetworkId": {
+      "external": true
+    },
+    "vpcId": {
+      "external": true
+    },
+    "securityGroupIds": {
+      "external": true,
+      "required": true
+    },
+    "privateDnsEnabled": {
+      "required": true
+    },
+    "dnsOptions": {
+      "required": true
+    }
+  }
+}

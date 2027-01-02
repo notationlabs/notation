@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/networkmanager/connection",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["DeviceId"],
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "DeviceId": {
+      "external": true
+    },
+    "ConnectedDeviceId": {
+      "external": true
+    },
+    "LinkId": {
+      "external": true
+    },
+    "ConnectedLinkId": {
+      "external": true
+    }
+  }
+}

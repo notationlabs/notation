@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/quicksight/knowledge-base-refresh-schedule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "KnowledgeBaseId": {
+      "external": true
+    },
+    "StartTime": {
+      "required": true
+    },
+    "State": {
+      "required": true
+    }
+  }
+}

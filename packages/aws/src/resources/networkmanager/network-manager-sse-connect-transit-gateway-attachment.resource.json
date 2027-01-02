@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/networkmanager/sse-connect-transit-gateway-attachment",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken", "DryRun"],
+  "fields": {
+    "SseConnectId": {
+      "external": true
+    },
+    "TransitGatewayArn": {
+      "external": true
+    }
+  }
+}

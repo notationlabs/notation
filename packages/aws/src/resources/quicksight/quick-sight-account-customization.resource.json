@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/quicksight/account-customization",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["Resolved"],
+  "fields": {
+    "AccountCustomization": {
+      "external": true
+    },
+    "Namespace": {
+      "external": true
+    }
+  }
+}

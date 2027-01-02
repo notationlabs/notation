@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/transcribe/call-analytics-category",
+  "level": "untested",
+  "deletes": false,
+  "tags": false
+}

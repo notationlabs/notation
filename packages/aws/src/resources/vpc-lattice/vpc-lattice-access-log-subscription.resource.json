@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/vpc-lattice/access-log-subscription",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"]
+}

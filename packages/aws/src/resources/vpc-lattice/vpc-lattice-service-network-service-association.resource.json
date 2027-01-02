@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/vpc-lattice/service-network-service-association",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "serviceId": {
+      "external": true
+    },
+    "serviceNetworkId": {
+      "external": true
+    }
+  }
+}
