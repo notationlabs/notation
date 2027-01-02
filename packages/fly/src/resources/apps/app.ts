@@ -108,10 +108,12 @@ const readOutput = async (key: AppKey) => {
   try {
     output = await apps.getApp(keyRequest(key));
   } catch (error) {
+    const matched = matchError(error, apps.getApp);
+    const isVague = !matched || matched.kind === "unknown";
     const known =
-      errorMetadata(error)?.status === 404
+      isVague && errorMetadata(error)?.status === 404
         ? { kind: "not found" as const }
-        : matchError(error, apps.getApp);
+        : matched;
     if (known?.kind !== "not found") {
       throw mapToStandardError(error, { known });
     }
@@ -164,10 +166,12 @@ export const App = app.defineSchema(appItems).defineOperations({
       try {
         await apps.deleteApp(keyRequest(key));
       } catch (error) {
+        const matched = matchError(error, apps.deleteApp);
+        const isVague = !matched || matched.kind === "unknown";
         const known =
-          errorMetadata(error)?.status === 404
+          isVague && errorMetadata(error)?.status === 404
             ? { kind: "not found" as const }
-            : matchError(error, apps.deleteApp);
+            : matched;
         if (known?.kind === "not found") return;
         throw mapToStandardError(error, { known });
       }
