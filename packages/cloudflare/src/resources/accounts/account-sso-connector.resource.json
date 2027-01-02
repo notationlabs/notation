@@ -1,0 +1,17 @@
+{
+  "blueprint": "cloudflare/accounts/sso-connector",
+  "level": "untested",
+  "deletes": "single sign-on for the email domain, and the verification of the domain",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "An SSO connector can't move to another account. Replacing it would delete its verification. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "use_fedramp_language": {
+      "clear": false
+    }
+  },
+  "newKeyEvidence": "Cloudflare's API reference says that the call \"Creates a new SSO connector\", and the blueprint records that it returns the ID that later calls use. Cloudflare's guide answers a create with a new disabled connector and a new verification code. Neither describes a create that returns an existing connector.",
+  "omitRequests": ["enabled", "begin_verification"],
+  "outputs": ["verification"],
+  "name": "AccountSsoConnector"
+}
