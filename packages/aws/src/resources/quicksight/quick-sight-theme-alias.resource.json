@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/quicksight/theme-alias",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ThemeId": {
+      "external": true
+    }
+  }
+}

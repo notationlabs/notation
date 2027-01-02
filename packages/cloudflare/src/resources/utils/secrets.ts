@@ -52,7 +52,7 @@ export function checkedSecrets<T>(config: T, paths: string[]): T {
 
 const missing = (path: string) =>
   new Error(
-    `The update needs the value of ${path}, but deploy doesn't have it, because the credential didn't change. Issue a new value of the credential with --credential, and deploy again.`,
+    `The update needs the value of ${path}, which is undefined. If it is a credential of another resource, deploy has its value only in the deploy that issues it, so issue a new one and deploy again. Otherwise, set the value, or leave ${path} out of the config.`,
   );
 
 function isRecord(value: unknown): value is Record<string, unknown> {

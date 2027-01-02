@@ -194,7 +194,6 @@ const queuesQueueItems = {
   },
   // TODO: An R2 producer entry identifies the bucket by name. The R2
   //   notification API holds the rules and addresses buckets by jurisdiction.
-  // TODO: GET /accounts/{account_id}/queues/{queue_id} doesn't return it.
   /** Worker bindings and R2 buckets that produce to the queue. */
   Producers: {
     propertyType: "computed",
@@ -247,6 +246,7 @@ const readParams = (output: GetQueueOutput) => ({
   CreatedOn: output.created_on,
   ModifiedOn: output.modified_on,
   ConsumersTotalCount: output.consumers_total_count,
+  Producers: output.producers,
   ProducersTotalCount: output.producers_total_count,
 });
 

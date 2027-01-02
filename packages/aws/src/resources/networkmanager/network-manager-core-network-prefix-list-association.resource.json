@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/networkmanager/core-network-prefix-list-association",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "CoreNetworkId": {
+      "external": true
+    },
+    "PrefixListArn": {
+      "external": true
+    }
+  }
+}

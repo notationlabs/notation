@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/gamelift/game-server-group",
+  "level": "untested",
+  "deletes": "Auto Scaling group and instances",
+  "updateCalls": ["UpdateGameServerGroup"],
+  "omitRequests": ["DeleteOption"],
+  "waitStates": {
+    "Status": ["NEW", "ACTIVATING", "DELETE_SCHEDULED", "DELETING"]
+  },
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "LaunchTemplate": {
+      "external": true
+    },
+    "VpcSubnets": {
+      "external": true
+    },
+    "BalancingStrategy": {
+      "required": true
+    },
+    "GameServerProtectionPolicy": {
+      "required": true
+    }
+  }
+}

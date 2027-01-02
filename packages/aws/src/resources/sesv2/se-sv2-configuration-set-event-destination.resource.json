@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/sesv2/configuration-set-event-destination",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ConfigurationSetName": {
+      "external": true
+    },
+    "Enabled": {
+      "required": true
+    },
+    "MatchingEventTypes": {
+      "required": true
+    },
+    "KinesisFirehoseDestination": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "SnsDestination": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "EventBridgeDestination": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "PinpointDestination": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "CloudWatchDestination": {
+      "clearByOmission": true
+    }
+  }
+}

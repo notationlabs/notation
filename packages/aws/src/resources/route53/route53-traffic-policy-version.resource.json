@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/route53/traffic-policy-version",
+  "level": "untested",
+  "name": "Route53TrafficPolicyVersion",
+  "deletes": false,
+  "fields": {
+    "Id": { "external": true }
+  }
+}

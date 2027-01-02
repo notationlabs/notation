@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/redshift-serverless/endpoint-access",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "subnetIds": { "external": true },
+    "workgroupName": { "external": true },
+    "vpcSecurityGroupIds": {
+      "external": true,
+      "required": true,
+      "writeOnly": true
+    }
+  }
+}

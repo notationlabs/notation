@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-route-table-announcement",
+  "level": "untested",
+  "waitStates": {
+    "State": ["pending", "failing", "deleting"]
+  },
+  "waitForDelete": true,
+  "deletes": false,
+  "omitRequests": ["DryRun", "TransitGatewayRouteTableAnnouncementIds"],
+  "deletedStates": {
+    "State": ["deleted"]
+  },
+  "fields": {
+    "TransitGatewayRouteTableId": {
+      "external": true
+    },
+    "PeeringAttachmentId": {
+      "external": true
+    }
+  }
+}

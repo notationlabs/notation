@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/lambda/capacity-provider",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "VpcConfig": {
+      "external": true
+    },
+    "PermissionsConfig": {
+      "external": true
+    },
+    "KmsKeyArn": {
+      "external": true
+    },
+    "TelemetryConfig": {
+      "external": true,
+      "required": true
+    },
+    "CapacityProviderScalingConfig": {
+      "required": true
+    },
+    "PropagateTags": {
+      "required": true
+    },
+    "CapacityProviderName": {
+      "pattern": "^[a-zA-Z0-9_-]{1,140}$"
+    }
+  },
+  "tags": false
+}

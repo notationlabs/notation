@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/ec2/traffic-mirror-target",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken", "DryRun", "TrafficMirrorTargetIds"],
+  "fields": {
+    "NetworkInterfaceId": {
+      "external": true
+    }
+  }
+}

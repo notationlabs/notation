@@ -361,6 +361,10 @@ export class BlueprintEmitter {
       this.usesValues = true;
       return `v.picklist(values${propertyAccess(path)})`;
     }
+    // The AWS clients have their own type for JSON, which `unknown` doesn't fit.
+    if (item === "json" && this.index.blueprint.provider === "AWS") {
+      return "v.any()";
+    }
     return scalar(item, path, this.timestamp);
   }
 
@@ -503,7 +507,10 @@ export function requestType(
       entry = `Exclude<${entry}, ${readOnly.map((value) => JSON.stringify(value)).join(" | ")}>`;
     }
   } else {
-    entry = scalarType(field, timestamp);
+    entry =
+      item === "json" && index.blueprint.provider === "AWS"
+        ? "any"
+        : scalarType(field, timestamp);
   }
 
   return wrapCollections(collections, entry, {

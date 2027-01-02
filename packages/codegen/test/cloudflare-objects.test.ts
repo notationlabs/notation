@@ -58,9 +58,9 @@ describe("an object of a Cloudflare resource", () => {
     const b = structuredClone(zone);
     const account = b.fields.find((field) => field.name === "account")!;
     account.fields!.push({ ...account.fields![0]!, name: "unit" });
-    expect(() => code(b, choices)).toThrow("account must be sent as a whole");
+    expect(() => code(b, choices)).toThrow(/does not send account\.unit/);
 
-    // A change that removes a member from the config would do nothing.
+    // A change that removes a member from the config might do nothing.
     const update = b.calls.find(
       (call) => call.name === "PATCH /zones/{zone_id}",
     )!;
@@ -70,35 +70,69 @@ describe("an object of a Cloudflare resource", () => {
         sends.push({ path: "account.id", field: "account.id" });
       sends.push({ path: "account.unit", field: "account.unit" });
     }
+    b.calls
+      .find((call) => call.name === "GET /zones/{zone_id}")!
+      .returns.push({ path: "result.account.unit", field: "account.unit" });
     for (const field of [account, ...account.fields!]) {
       if (field.role === "output") continue;
       Object.assign(field, { createOnly: undefined, updatedBy: [update.name] });
     }
+    const proven = {
+      ...choices.fields,
+      account: { required: true, membersEvidence: "It clears the unit." },
+    };
     const required = {
       ...choices,
       fields: { ...choices.fields, account: { required: true } },
     };
-    expect(() => code(b, required)).toThrow("account must be sent as a whole");
+    expect(() => code(b, required)).toThrow(/might keep .*account\.unit/);
+    expect(code(b, { ...choices, fields: proven })).toContain(
+      "unit: params.Account.unit",
+    );
     update.onOmittedFields = "removed";
-    expect(() => code(b, required)).not.toThrow("must be sent as a whole");
+    expect(() => code(b, required)).not.toThrow("might keep");
+  });
+
+  it("is refused if the update sends other fields inside it", () => {
+    expect(() =>
+      code(load("cloudforce-one/collection"), {
+        fields: {
+          name: { required: true },
+          columns: { replace: true },
+          description: { required: true, writeOnly: true },
+          project_id: { required: true, writeOnly: true, external: true },
+          tags: { required: true, writeOnly: true },
+        },
+      }),
+    ).toThrow("sends other fields inside metadata");
   });
 
   it("is read from the members that the blueprint returns one by one", () => {
-    expect(
+    const choose = (names: string[], choice: object) =>
+      Object.fromEntries(
+        names.map((name) => [name, { required: true, ...choice }]),
+      );
+    const lists = ["include", "exclude", "require", "approval_groups"];
+    const unread = [
+      "isolation_required",
+      "mfa_config",
+      "policy_resolution_account_id",
+    ];
+    const make = (config: object) =>
       code(load("access/policy"), {
         newKeyEvidence: "Two policies can have the same name.",
-        fields: Object.fromEntries(
-          [
-            "include",
-            "exclude",
-            "require",
-            "approval_groups",
-            "isolation_required",
-            "mfa_config",
-            "policy_resolution_account_id",
-          ].map((name) => [name, { writeOnly: true, required: true }]),
-        ),
-      }),
-    ).toContain("ConnectionRules: output.connection_rules");
+        fields: {
+          ...choose(lists, {}),
+          ...choose(unread, { writeOnly: true }),
+          mfa_config: config,
+        },
+      });
+    const config = { required: true, writeOnly: true };
+    expect(() => make(config)).toThrow(
+      "might keep mfa_config.allowed_authenticators",
+    );
+    const result = make({ ...config, membersEvidence: "The PUT resets it." });
+    expect(result).toContain("ConnectionRules: output.connection_rules");
+    expect(result).toContain("Include: output.include");
   });
 });

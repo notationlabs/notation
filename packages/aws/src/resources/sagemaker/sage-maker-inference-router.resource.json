@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/sagemaker/inference-router",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "RoutingTargets": {
+      "external": true
+    }
+  },
+  "waitForDelete": true,
+  "omitRequests": ["ClientToken"],
+  "outputs": ["InferenceRouterArn"]
+}

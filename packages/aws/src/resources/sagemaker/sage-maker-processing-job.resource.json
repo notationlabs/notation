@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/sagemaker/processing-job",
+  "level": "untested",
+  "deletes": "job record",
+  "waitStates": {},
+  "fields": {
+    "ProcessingInputs": {
+      "external": true
+    },
+    "ProcessingOutputConfig": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "NetworkConfig": {
+      "external": true
+    },
+    "ExperimentConfig": {
+      "external": true
+    }
+  },
+  "waitForDelete": true,
+  "deletionRefused": "Stop the job, or wait until it finishes."
+}

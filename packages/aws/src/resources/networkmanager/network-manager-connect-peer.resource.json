@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/networkmanager/connect-peer",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "waitForDelete": true,
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "ConnectAttachmentId": {
+      "external": true
+    },
+    "SubnetArn": {
+      "external": true
+    }
+  }
+}

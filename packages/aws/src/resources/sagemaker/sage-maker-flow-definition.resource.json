@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/sagemaker/flow-definition",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "HumanLoopConfig": {
+      "external": true
+    },
+    "OutputConfig": {
+      "external": true
+    }
+  },
+  "outputs": ["FlowDefinitionArn"]
+}

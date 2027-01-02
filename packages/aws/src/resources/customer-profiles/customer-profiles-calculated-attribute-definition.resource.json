@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/customer-profiles/calculated-attribute-definition",
+  "level": "untested",
+  "deletes": "calculated values",
+  "tags": false,
+  "fields": {
+    "DomainName": {
+      "external": true
+    },
+    "DisplayName": {
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "Conditions": {
+      "required": true
+    }
+  }
+}

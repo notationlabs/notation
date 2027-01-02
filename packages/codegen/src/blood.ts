@@ -18,6 +18,7 @@ import {
   handlesNotFound,
   replacementRejection,
   replaceRejection,
+  repeats,
   requestEntries,
   valueOfNull,
   type DraftOperation,
@@ -110,8 +111,13 @@ function checkSupported(plan: Plan) {
   }
   if (!plan.assignedKey) refuse("a key that the provider doesn't assign");
   if (/[.[]/.test(plan.assignedKey!)) refuse("a key inside another value");
+  if (plan.inList) refuse("a read that finds the resource in a list");
   if (spec.outputs.length) refuse("outputs other than the key");
   if (spec.deletionRefused) refuse("deletionRefused");
+  if (plan.operations.laterUpdates?.length) refuse("several updates");
+  if (Object.values(spec.fields).some((field) => field.rejectClear)) {
+    refuse("rejectClear");
+  }
   const lag =
     spec.readLagSeconds ??
     blueprint.operations.find((op) => op.name === "update")?.readLag?.seconds;
@@ -530,7 +536,7 @@ function input(
     plan.index,
     operation,
     plan.params,
-    (param) => sentParam(param, lifecycle),
+    (param) => sentParam(plan, param, operation),
     [],
     lifecycle === "read" || lifecycle === "delete",
     true,
@@ -563,12 +569,21 @@ function input(
  * Returns the param's path if the operation sends the param. The TypeScript
  * resource sends the same params.
  */
-function sentParam(param: Param, lifecycle: Lifecycle): string | undefined {
+function sentParam(
+  { spec, index }: Plan,
+  param: Param,
+  { lifecycle, call }: DraftOperation,
+): string | undefined {
   if (lifecycle === "create") {
     return param.propertyType === "param" ? param.path : undefined;
   }
   if (param.role) return param.path;
-  return lifecycle === "update" && !param.immutable ? param.path : undefined;
+  if (lifecycle !== "update" || param.propertyType !== "param")
+    return undefined;
+  return !param.immutable ||
+    repeats(index.blueprint, param.field, call, spec.fields[param.path])
+    ? param.path
+    : undefined;
 }
 
 /**

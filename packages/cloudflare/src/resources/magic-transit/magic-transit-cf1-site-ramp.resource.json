@@ -2,6 +2,7 @@
   "blueprint": "cloudflare/magic-transit/cf1-site-ramp",
   "level": "untested",
   "deletes": false,
+  "newKeyEvidence": "Cloudflare's API model says that the call creates ramps for the site, and answers with a list of ramps. It doesn't say whether the list can have the site's earlier ramps. If it does, the create fails and its error has the IDs of the whole list, so the new ramp is never mistaken for another one.",
   "fields": {
     "account_id": {
       "rejectReplace": "A ramp can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."

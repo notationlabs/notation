@@ -16,10 +16,25 @@ describe("a secret inside an object of a Cloudflare resource", () => {
   const integration = load("devices/posture-integration");
   const fields = Object.fromEntries(
     ["config", "interval", "name"].map((name) => [name, { required: true }]),
-  );
+  ) as Record<string, object>;
+  const proven = {
+    ...fields,
+    config: { required: true, membersEvidence: "The PATCH replaces config." },
+  };
+  const secrets = ["client_secret", "client_key", "access_client_secret"];
+
+  it("needs evidence that an update removes it, or is left out", () => {
+    expect(() => make(integration, { fields })).toThrow(
+      /might keep config\.client_secret, .*Set membersEvidence in fields\.config/,
+    );
+    const omitFields = secrets.map((name) => `config.${name}`);
+    const { code } = make(integration, { fields, omitFields });
+    expect(code).not.toContain("withSecrets(");
+    expect(code).not.toMatch(/client_secret: v\./);
+  });
 
   it("is taken from the config, and never left out of an update", () => {
-    const { code } = make(integration, { fields });
+    const { code } = make(integration, { fields: proven });
     expect(code).toMatch(
       /Config: withSecrets\([^\n]*output\.config[^\n]*, config\?\.Config, \["client_secret"/,
     );
@@ -29,7 +44,7 @@ describe("a secret inside an object of a Cloudflare resource", () => {
   });
 
   it("is refused in Blood", () => {
-    const { plan } = make(integration, { fields });
+    const { plan } = make(integration, { fields: proven });
     expect(() =>
       bloodCode([{ source: "integration", plan }], [integration]),
     ).toThrow("a secret inside another value");
@@ -47,8 +62,25 @@ describe("a secret inside an object of a Cloudflare resource", () => {
       neverReturned: undefined,
       fields: [{ ...secret, name: "key", neverReturned: undefined }],
     } as never);
-    expect(() => make(b, { fields })).toThrow(
-      "config.keys[].key needs custom handling",
+    expect(() => make(b, { fields: proven })).toThrow(
+      "Deploy can't protect config.keys[].key",
     );
+  });
+
+  it("can be one that only the decisions mark", () => {
+    const b = structuredClone(integration);
+    const config = b.fields.find((field) => field.name === "config")!;
+    config.fields = config.fields!.filter(
+      ({ name }) => name !== secrets[1] && name !== secrets[2],
+    );
+    delete config.fields.find(({ name }) => name === secrets[0])!.sensitive;
+    expect(() => make(b, { fields })).toThrow(
+      "config.client_secret might be a secret",
+    );
+    const marked = { secrets: { "config.client_secret": true } };
+    expect(() => make(b, { ...marked, fields })).toThrow("membersEvidence");
+    const { code } = make(b, { ...marked, fields: proven });
+    expect(code).toMatch(/sensitive: \{ path: \["client_secret"\] \}/);
+    expect(code).toContain('config?.Config, ["client_secret"])');
   });
 });

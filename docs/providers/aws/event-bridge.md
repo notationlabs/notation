@@ -255,6 +255,77 @@ export const handler: LambdaHandler<typeof lambda> = async (event) => {
 };
 ```
 
+## Archives and global endpoints
+
+Import these low-level classes from `eventBridge` in `@notation/aws/resources`.
+
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production events first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| [`EventBridgeArchive`](#archive) | Events of a bus that you can replay later | **Untested** |
+| [`EventBridgeEndpoint`](#global-endpoint) | An endpoint that fails over between two regions | **Untested** |
+
+Names are fixed, and deploy refuses a name that already exists. `Description` and some other fields are required, because AWS doesn't document how an update clears them. Use a description that isn't empty.
+
+### Archive
+
+```ts [infra/archive.ts]
+import { eventBridge } from "@notation/aws/resources";
+import { ordersBus } from "./orders";
+
+export const ordersArchive = new eventBridge.EventBridgeArchive("orders:archive", {
+  config: {
+    ArchiveName: "orders",
+    EventSourceArn: ordersBus.arn,
+    Description: "Orders of the last month",
+    EventPattern: JSON.stringify({ source: ["shop"] }),
+    RetentionDays: 30,
+    KmsKeyIdentifier: "arn:aws:kms:eu-north-1:123456789012:key/11111111-2222-3333-4444-555555555555",
+  },
+});
+```
+
+- **The archive needs your own KMS key**, whose policy lets EventBridge use it.
+- `RetentionDays` keeps events forever if you leave it out or set it to `0`. **A shorter time can delete older events.**
+- **Deleting the archive deletes its events.** Deploy refuses a change of `EventSourceArn`, and can't see whether it differs from your code.
+- The resource doesn't start replays.
+
+Deploy needs the permissions `CreateArchive`, `DescribeArchive`, `UpdateArchive` and `DeleteArchive` of `events`.
+
+### Global endpoint
+
+```ts [infra/endpoint.ts]
+import { eventBridge } from "@notation/aws/resources";
+
+export const ordersEndpoint = new eventBridge.EventBridgeEndpoint("orders:endpoint", {
+  config: {
+    Name: "orders",
+    Description: "Orders in two regions",
+    RoutingConfig: {
+      FailoverConfig: {
+        Primary: {
+          HealthCheck: "arn:aws:route53:::healthcheck/11111111-2222-3333-4444-555555555555",
+        },
+        Secondary: { Route: "eu-west-1" },
+      },
+    },
+    ReplicationConfig: { State: "ENABLED" },
+    EventBuses: [
+      { EventBusArn: "arn:aws:events:eu-north-1:123456789012:event-bus/orders" },
+      { EventBusArn: "arn:aws:events:eu-west-1:123456789012:event-bus/orders" },
+    ],
+    RoleArn: "arn:aws:iam::123456789012:role/orders-replication",
+  },
+});
+```
+
+Create the health check, the role and the bus of the second region outside this stage. `RoleArn` is required even if replication is `"DISABLED"`. Deploy waits until the endpoint is active, and after a delete until it is gone.
+
+**Deleting the endpoint loses its ID and URL**, so senders that use them stop working. Read both in the AWS console, because the resource has no outputs for them.
+
+Deploy needs the permissions `CreateEndpoint`, `DescribeEndpoint`, `UpdateEndpoint` and `DeleteEndpoint` of `events`, and `iam:PassRole` for the role.
+
 ## Reference
 
 ### Bus options

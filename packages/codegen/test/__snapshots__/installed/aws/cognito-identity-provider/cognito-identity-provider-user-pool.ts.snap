@@ -1,0 +1,1288 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateUserPoolInput,
+  UpdateUserPoolInput,
+  DescribeUserPoolOutput,
+} from "@notation/blueprints-aws-cognito-identity-provider";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+
+const values = (
+  await optionalPackage(
+    "cognito-identity-provider",
+    () =>
+      import("@notation/blueprints-aws-cognito-identity-provider/user-pool"),
+  )
+).values;
+
+export type CognitoIdentityProviderUserPoolKey = {
+  Id: string;
+};
+
+export type CognitoIdentityProviderUserPoolCreateParams = {
+  PoolName: string;
+  Policies?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["Policies"]["value"]
+  >;
+  DeletionProtection?: (typeof values)["DeletionProtection"][number];
+  LambdaConfig?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["LambdaConfig"]["value"]
+  >;
+  AutoVerifiedAttributes?: Array<
+    (typeof values)["AutoVerifiedAttributes"][number]
+  >;
+  AliasAttributes?: Array<(typeof values)["AliasAttributes"][number]>;
+  UsernameAttributes?: Array<(typeof values)["UsernameAttributes"][number]>;
+  SmsVerificationMessage?: string;
+  EmailVerificationMessage?: string;
+  EmailVerificationSubject?: string;
+  VerificationMessageTemplate?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["VerificationMessageTemplate"]["value"]
+  >;
+  SmsAuthenticationMessage?: string;
+  MfaConfiguration?: (typeof values)["MfaConfiguration"][number];
+  UserAttributeUpdateSettings?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["UserAttributeUpdateSettings"]["value"]
+  >;
+  DeviceConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["DeviceConfiguration"]["value"]
+  >;
+  EmailConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["EmailConfiguration"]["value"]
+  >;
+  SmsConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["SmsConfiguration"]["value"]
+  >;
+  UserPoolTags?: Record<string, string>;
+  AdminCreateUserConfig?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["AdminCreateUserConfig"]["value"]
+  >;
+  Schema?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["Schema"]["value"]
+  >;
+  UserPoolAddOns?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["UserPoolAddOns"]["value"]
+  >;
+  DcrConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["DcrConfiguration"]["value"]
+  >;
+  UsernameConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["UsernameConfiguration"]["value"]
+  >;
+  AccountRecoverySetting?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["AccountRecoverySetting"]["value"]
+  >;
+  UserPoolTier?: (typeof values)["UserPoolTier"][number];
+  KeyConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["KeyConfiguration"]["value"]
+  >;
+  IssuerConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["IssuerConfiguration"]["value"]
+  >;
+  AcrConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["AcrConfiguration"]["value"]
+  >;
+};
+
+export type CognitoIdentityProviderUserPoolUpdateParams = {
+  PoolName: string;
+  Policies?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["Policies"]["value"]
+  >;
+  DeletionProtection?: (typeof values)["DeletionProtection"][number];
+  LambdaConfig?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["LambdaConfig"]["value"]
+  >;
+  AutoVerifiedAttributes?: Array<
+    (typeof values)["AutoVerifiedAttributes"][number]
+  >;
+  SmsVerificationMessage?: string;
+  EmailVerificationMessage?: string;
+  EmailVerificationSubject?: string;
+  VerificationMessageTemplate?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["VerificationMessageTemplate"]["value"]
+  >;
+  SmsAuthenticationMessage?: string;
+  MfaConfiguration?: (typeof values)["MfaConfiguration"][number];
+  UserAttributeUpdateSettings?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["UserAttributeUpdateSettings"]["value"]
+  >;
+  DeviceConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["DeviceConfiguration"]["value"]
+  >;
+  EmailConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["EmailConfiguration"]["value"]
+  >;
+  SmsConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["SmsConfiguration"]["value"]
+  >;
+  UserPoolTags?: Record<string, string>;
+  AdminCreateUserConfig?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["AdminCreateUserConfig"]["value"]
+  >;
+  UserPoolAddOns?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["UserPoolAddOns"]["value"]
+  >;
+  DcrConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["DcrConfiguration"]["value"]
+  >;
+  AccountRecoverySetting?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["AccountRecoverySetting"]["value"]
+  >;
+  UserPoolTier?: (typeof values)["UserPoolTier"][number];
+  KeyConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["KeyConfiguration"]["value"]
+  >;
+  IssuerConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["IssuerConfiguration"]["value"]
+  >;
+  AcrConfiguration?: v.InferOutput<
+    (typeof cognitoIdentityProviderUserPoolItems)["AcrConfiguration"]["value"]
+  >;
+};
+
+export type CognitoIdentityProviderUserPoolReadResult = {
+  Arn?: string;
+  Status?: (typeof values)["Status"][number];
+  LastModifiedDate?: Date;
+  CreationDate?: Date;
+  EstimatedNumberOfUsers?: number;
+  SmsConfigurationFailure?: string;
+  EmailConfigurationFailure?: string;
+  Domain?: string;
+  CustomDomain?: string;
+  ReplicaRegions?: Array<string>;
+};
+
+export type CognitoIdentityProviderUserPoolSchema = {
+  Key: CognitoIdentityProviderUserPoolKey;
+  CreateParams: CognitoIdentityProviderUserPoolCreateParams;
+  UpdateParams: CognitoIdentityProviderUserPoolUpdateParams;
+  ReadResult: CognitoIdentityProviderUserPoolReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Id.
+// TODO: SmsMfaConfiguration is not a param, since CreateUserPool doesn't send
+//   it. It is set by SetUserPoolMfaConfig.
+// TODO: SoftwareTokenMfaConfiguration is not a param, since CreateUserPool
+//   doesn't send it. It is set by SetUserPoolMfaConfig.
+// TODO: EmailMfaConfiguration is not a param, since CreateUserPool doesn't send
+//   it. It is set by SetUserPoolMfaConfig.
+// TODO: WebAuthnConfiguration is not a param, since CreateUserPool doesn't send
+//   it. It is set by SetUserPoolMfaConfig.
+// TODO: depend on aws/lambda/function, which has no resource in the package
+//   yet.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+// TODO: depend on aws/ses/email-identity, which has no resource in the package
+//   yet.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/cognito-identity-provider/user-pool-domain, which has no
+//   resource in the package yet.
+const cognitoIdentityProviderUserPool =
+  resource<CognitoIdentityProviderUserPoolSchema>({
+    type: "aws/cognito-identity-provider/CognitoIdentityProviderUserPool",
+    provider: "@notation/aws/resources/cognito-identity-provider",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const cognitoIdentityProviderUserPoolItems = {
+  /** The ID of the user pool. */
+  Id: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\w\s+=,.@-]+$.
+  /**
+   * A friendly name for your user pool.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w\s+=,.@-]+$
+   */
+  PoolName: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: Policies.PasswordPolicy.MinimumLength: check: 6 to 99.
+  // TODO: Policies.PasswordPolicy.PasswordHistorySize: check: 0 to 24.
+  // TODO: Policies.PasswordPolicy.TemporaryPasswordValidityDays: check: 0 to
+  //   365.
+  // TODO: Policies.SignInPolicy.AllowedFirstAuthFactors: check: 1 to 5 entries.
+  /** The password policy and sign-in policy in the user pool. */
+  Policies: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The password policy settings for a user pool, including complexity, history, and length requirements. */
+      PasswordPolicy: v.optional(
+        v.object({
+          /**
+           * The minimum length of the password in the policy that you have set.
+           *
+           * Constraint: 6 to 99
+           */
+          MinimumLength: v.optional(v.pipe(v.number(), v.integer())),
+          /** The requirement in a password policy that users must include at least one uppercase letter in their password. */
+          RequireUppercase: v.optional(v.boolean()),
+          /** The requirement in a password policy that users must include at least one lowercase letter in their password. */
+          RequireLowercase: v.optional(v.boolean()),
+          /** The requirement in a password policy that users must include at least one number in their password. */
+          RequireNumbers: v.optional(v.boolean()),
+          /** The requirement in a password policy that users must include at least one symbol in their password. */
+          RequireSymbols: v.optional(v.boolean()),
+          /**
+           * The number of previous passwords that you want Amazon Cognito to restrict each user from reusing.
+           *
+           * Constraint: 0 to 24
+           */
+          PasswordHistorySize: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * The number of days a temporary password is valid in the password policy.
+           *
+           * Constraint: 0 to 365
+           */
+          TemporaryPasswordValidityDays: v.optional(
+            v.pipe(v.number(), v.integer()),
+          ),
+        }),
+      ),
+      /** The policy for allowed types of authentication in a user pool. */
+      SignInPolicy: v.optional(
+        v.object({
+          /**
+           * The sign-in methods that a user pool supports as the first factor.
+           *
+           * Constraint: 1 to 5 entries
+           */
+          AllowedFirstAuthFactors: v.optional(
+            v.array(
+              v.picklist(
+                values["Policies.SignInPolicy.AllowedFirstAuthFactors"],
+              ),
+            ),
+          ),
+        }),
+      ),
+    }),
+  },
+  /** When active, DeletionProtection prevents accidental deletion of your user pool. */
+  DeletionProtection: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.DeletionProtection),
+  },
+  // TODO: LambdaConfig.PreSignUp: check: 20 to 2048 characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.CustomMessage: check: 20 to 2048 characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.PostConfirmation: check: 20 to 2048 characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.PreAuthentication: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.PostAuthentication: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.DefineAuthChallenge: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.CreateAuthChallenge: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.VerifyAuthChallengeResponse: check: 20 to 2048
+  //   characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.PreTokenGeneration: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.UserMigration: check: 20 to 2048 characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.PreTokenGenerationConfig.LambdaArn: check: 20 to 2048
+  //   characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.CustomSMSSender.LambdaArn: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.CustomEmailSender.LambdaArn: check: 20 to 2048
+  //   characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.KMSKeyID: check: 20 to 2048 characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: LambdaConfig.InboundFederation.LambdaArn: check: 20 to 2048
+  //   characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  /** A collection of user pool Lambda triggers. */
+  LambdaConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The configuration of a pre sign-up Lambda trigger in a user pool.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      PreSignUp: v.optional(v.string()),
+      /**
+       * A custom message Lambda trigger.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      CustomMessage: v.optional(v.string()),
+      /**
+       * The configuration of a post confirmation Lambda trigger in a user pool.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      PostConfirmation: v.optional(v.string()),
+      /**
+       * The configuration of a pre authentication trigger in a user pool.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      PreAuthentication: v.optional(v.string()),
+      /**
+       * The configuration of a post authentication Lambda trigger in a user pool.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      PostAuthentication: v.optional(v.string()),
+      /**
+       * The configuration of a define auth challenge Lambda trigger, one of three triggers in the sequence of the custom authentication challenge triggers.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      DefineAuthChallenge: v.optional(v.string()),
+      /**
+       * The configuration of a create auth challenge Lambda trigger, one of three triggers in the sequence of the custom authentication challenge triggers.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      CreateAuthChallenge: v.optional(v.string()),
+      /**
+       * The configuration of a verify auth challenge Lambda trigger, one of three triggers in the sequence of the custom authentication challenge triggers.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      VerifyAuthChallengeResponse: v.optional(v.string()),
+      /**
+       * The legacy configuration of a pre token generation Lambda trigger in a user pool.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      PreTokenGeneration: v.optional(v.string()),
+      /**
+       * The configuration of a migrate user Lambda trigger in a user pool.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      UserMigration: v.optional(v.string()),
+      /** The detailed configuration of a pre token generation Lambda trigger in a user pool. */
+      PreTokenGenerationConfig: v.optional(
+        v.object({
+          /** The user pool trigger version of the request that Amazon Cognito sends to your Lambda function. */
+          LambdaVersion: v.picklist(
+            values["LambdaConfig.PreTokenGenerationConfig.LambdaVersion"],
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the function that you want to assign to your Lambda trigger.
+           *
+           * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+           */
+          LambdaArn: v.string(),
+        }),
+      ),
+      /** The configuration of a custom SMS sender Lambda trigger. */
+      CustomSMSSender: v.optional(
+        v.object({
+          /** The user pool trigger version of the request that Amazon Cognito sends to your Lambda function. */
+          LambdaVersion: v.picklist(
+            values["LambdaConfig.CustomSMSSender.LambdaVersion"],
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the function that you want to assign to your Lambda trigger.
+           *
+           * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+           */
+          LambdaArn: v.string(),
+        }),
+      ),
+      /** The configuration of a custom email sender Lambda trigger. */
+      CustomEmailSender: v.optional(
+        v.object({
+          /** The user pool trigger version of the request that Amazon Cognito sends to your Lambda function. */
+          LambdaVersion: v.picklist(
+            values["LambdaConfig.CustomEmailSender.LambdaVersion"],
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the function that you want to assign to your Lambda trigger.
+           *
+           * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+           */
+          LambdaArn: v.string(),
+        }),
+      ),
+      /**
+       * The ARN of an KMS key.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      KMSKeyID: v.optional(v.string()),
+      /** The configuration of an inbound federation Lambda trigger. */
+      InboundFederation: v.optional(
+        v.object({
+          /** The user pool trigger version of the request that Amazon Cognito sends to your Lambda function. */
+          LambdaVersion: v.picklist(
+            values["LambdaConfig.InboundFederation.LambdaVersion"],
+          ),
+          /**
+           * The Amazon Resource Name (ARN) of the function that you want to assign to your Lambda trigger.
+           *
+           * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+           */
+          LambdaArn: v.string(),
+        }),
+      ),
+    }),
+  },
+  /** The attributes that you want your user pool to automatically verify. */
+  AutoVerifiedAttributes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.AutoVerifiedAttributes)),
+  },
+  /** Attributes supported as an alias for this user pool. */
+  AliasAttributes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.picklist(values.AliasAttributes)),
+  },
+  /** Specifies whether a user can use an email address or phone number as a username when they sign up. */
+  UsernameAttributes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.picklist(values.UsernameAttributes)),
+  },
+  // TODO: check: 6 to 140 characters, matching \{####\}.
+  /**
+   * This parameter is no longer used.
+   *
+   * Constraint: 6 to 140 characters, matching \{####\}
+   */
+  SmsVerificationMessage: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 6 to 20000 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*\{####\}[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*$.
+  /**
+   * This parameter is no longer used.
+   *
+   * Constraint: 6 to 20000 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*\{####\}[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*$
+   */
+  EmailVerificationMessage: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 140 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s]+$.
+  /**
+   * This parameter is no longer used.
+   *
+   * Constraint: 1 to 140 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s]+$
+   */
+  EmailVerificationSubject: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: VerificationMessageTemplate.SmsMessage: check: 6 to 140 characters,
+  //   matching \{####\}.
+  // TODO: VerificationMessageTemplate.EmailMessage: check: 6 to 20000
+  //   characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*\{####\}[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*$.
+  // TODO: VerificationMessageTemplate.EmailSubject: check: 1 to 140 characters,
+  //   matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s]+$.
+  // TODO: VerificationMessageTemplate.EmailMessageByLink: check: 6 to 20000
+  //   characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*\{##[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*##\}[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*$.
+  // TODO: VerificationMessageTemplate.EmailSubjectByLink: check: 1 to 140
+  //   characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s]+$.
+  /** The template for the verification message that your user pool delivers to users who set an email address or phone number attribute. */
+  VerificationMessageTemplate: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The template for SMS messages that Amazon Cognito sends to your users.
+       *
+       * Constraint: 6 to 140 characters, matching \{####\}
+       */
+      SmsMessage: v.optional(v.string()),
+      /**
+       * The template for email messages that Amazon Cognito sends to your users.
+       *
+       * Constraint: 6 to 20000 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*\{####\}[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*$
+       */
+      EmailMessage: v.optional(v.string()),
+      /**
+       * The subject line for the email message template.
+       *
+       * Constraint: 1 to 140 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s]+$
+       */
+      EmailSubject: v.optional(v.string()),
+      /**
+       * The email message template for sending a confirmation link to the user.
+       *
+       * Constraint: 6 to 20000 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*\{##[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*##\}[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*$
+       */
+      EmailMessageByLink: v.optional(v.string()),
+      /**
+       * The subject line for the email message template for sending a confirmation link to the user.
+       *
+       * Constraint: 1 to 140 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s]+$
+       */
+      EmailSubjectByLink: v.optional(v.string()),
+      /** The configuration of verification emails to contain a clickable link or a verification code. */
+      DefaultEmailOption: v.optional(
+        v.picklist(values["VerificationMessageTemplate.DefaultEmailOption"]),
+      ),
+    }),
+  },
+  // TODO: check: 6 to 140 characters, matching \{####\}.
+  /**
+   * The contents of the SMS message that your user pool sends to users in SMS OTP and MFA authentication.
+   *
+   * Constraint: 6 to 140 characters, matching \{####\}
+   */
+  SmsAuthenticationMessage: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Sets multi-factor authentication (MFA) to be on, off, or optional. */
+  MfaConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.MfaConfiguration),
+  },
+  /** The settings for updates to user attributes. */
+  UserAttributeUpdateSettings: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Requires that your user verifies their email address, phone number, or both before Amazon Cognito updates the value of that attribute. */
+      AttributesRequireVerificationBeforeUpdate: v.optional(
+        v.array(
+          v.picklist(
+            values[
+              "UserAttributeUpdateSettings.AttributesRequireVerificationBeforeUpdate"
+            ],
+          ),
+        ),
+      ),
+    }),
+  },
+  /** The device-remembering configuration for a user pool. */
+  DeviceConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** When true, a remembered device can sign in with device authentication instead of SMS and time-based one-time password (TOTP) factors for multi-factor authentication (MFA). */
+      ChallengeRequiredOnNewDevice: v.optional(v.boolean()),
+      /** When true, Amazon Cognito doesn't automatically remember a user's device when your app sends a ConfirmDevice API request. */
+      DeviceOnlyRememberedOnUserPrompt: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: EmailConfiguration.SourceArn: check: 20 to 2048 characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: EmailConfiguration.ReplyToEmailAddress: check: matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+@[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  // TODO: EmailConfiguration.From: check: 0 to 131072 characters.
+  // TODO: EmailConfiguration.ConfigurationSet: check: 1 to 64 characters,
+  //   matching ^[a-zA-Z0-9_-]+$.
+  /** The email configuration of your user pool. */
+  EmailConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The ARN of a verified email address or an address from a verified domain in Amazon SES.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      SourceArn: v.optional(v.string()),
+      /**
+       * The destination to which the receiver of the email should reply.
+       *
+       * Constraint: matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+@[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+       */
+      ReplyToEmailAddress: v.optional(v.string()),
+      /** Specifies whether Amazon Cognito uses its built-in functionality to send your users email messages, or uses your Amazon Simple Email Service email configuration. */
+      EmailSendingAccount: v.optional(
+        v.picklist(values["EmailConfiguration.EmailSendingAccount"]),
+      ),
+      /**
+       * Either the sender’s email address or the sender’s name with their email address.
+       *
+       * Constraint: 0 to 131072 characters
+       */
+      From: v.optional(v.string()),
+      /**
+       * The set of configuration rules that can be applied to emails sent using Amazon Simple Email Service.
+       *
+       * Constraint: 1 to 64 characters, matching ^[a-zA-Z0-9_-]+$
+       */
+      ConfigurationSet: v.optional(v.string()),
+    }),
+  },
+  // TODO: After activating SMS delivery for a pool, you can disable individual
+  //   uses of SMS, but you cannot deactivate SMS delivery for the pool.
+  // TODO: SmsConfiguration.SnsCallerArn: check: 0 to 2048 characters, matching
+  //   ^(arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?)?$.
+  // TODO: SmsConfiguration.ExternalId: check: 0 to 131072 characters.
+  // TODO: SmsConfiguration.SnsRegion: check: 5 to 32 characters.
+  // TODO: SmsConfiguration.EumsSms.CallerArn: check: 20 to 2048 characters,
+  //   matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  // TODO: SmsConfiguration.EumsSms.ExternalId: check: 0 to 131072 characters.
+  // TODO: SmsConfiguration.EumsSms.OriginationIdentity: check: 0 to 131072
+  //   characters.
+  // TODO: SmsConfiguration.EumsSms.ConfigurationSetName: check: 0 to 131072
+  //   characters.
+  // TODO: SmsConfiguration.EumsSms.InEntityId: check: 0 to 131072 characters.
+  // TODO: SmsConfiguration.EumsSms.InTemplateId: check: 0 to 131072 characters.
+  // TODO: SmsConfiguration.EumsSms.Region: check: 5 to 32 characters.
+  /** The settings for your Amazon Cognito user pool to send SMS messages with Amazon Simple Notification Service. */
+  SmsConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The Amazon Resource Name (ARN) of the Amazon SNS caller.
+       *
+       * Constraint: 0 to 2048 characters, matching ^(arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?)?$
+       */
+      SnsCallerArn: v.optional(v.string()),
+      /**
+       * The external ID provides additional security for your IAM role.
+       *
+       * Constraint: 0 to 131072 characters
+       */
+      ExternalId: v.optional(v.string()),
+      /**
+       * The Amazon Web Services Region to use with Amazon SNS integration.
+       *
+       * Constraint: 5 to 32 characters
+       */
+      SnsRegion: v.optional(v.string()),
+      /** The configuration for sending SMS messages through Amazon Web Services End User Messaging SMS, as an alternative to Amazon SNS. */
+      EumsSms: v.optional(
+        v.object({
+          /**
+           * The ARN of the IAM role that Amazon Cognito assumes to send SMS messages through Amazon Web Services End User Messaging SMS.
+           *
+           * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+           */
+          CallerArn: v.string(),
+          /**
+           * The external ID that Amazon Cognito includes when it assumes the CallerArn role.
+           *
+           * Constraint: 0 to 131072 characters
+           */
+          ExternalId: v.optional(v.string()),
+          /**
+           * The origination identity that Amazon Web Services End User Messaging SMS uses to send messages to your users.
+           *
+           * Constraint: 0 to 131072 characters
+           */
+          OriginationIdentity: v.optional(v.string()),
+          /**
+           * The name of the Amazon Web Services End User Messaging SMS configuration set that Amazon Cognito applies to messages, for logging and event destinations.
+           *
+           * Constraint: 0 to 131072 characters
+           */
+          ConfigurationSetName: v.optional(v.string()),
+          /**
+           * The principal entity ID required by India's Distributed Ledger Technology (DLT) regulations for SMS messages.
+           *
+           * Constraint: 0 to 131072 characters
+           */
+          InEntityId: v.optional(v.string()),
+          /**
+           * The registered template ID for the message template required by India's DLT regulations for SMS messages.
+           *
+           * Constraint: 0 to 131072 characters
+           */
+          InTemplateId: v.optional(v.string()),
+          /**
+           * The Amazon Web Services Region of the Amazon Web Services End User Messaging SMS resources that Amazon Cognito uses to send messages.
+           *
+           * Constraint: 5 to 32 characters
+           */
+          Region: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  /** The tag keys and values to assign to the user pool. */
+  UserPoolTags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: AdminCreateUserConfig.UnusedAccountValidityDays: check: 0 to 365.
+  // TODO: AdminCreateUserConfig.InviteMessageTemplate.SMSMessage: check: 6 to
+  //   140 characters, matching ^(?s).
+  // TODO: AdminCreateUserConfig.InviteMessageTemplate.EmailMessage: check: 6 to
+  //   20000 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*$.
+  // TODO: AdminCreateUserConfig.InviteMessageTemplate.EmailSubject: check: 1 to
+  //   140 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s]+$.
+  /** The configuration for administrative creation of users. */
+  AdminCreateUserConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The setting for allowing self-service sign-up. */
+      AllowAdminCreateUserOnly: v.optional(v.boolean()),
+      /**
+       * This parameter is no longer in use.
+       *
+       * Constraint: 0 to 365
+       */
+      UnusedAccountValidityDays: v.optional(v.pipe(v.number(), v.integer())),
+      /** The template for the welcome message to new users. */
+      InviteMessageTemplate: v.optional(
+        v.object({
+          /**
+           * The message template for SMS messages.
+           *
+           * Constraint: 6 to 140 characters, matching ^(?s)
+           */
+          SMSMessage: v.optional(v.string()),
+          /**
+           * The message template for email messages.
+           *
+           * Constraint: 6 to 20000 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s*]*$
+           */
+          EmailMessage: v.optional(v.string()),
+          /**
+           * The subject line for email messages.
+           *
+           * Constraint: 1 to 140 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}\s]+$
+           */
+          EmailSubject: v.optional(v.string()),
+        }),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by AddCustomAttributes, which the
+  //   update doesn't make.
+  // TODO: check: CreateUserPool: 1 to 50 entries AddCustomAttributes: 1 to 25
+  //   entries.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: You can add custom attributes after creation. You cannot delete them
+  //   or change which attributes are required after creating the pool.
+  // TODO: Schema[].Name: check: 1 to 20 characters, matching
+  //   ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  // TODO: Schema[].NumberAttributeConstraints.MinValue: check: 0 to 131072
+  //   characters.
+  // TODO: Schema[].NumberAttributeConstraints.MaxValue: check: 0 to 131072
+  //   characters.
+  // TODO: Schema[].StringAttributeConstraints.MinLength: check: 0 to 131072
+  //   characters.
+  // TODO: Schema[].StringAttributeConstraints.MaxLength: check: 0 to 131072
+  //   characters.
+  /**
+   * An array of attributes for the new user pool.
+   *
+   * Constraint: CreateUserPool: 1 to 50 entries AddCustomAttributes: 1 to 25 entries
+   */
+  Schema: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The name of your user pool attribute.
+         *
+         * Constraint: 1 to 20 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+         */
+        Name: v.optional(v.string()),
+        /** The data format of the values for your attribute. */
+        AttributeDataType: v.optional(
+          v.picklist(values["Schema[].AttributeDataType"]),
+        ),
+        /** You should use WriteAttributes in the user pool client to control how attributes can be mutated for new use cases instead of using DeveloperOnlyAttribute. */
+        DeveloperOnlyAttribute: v.optional(v.boolean()),
+        /** Specifies whether the value of the attribute can be changed. */
+        Mutable: v.optional(v.boolean()),
+        /** Specifies whether a user pool attribute is required. */
+        Required: v.optional(v.boolean()),
+        /** Specifies the constraints for an attribute of the number type. */
+        NumberAttributeConstraints: v.optional(
+          v.object({
+            /**
+             * The minimum value of an attribute that is of the number data type.
+             *
+             * Constraint: 0 to 131072 characters
+             */
+            MinValue: v.optional(v.string()),
+            /**
+             * The maximum length of a number attribute value.
+             *
+             * Constraint: 0 to 131072 characters
+             */
+            MaxValue: v.optional(v.string()),
+          }),
+        ),
+        /** Specifies the constraints for an attribute of the string type. */
+        StringAttributeConstraints: v.optional(
+          v.object({
+            /**
+             * The minimum length of a string attribute value.
+             *
+             * Constraint: 0 to 131072 characters
+             */
+            MinLength: v.optional(v.string()),
+            /**
+             * The maximum length of a string attribute value.
+             *
+             * Constraint: 0 to 131072 characters
+             */
+            MaxLength: v.optional(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  /** Contains settings for activation of threat protection, including the operating mode and additional authentication types. */
+  UserPoolAddOns: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The operating mode of threat protection for standard authentication types in your user pool, including username-password and secure remote password (SRP) authentication. */
+      AdvancedSecurityMode: v.picklist(
+        values["UserPoolAddOns.AdvancedSecurityMode"],
+      ),
+      /** Threat protection configuration options for additional authentication types in your user pool, including custom authentication. */
+      AdvancedSecurityAdditionalFlows: v.optional(
+        v.object({
+          /** The operating mode of threat protection in custom authentication with Custom authentication challenge Lambda triggers. */
+          CustomAuthMode: v.optional(
+            v.picklist(
+              values[
+                "UserPoolAddOns.AdvancedSecurityAdditionalFlows.CustomAuthMode"
+              ],
+            ),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: DcrConfiguration.AuthenticatedGrantTypes: check: 0 to 3 entries.
+  // TODO: DcrConfiguration.OpenDcrGrantTypes: check: 0 to 3 entries.
+  // TODO: DcrConfiguration.AllowedScopes: check: 0 to 50 entries, each entry 1
+  //   to 256 characters, each entry matching ^[\x21\x23-\x5B\x5D-\x7E]+$.
+  /** The dynamic client registration configuration for the user pool. */
+  DcrConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Specifies whether dynamic client registration is turned on for the user pool. */
+      EnableStatus: v.optional(
+        v.picklist(values["DcrConfiguration.EnableStatus"]),
+      ),
+      /** Specifies whether open registration is turned on. */
+      OpenDcrEnabled: v.optional(v.boolean()),
+      /**
+       * The OAuth grant types that an app client created through authenticated registration can request.
+       *
+       * Constraint: 0 to 3 entries
+       */
+      AuthenticatedGrantTypes: v.optional(
+        v.array(v.picklist(values["DcrConfiguration.AuthenticatedGrantTypes"])),
+      ),
+      /**
+       * The OAuth grant types that an app client created through open registration can request.
+       *
+       * Constraint: 0 to 3 entries
+       */
+      OpenDcrGrantTypes: v.optional(
+        v.array(v.picklist(values["DcrConfiguration.OpenDcrGrantTypes"])),
+      ),
+      /**
+       * The scopes that an app client created through dynamic client registration can request, in addition to the standard OpenID Connect (OIDC) scopes.
+       *
+       * Constraint: 0 to 50 entries, each entry 1 to 256 characters, each entry matching ^[\x21\x23-\x5B\x5D-\x7E]+$
+       */
+      AllowedScopes: v.optional(v.array(v.string())),
+    }),
+  },
+  /** Sets the case sensitivity option for sign-in usernames. */
+  UsernameConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Specifies whether user name case sensitivity will be applied for all users in the user pool through Amazon Cognito APIs. */
+      CaseSensitive: v.boolean(),
+    }),
+  },
+  // TODO: AccountRecoverySetting.RecoveryMechanisms: check: 1 to 2 entries.
+  // TODO: AccountRecoverySetting.RecoveryMechanisms[].Priority: check: 1 to 2.
+  /** The available verified method a user can use to recover their password when they call ForgotPassword. */
+  AccountRecoverySetting: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The list of options and priorities for user message delivery in forgot-password operations.
+       *
+       * Constraint: 1 to 2 entries
+       */
+      RecoveryMechanisms: v.optional(
+        v.array(
+          v.object({
+            /**
+             * Your priority preference for using the specified attribute in account recovery.
+             *
+             * Constraint: 1 to 2
+             */
+            Priority: v.pipe(v.number(), v.integer()),
+            /** The recovery method that this object sets a recovery option for. */
+            Name: v.picklist(
+              values["AccountRecoverySetting.RecoveryMechanisms[].Name"],
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The user pool feature plan, or tier. */
+  UserPoolTier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.UserPoolTier),
+  },
+  // TODO: KeyConfiguration.KmsKeyArn: check: 20 to 2048 characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  /** The key configuration for the user pool. */
+  KeyConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The type of encryption key used for the user pool. */
+      KeyType: v.optional(v.picklist(values["KeyConfiguration.KeyType"])),
+      /**
+       * The Amazon Resource Name (ARN) of the KMS key used for encryption.
+       *
+       * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+       */
+      KmsKeyArn: v.optional(v.string()),
+    }),
+  },
+  /** The issuer configuration for the user pool. */
+  IssuerConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The type of issuer configuration. */
+      Type: v.optional(v.picklist(values["IssuerConfiguration.Type"])),
+    }),
+  },
+  // TODO: check: 0 to 4 entries.
+  // TODO: AcrConfiguration[].AcrValue: check: 1 to 64 characters, matching
+  //   ^[\x21\x23-\x5B\x5D-\x7E]+$.
+  /**
+   * The custom names for the authentication context class reference (ACR) levels in your user pool.
+   *
+   * Constraint: 0 to 4 entries
+   */
+  AcrConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /**
+         * The custom name for this authentication context class reference (ACR) level.
+         *
+         * Constraint: 1 to 64 characters, matching ^[\x21\x23-\x5B\x5D-\x7E]+$
+         */
+        AcrValue: v.string(),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the user pool. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** This parameter is no longer used. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The date and time when the item was modified. */
+  LastModifiedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time when the item was created. */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** A number estimating the size of the user pool. */
+  EstimatedNumberOfUsers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The reason why the SMS configuration can't send the messages to your users. */
+  SmsConfigurationFailure: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Deprecated. */
+  EmailConfigurationFailure: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The domain prefix, if the user pool has a domain associated with it. */
+  Domain: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A custom domain name that you provide to Amazon Cognito. */
+  CustomDomain: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeUserPool doesn't return it.
+  /** A list of Amazon Web Services Regions where replicas of this user pool exist. */
+  ReplicaRegions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: CognitoIdentityProviderUserPoolCreateParams,
+): CreateUserPoolInput => ({
+  PoolName: params.PoolName,
+  Policies: params.Policies,
+  DeletionProtection: params.DeletionProtection,
+  LambdaConfig: params.LambdaConfig,
+  AutoVerifiedAttributes: params.AutoVerifiedAttributes,
+  AliasAttributes: params.AliasAttributes,
+  UsernameAttributes: params.UsernameAttributes,
+  SmsVerificationMessage: params.SmsVerificationMessage,
+  EmailVerificationMessage: params.EmailVerificationMessage,
+  EmailVerificationSubject: params.EmailVerificationSubject,
+  VerificationMessageTemplate: params.VerificationMessageTemplate,
+  SmsAuthenticationMessage: params.SmsAuthenticationMessage,
+  MfaConfiguration: params.MfaConfiguration,
+  UserAttributeUpdateSettings: params.UserAttributeUpdateSettings,
+  DeviceConfiguration: params.DeviceConfiguration,
+  EmailConfiguration: params.EmailConfiguration,
+  SmsConfiguration: params.SmsConfiguration,
+  UserPoolTags: params.UserPoolTags,
+  AdminCreateUserConfig: params.AdminCreateUserConfig,
+  Schema: params.Schema,
+  UserPoolAddOns: params.UserPoolAddOns,
+  DcrConfiguration: params.DcrConfiguration,
+  UsernameConfiguration: params.UsernameConfiguration,
+  AccountRecoverySetting: params.AccountRecoverySetting,
+  UserPoolTier: params.UserPoolTier,
+  KeyConfiguration: params.KeyConfiguration,
+  IssuerConfiguration: params.IssuerConfiguration,
+  AcrConfiguration: params.AcrConfiguration,
+});
+
+const updateRequest = (
+  key: CognitoIdentityProviderUserPoolKey,
+  params: CognitoIdentityProviderUserPoolUpdateParams,
+): UpdateUserPoolInput => ({
+  UserPoolId: key.Id,
+  Policies: params.Policies,
+  DeletionProtection: params.DeletionProtection,
+  LambdaConfig: params.LambdaConfig,
+  AutoVerifiedAttributes: params.AutoVerifiedAttributes,
+  SmsVerificationMessage: params.SmsVerificationMessage,
+  EmailVerificationMessage: params.EmailVerificationMessage,
+  EmailVerificationSubject: params.EmailVerificationSubject,
+  VerificationMessageTemplate: params.VerificationMessageTemplate,
+  SmsAuthenticationMessage: params.SmsAuthenticationMessage,
+  UserAttributeUpdateSettings: params.UserAttributeUpdateSettings,
+  MfaConfiguration: params.MfaConfiguration,
+  DeviceConfiguration: params.DeviceConfiguration,
+  EmailConfiguration: params.EmailConfiguration,
+  SmsConfiguration: params.SmsConfiguration,
+  UserPoolTags: params.UserPoolTags,
+  AdminCreateUserConfig: params.AdminCreateUserConfig,
+  UserPoolAddOns: params.UserPoolAddOns,
+  DcrConfiguration: params.DcrConfiguration,
+  AccountRecoverySetting: params.AccountRecoverySetting,
+  PoolName: params.PoolName,
+  UserPoolTier: params.UserPoolTier,
+  KeyConfiguration: params.KeyConfiguration,
+  IssuerConfiguration: params.IssuerConfiguration,
+  AcrConfiguration: params.AcrConfiguration,
+});
+
+const keyRequest = (key: CognitoIdentityProviderUserPoolKey) => ({
+  UserPoolId: key.Id,
+});
+
+const readParams = (output: DescribeUserPoolOutput) => ({
+  PoolName: output.UserPool?.Name,
+  Policies: output.UserPool?.Policies,
+  DeletionProtection: output.UserPool?.DeletionProtection,
+  LambdaConfig: output.UserPool?.LambdaConfig,
+  AutoVerifiedAttributes: output.UserPool?.AutoVerifiedAttributes,
+  AliasAttributes: output.UserPool?.AliasAttributes,
+  UsernameAttributes: output.UserPool?.UsernameAttributes,
+  SmsVerificationMessage: output.UserPool?.SmsVerificationMessage,
+  EmailVerificationMessage: output.UserPool?.EmailVerificationMessage,
+  EmailVerificationSubject: output.UserPool?.EmailVerificationSubject,
+  VerificationMessageTemplate: output.UserPool?.VerificationMessageTemplate,
+  SmsAuthenticationMessage: output.UserPool?.SmsAuthenticationMessage,
+  MfaConfiguration: output.UserPool?.MfaConfiguration,
+  UserAttributeUpdateSettings: output.UserPool?.UserAttributeUpdateSettings,
+  DeviceConfiguration: output.UserPool?.DeviceConfiguration,
+  EmailConfiguration: output.UserPool?.EmailConfiguration,
+  SmsConfiguration: output.UserPool?.SmsConfiguration,
+  UserPoolTags: output.UserPool?.UserPoolTags,
+  AdminCreateUserConfig: output.UserPool?.AdminCreateUserConfig,
+  Schema: output.UserPool?.SchemaAttributes,
+  UserPoolAddOns: output.UserPool?.UserPoolAddOns,
+  DcrConfiguration: output.UserPool?.DcrConfiguration,
+  UsernameConfiguration: output.UserPool?.UsernameConfiguration,
+  AccountRecoverySetting: output.UserPool?.AccountRecoverySetting,
+  UserPoolTier: output.UserPool?.UserPoolTier,
+  KeyConfiguration: output.UserPool?.KeyConfiguration,
+  IssuerConfiguration: output.UserPool?.IssuerConfiguration,
+  AcrConfiguration: output.UserPool?.AcrConfiguration,
+  Arn: output.UserPool?.Arn,
+  Status: output.UserPool?.Status,
+  LastModifiedDate: output.UserPool?.LastModifiedDate,
+  CreationDate: output.UserPool?.CreationDate,
+  EstimatedNumberOfUsers: output.UserPool?.EstimatedNumberOfUsers,
+  SmsConfigurationFailure: output.UserPool?.SmsConfigurationFailure,
+  EmailConfigurationFailure: output.UserPool?.EmailConfigurationFailure,
+  Domain: output.UserPool?.Domain,
+  CustomDomain: output.UserPool?.CustomDomain,
+});
+
+/**
+ * Directory and sign-in configuration for an application’s users.
+ *
+ * Follows the blueprint `aws/cognito-identity-provider/user-pool` at version 1.0.0.
+ */
+export const CognitoIdentityProviderUserPool = cognitoIdentityProviderUserPool
+  .defineSchema(cognitoIdentityProviderUserPoolItems)
+  .defineOperations({
+    create: async (params) => {
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        const output = await cognitoIdentityProvider.createUserPool(
+          createRequest(params),
+        );
+        return { Id: output.UserPool.Id };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeUserPoolOutput | undefined;
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        output = await cognitoIdentityProvider.describeUserPool(
+          keyRequest(key),
+        );
+      } catch (error) {
+        const known = matchError(
+          error,
+          cognitoIdentityProvider.describeUserPool,
+        );
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "CognitoIdentityProviderUserPool was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateUserPool only when Pool settings accepted by
+    //   UpdateUserPool change.
+    // TODO: after UpdateUserPool, make AddCustomAttributes when Custom
+    //   attributes are added.
+    // TODO: after UpdateUserPool, make SetUserPoolMfaConfig when MFA methods or
+    //   passkey settings change.
+    // TODO: after UpdateUserPool, make TagResource when Tag keys are added or
+    //   their values change.
+    // TODO: after UpdateUserPool, make UntagResource when Tag keys are removed.
+    // TODO: Allow up to 70 seconds for pool updates, MFA changes and new custom
+    //   attributes to apply to all user pool requests.
+    update: async (key, _patch, params) => {
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        await cognitoIdentityProvider.updateUserPool(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deactivate deletion protection through UpdateUserPool and delete
+    //   any configured user pool domain before deleting the pool.
+    // TODO: A deleted pool disappears from the account and stops serving
+    //   sign-ins. Cognito retains it inactive for 14 days before it starts
+    //   permanent cleanup.
+    delete: async (key) => {
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        await cognitoIdentityProvider.deleteUserPool(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cognitoIdentityProvider.deleteUserPool);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type CognitoIdentityProviderUserPoolInstance = InstanceType<
+  typeof CognitoIdentityProviderUserPool
+>;

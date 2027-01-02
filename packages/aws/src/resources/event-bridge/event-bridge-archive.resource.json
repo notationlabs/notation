@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/eventbridge/archive",
+  "level": "untested",
+  "deletes": "archived events",
+  "fields": {
+    "EventSourceArn": {
+      "external": true
+    },
+    "KmsKeyIdentifier": {
+      "external": true,
+      "required": true
+    },
+    "Description": {
+      "required": true
+    },
+    "EventPattern": {
+      "required": true
+    },
+    "RetentionDays": {
+      "clear": 0
+    }
+  }
+}

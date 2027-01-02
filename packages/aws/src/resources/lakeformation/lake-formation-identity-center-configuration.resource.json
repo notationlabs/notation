@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/lakeformation/identity-center-configuration",
+  "level": "untested",
+  "omitRequests": ["ApplicationStatus"],
+  "deletes": false,
+  "fields": {
+    "CatalogId": {
+      "external": true,
+      "required": true
+    },
+    "InstanceArn": {
+      "external": true,
+      "required": true
+    },
+    "ExternalFiltering": {
+      "required": true
+    },
+    "ServiceIntegrations": {
+      "required": true
+    }
+  },
+  "outputs": ["ApplicationArn"]
+}

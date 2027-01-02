@@ -112,9 +112,6 @@ const workersDeploymentItems = {
   //   The percentages of the versions total 100.
   // TODO: versions[].percentage: A split of two versions, such as 50/50 or
   //   33.33/66.67, and a version at 0%, are read back as sent.
-  // TODO: GET
-  //   /accounts/{account_id}/workers/scripts/{script_name}/deployments/{deployment_id}
-  //   doesn't return it.
   /**
    * Worker versions included in this deployment.
    *
@@ -222,6 +219,7 @@ const keyRequest = (key: WorkersDeploymentKey) => ({
 
 const readParams = (output: GetDeploymentOutput) => ({
   Strategy: output.strategy,
+  Versions: output.versions,
   Annotations: output.annotations,
   Source: output.source,
   AuthorEmail: output.author_email,

@@ -298,7 +298,6 @@ const accessApplicationItems = {
   //   and not the paths below it. The GET returns it as sent.
   // TODO: destinations[].overrides[].path_pattern: check: At most 512
   //   characters.
-  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
   /** What the application protects. */
   Destinations: {
     propertyType: "param",
@@ -827,7 +826,6 @@ const accessApplicationItems = {
   //   input: another value.
   // TODO: target_criteria[].include: An entry has either `target_attributes` or
   //   `include`. `require` and `exclude` need `include`.
-  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
   /** Which infrastructure targets the application is for. */
   TargetCriteria: {
     propertyType: "param",
@@ -901,7 +899,6 @@ const accessApplicationItems = {
   // TODO: saas_app.setup_complete: an output inside an input value, left out.
   // TODO: saas_app.created_at: an output inside an input value, left out.
   // TODO: saas_app.updated_at: an output inside an input value, left out.
-  // TODO: GET /accounts/{account_id}/access/apps/{app_id} doesn't return it.
   /** How a SaaS application logs in through Access. */
   SaasApp: {
     propertyType: "param",
@@ -1157,6 +1154,7 @@ const readParams = (output: GetApplicationOutput) => ({
   ApplicationName: output.name,
   Type: output.type,
   Domain: output.domain,
+  Destinations: output.destinations,
   SelfHostedDomains: output.self_hosted_domains,
   SessionDuration: output.session_duration,
   AllowedIdps: output.allowed_idps,
@@ -1179,6 +1177,8 @@ const readParams = (output: GetApplicationOutput) => ({
   AllowIframe: output.allow_iframe,
   SkipInterstitial: output.skip_interstitial,
   OauthConfiguration: output.oauth_configuration,
+  TargetCriteria: output.target_criteria,
+  SaasApp: output.saas_app,
   CreatedAt: output.created_at,
   UpdatedAt: output.updated_at,
 });

@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/backup/restore-testing-plan",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "RecoveryPointSelection": { "external": true },
+    "ScheduleExpressionTimezone": { "required": true },
+    "StartWindowHours": { "required": true }
+  }
+}

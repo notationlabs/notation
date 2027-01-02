@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/gateway-rule",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "fields": {
+    "gatewayIdentifier": {
+      "external": true
+    },
+    "actions": {
+      "external": true
+    },
+    "conditions": {
+      "required": true
+    },
+    "description": {
+      "required": true
+    }
+  },
+  "omitRequests": ["clientToken"]
+}

@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/kafkaconnect/worker-configuration",
+  "level": "untested",
+  "name": "KafkaConnectWorkerConfiguration",
+  "deletes": false,
+  "outputs": ["revision"]
+}

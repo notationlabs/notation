@@ -337,9 +337,6 @@ const workflowsInstanceItems = {
   // TODO: steps[].output: For null the log contained the text null and the full
   //   step read returned JSON null. For undefined the log contained JSON null and
   //   the full read omitted output.
-  // TODO: GET
-  //   /accounts/{account_id}/workflows/{workflow_name}/instances/{instance_id}
-  //   doesn't return it.
   Steps: {
     propertyType: "computed",
     presence: "optional",
@@ -445,6 +442,7 @@ const readParams = (output: GetInstanceOutput) => ({
   Rollback: output.rollback,
   Schedule: output.schedule,
   StepCount: output.step_count,
+  Steps: output.steps,
 });
 
 /**
