@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/backup/framework",
+  "level": "untested",
+  "deletes": false,
+  "outputs": ["FrameworkArn"],
+  "omitRequests": ["IdempotencyToken"],
+  "waitForDelete": true,
+  "waitStates": {
+    "DeploymentStatus": [
+      "CREATE_IN_PROGRESS",
+      "UPDATE_IN_PROGRESS",
+      "DELETE_IN_PROGRESS"
+    ]
+  },
+  "fields": { "FrameworkDescription": { "required": true } }
+}

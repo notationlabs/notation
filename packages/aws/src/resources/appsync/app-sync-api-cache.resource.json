@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/appsync/api-cache",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "apiId": {
+      "external": true
+    },
+    "healthMetricsConfig": {
+      "required": true
+    }
+  },
+  "waitForDelete": true
+}
