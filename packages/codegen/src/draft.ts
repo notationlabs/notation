@@ -6653,6 +6653,9 @@ function operationBodies(
     `${todoLines(remove.todos, "    ")}    delete: async (key${removal ? ", _state, context" : ""}) => ${body(removal)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${sameKind}${before ? prepared(before) : ""}${tryCall(
       deleted(),
       handler(remove, [
+        ...(checksOf(remove).length
+          ? ["if (ResourceNotFoundError.is(error)) return;"]
+          : []),
         ...(spec && unsettledDelete
           ? [
               "const existing = await readOutput(key).catch((readError) => {",
@@ -6662,9 +6665,6 @@ function operationBodies(
               "if (!existing) return;",
             ]
           : [`if (known?.kind === "not found") return;`]),
-        ...(checksOf(remove).length
-          ? ["if (ResourceNotFoundError.is(error)) return;"]
-          : []),
         ...(spec?.deletionRefused
           ? [
               'if (known?.kind === "refused") {',
