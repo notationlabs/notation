@@ -54,3 +54,21 @@ it("leaves an error unknown if the blueprint also compares its message", () => {
   matchByCode("cloudfront", error);
   expect(error.matched).toBeUndefined();
 });
+
+it("recognises a missing resource by the message that AWS gives for it", () => {
+  const kind = (message: string) => {
+    const error = new AwsError({
+      service: "transcribe",
+      call: "GetVocabulary",
+      code: "BadRequestException",
+      status: 400,
+      message,
+    });
+    matchByCode("transcribe", error);
+    return (error.matched as { kind?: string } | undefined)?.kind;
+  };
+  expect(kind("The requested vocabulary couldn't be found. Check")).toBe(
+    "not found",
+  );
+  expect(kind("The name is too long")).not.toBe("not found");
+});

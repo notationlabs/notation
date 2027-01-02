@@ -8,7 +8,7 @@ The tests found these problems, which are fixed:
 
 - Each deploy updated a `KMSKey`, because KMS returns the policy with other white space. Each deploy also updated an `RDSDBProxy` whose `Auth` left out `ClientPasswordAuthType`.
 - Deploy couldn't change the `Subnets` of an Application Load Balancer.
-- Deploy couldn't create a `DAXCluster`, `MemoryDBCluster` or `OpenSearchDomain`, because it took AWS's answer that the name doesn't exist yet for a failure. The same problem is fixed for other services whose errors have another HTTP status or name than AWS documents, such as RDS, Neptune and Redshift.
+- Deploy couldn't create a `DAXCluster`, `MemoryDBCluster` or `OpenSearchDomain`, because it took AWS's answer that the name doesn't exist yet for a failure. The same problem is fixed for other services whose errors have another HTTP status or name than AWS documents, such as RDS, Neptune and Redshift. Deploy also couldn't create a `SageMakerProcessingJob` or any Transcribe resource, for the same reason.
 - Deploy couldn't update a `MemoryDBCluster`. MemoryDB refuses several kinds of changes in the same request, so deploy now makes them one after the other.
 - Deploy gave up before a `KafkaCluster` was ready, which can take more than 30 minutes, and before DAX could use a new IAM role.
 - Deploy couldn't add a replica to an `ElastiCacheReplicationGroup`, or change its tags right after another change.

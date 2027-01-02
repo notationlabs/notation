@@ -18,6 +18,52 @@ type Failure = {
   matched?: unknown;
 };
 
+/**
+ * What AWS answers about a missing resource where the blueprint has another
+ * error, for each service and call. Each code also has other meanings, so the
+ * message must match too. AWS gave these answers when it was asked for names
+ * and IDs that don't exist.
+ */
+const MISSING: Record<
+  string,
+  Record<string, [code: string, message: RegExp]>
+> = {
+  athena: {
+    GetNamedQuery: [
+      "InvalidRequestException",
+      /^NamedQuery: \S+ does not exist/,
+    ],
+  },
+  "auto-scaling": {
+    DescribePolicies: ["ValidationError", /^Group .+ not found/],
+    DescribeScheduledActions: ["ValidationError", /^Group .+ not found/],
+  },
+  batch: {
+    DescribeConsumableResource: ["ClientException", /^arn:\S+ does not exist/],
+  },
+  ec2: {
+    DescribeIpamPools: ["InvalidIpamPoolId.NotFound", /does not exist/],
+    DescribeIpams: ["InvalidIpamId.NotFound", /does not exist/],
+    DescribeVpcEndpointConnectionNotifications: [
+      "InvalidConnectionNotification",
+      /^Connection notification \S+ not found/,
+    ],
+  },
+  sagemaker: {
+    DescribeProcessingJob: [
+      "ValidationException",
+      /^Could not find requested job with name/,
+    ],
+  },
+  // The apostrophe differs between the calls.
+  transcribe: {
+    GetCallAnalyticsCategory: ["BadRequestException", /couldn.t be found/],
+    GetMedicalVocabulary: ["BadRequestException", /couldn.t be found/],
+    GetVocabulary: ["BadRequestException", /couldn.t be found/],
+    GetVocabularyFilter: ["BadRequestException", /couldn.t be found/],
+  },
+};
+
 const entriesOf = new Map<string, Entry[]>();
 
 /**
@@ -34,6 +80,15 @@ const entriesOf = new Map<string, Entry[]>();
  */
 export function matchByCode(service: string, error: unknown): void {
   const failure = error as Failure | undefined;
+  const [code, message] = MISSING[service]?.[failure?.call ?? ""] ?? [];
+  if (
+    error instanceof Error &&
+    code === failure?.code &&
+    message?.test(error.message)
+  ) {
+    failure!.matched = { kind: "not found", code };
+    return;
+  }
   if (
     !(error instanceof Error) ||
     !failure?.code ||
