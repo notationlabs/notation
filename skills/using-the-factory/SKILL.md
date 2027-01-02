@@ -1,6 +1,6 @@
 ---
 name: using-the-factory
-description: Have agents in containers build a new Cloudflare or AWS resource from a blueprint, bring resources up to date with their blueprints, or fix a bug, and merge the change, by creating or labelling a GitHub issue. Use when asked to build or update a resource or fix a bug in the factory, or to follow up on a factory issue.
+description: Have agents in containers build a new resource of a provider, such as Cloudflare, AWS or GitHub, from a blueprint, bring resources up to date with their blueprints, or fix a bug, and merge the change, by creating or labelling a GitHub issue. Use when asked to build or update a resource or fix a bug in the factory, or to follow up on a factory issue.
 ---
 
 The factory runs a job for each GitHub issue with the label `new resource`, `update resource` or `fix bug`. An agent does the work, and for a resource it uses the skill implementing-a-blueprint. The hub then opens a pull request, runs CI and the end-to-end tests, and has a second agent review the change before it merges. `.factory/infra.ts` declares the jobs, and only the `djgrant` account can start it.

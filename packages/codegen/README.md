@@ -29,7 +29,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource                                                                                                      |
 | `readList`                                           | For AWS, the list that has the resource, such as `MetricAlarms`, if the read returns several kinds of resources in separate lists. See [reads](#reads-of-aws-resources)                                                                                                                   |
 | `laterReadCalls`                                     | For AWS, calls that read fields which `readCall` doesn't return. Some need `laterReadEvidence` too. See [several calls](#several-calls-for-an-operation)                                                                                                                                  |
-| `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                               |
+| `updateCalls`                                        | The calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                                        |
 | `keyFields`                                          | For AWS, inputs to add to the key, such as `["clusterArn"]`, if the calls need more than the blueprint's key. See [more than the key](#calls-that-need-more-than-the-key)                                                                                                                 |
 | `leftOutCalls`                                       | For AWS, the calls that an update can need first, but that the resource doesn't make, each with evidence. See [several calls](#several-calls-for-an-operation)                                                                                                                            |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
@@ -43,11 +43,14 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `beforeDelete`                                       | For AWS, a call that the delete needs while the resource is in some states, or `false`. See [calls before a delete](#calls-before-a-delete)                                                                                                                                               |
 | `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                                                                                                                        |
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                                                                                                                       |
+| `completeList`                                       | For providers other than AWS and Cloudflare, the evidence that deploy sees every entry of the list, such as a sentence of the provider's documentation. See [providers](#add-a-provider)                                                                                                  |
+| `notFoundEvidence`                                   | For providers other than AWS and Cloudflare, the evidence that a 404 means only that the resource is missing, if the blueprint doesn't say. A 404 can also mean a missing parent or a token without access, and deploy would then create the resource again                               |
 | `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                                                                                                                        |
-| `deletedStates`                                      | For AWS, the values of a state that mean the resource is gone, such as `{ "State": ["deleted"] }`, if the blueprint doesn't say. Use `{}` if the read never returns a deleted resource                                                                                                    |
+| `deletedStates`                                      | The values of a state that mean the resource is gone, such as `{ "State": ["deleted"] }`, if the blueprint doesn't say. Use `{}` if the read never returns a deleted resource                                                                                                             |
+| `waitStates`                                         | The values of a state that mean the resource is still changing, such as `{ "State": ["creating"] }`, if codegen can't tell. Use `{}` to wait for no state                                                                                                                                 |
+| `failedStates`                                       | For providers other than AWS and Cloudflare, the values of the field of `waitStates` that mean that a create or an update has failed, such as `{ "status": ["BUILD_FAILED"] }`. Use `{}` for none                                                                                         |
+| `waitForDelete`                                      | Whether deploy waits after a delete until a read no longer finds the resource, if the blueprint doesn't say. See [waits](#waits)                                                                                                                                                          |
 | `missingReasons`                                     | For AWS, the reason with which a read lists a missing resource among its failures, such as `{ "failures[].reason": ["MISSING"] }`. See [reads](#reads-of-aws-resources)                                                                                                                   |
-| `waitStates`                                         | For AWS, the values of a state that mean the resource is still changing, such as `{ "State": ["creating"] }`, if codegen can't tell. Use `{}` to wait for no state                                                                                                                        |
-| `waitForDelete`                                      | For AWS, whether deploy waits after a delete until a read no longer finds the resource, if the blueprint doesn't say. See [waits](#waits-for-aws-resources)                                                                                                                               |
 | `readLagsCreate`, `readLagSeconds`                   | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                                                                                                                                                                |
 | `blood`                                              | Use `true` to generate the Blood resource too                                                                                                                                                                                                                                             |
 | `fields`                                             | Decisions by top-level blueprint field name, as below                                                                                                                                                                                                                                     |
@@ -61,6 +64,35 @@ An update can send a field that the create can't, such as `enabled` of a keyless
 An AWS field can hold bytes, such as a certificate. Set `text: true` if its value is always text, which a request sends as UTF-8. Codegen refuses other bytes, because the config can't hold them.
 
 Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Some blueprints don't mark a secret as sensitive, and deploy would then write its value to the state as text. Codegen asks for a decision if a name looks like a secret, such as `MasterUserPassword`, or if a value without a known shape is next to a secret in an object. Answer in [`secrets`](#secrets). The provider checks conditions the generated schema cannot express.
+
+## Add a provider
+
+AWS and Cloudflare have code of their own in the generator. All other providers share the same path, which needs a Blueprints package named `@notation/blueprints-<id>`. From the repository root, run
+
+```sh
+pnpm exec pok provider add github
+```
+
+The command writes `packages/github` with a client for each service, the helpers of the live tests, and an overview page. It also registers the package for releases. Use `--blueprints file:<tarball>` to try a Blueprints package that isn't on npm. Run the command again after an update of the Blueprints package, to add the clients of new services. It doesn't change files that exist.
+
+Before you release the package, do these by hand:
+
+- Describe the token and its permissions in `docs/providers/<id>/overview.md`.
+- Export `providerCredentials` and `checkCredentials` from `src/resources/index.ts`, as [Cloudflare](../cloudflare/src/resources/credentials.ts) does, if the API can say who the token belongs to. Deploy then shows the account before it changes anything.
+- Add `NOTATION_E2E_<ID>_ACCOUNT` and the token to the environment of the live tests. Examples import `account` from `test/e2e.ts` and use it as the owner of what they create. The tests are skipped without this variable, so a token in the shell alone never changes an account.
+
+The generator reads these facts from the blueprints of such a provider:
+
+- The client returns the JSON answer as it is. If a call maps a response header, the answer is at `body`.
+- A resource can be read from a list, such as `$[]`, `volumes` or `edges[].node`. The generated code reads every page, and fails if the list has more entries than the call can return. The generator refuses a list that could hide the resource. That's a list that takes a field outside the key, one with no next page that the generator can follow, or one with an unmapped parameter that could hide entries, such as `includeDeleted`. For the last two, look in the provider's documentation, because a blueprint can lack the paging. Then set `completeList` to the evidence that no entry is hidden. The read also fails if the answer has no list, or if the entry has the ID of the resource but another form of its parent, such as an ID instead of a name.
+- A top-level output named `deletedAt` or `deleted_at` counts as `deletedWhenSet`.
+- If a GraphQL delete has no `not found` error, a failed delete reads the resource, and succeeds if it's gone.
+- If the read has `nullWhen` for an optional input that an update can change, and its text says that the input isn't set, `default` is `null` unless the decisions set it.
+- A secret that the create returns, such as the value of an API key, becomes a credential of the resource. State never holds it, and another resource takes it with `key.credentials.Secret`. Sensitive inputs can be strings or a `map<string, string>`, such as environment variables.
+- Codegen asks in `secrets` about each value that the create returns and whose name looks like a secret. Use `true` to pass it on as a credential. For a value that isn't a field of the blueprint, only `false` is possible, and the resource then loses it.
+- `omitFields` can leave out a whole optional input, such as a network policy that a resource of its own manages. The generator refuses this if an update might reset the input.
+- Errors say whether the request was sent, and whether it was rate limited. Without an answer, or with an answer such as a GraphQL error with status 200, a create has an unknown outcome unless the blueprint sets `callMayHaveApplied`.
+- A GraphQL call has no 404, so its blueprint must record the `not found` error of the read and the delete.
 
 ## Included and optional AWS services
 
@@ -209,9 +241,11 @@ A call can take the members of an object at separate places, such as `SubnetIds`
 
 An update that takes the members one by one might keep the old value of a member that was removed from the config. Codegen then asks for `membersEvidence` in the decisions of the field. Record why the update removes or resets a member that the request leaves out. Codegen also asks for it if the update takes a list of values for the entries, such as `SubnetIds`, and the blueprint doesn't say that it removes the other entries. If the update keeps the old values, write the resource by hand.
 
-## Waits for AWS resources
+## Waits
 
-Many AWS calls return before the service has finished. If the blueprint gives the state to poll, deploy waits in these places:
+This applies to every provider except Cloudflare.
+
+Many calls return before the service has finished. If the blueprint gives the state to poll, deploy waits in these places:
 
 - A read waits while the state is a value such as `CREATING`. Deploy reads a new resource after it has recorded it, so a slow create can't leave a resource that deploy doesn't know. The read fails in a state such as `CREATE_FAILED`.
 - An update makes its call, and then waits until the state settles. It fails in a state such as `UPDATE_FAILED`, and the next deploy makes the update again.
@@ -223,7 +257,7 @@ If the blueprint waits after a delete for a state such as `INACTIVE` or `unused`
 
 Codegen leaves out a state that another resource or a person has to end, such as `PENDING_ACCEPTANCE`. It takes a state such as `FAILED` for a failure of the create or the update, even if the blueprint only lists the value. Check the `changing` and `failed` lists in the generated code, and set `waitStates` if they are wrong.
 
-If the blueprint doesn't say how to poll a create, but the read can return a state such as `CREATING`, codegen asks for `waitStates`. An update without this fact waits as the create does. If the create has no such fact either, and the read can return a state such as `UPDATING`, codegen asks for `waitStates` too.
+If the blueprint doesn't say how to poll a create, but the read can return a state such as `CREATING`, codegen asks for `waitStates`. For a provider other than AWS, it doesn't guess from names. It asks about every state field that the blueprint doesn't explain, and then for `failedStates` if other values are left. All remaining values count as finished. An update without this fact waits as the create does. If the create has no such fact either, and the read can return a state such as `UPDATING`, codegen asks for `waitStates` too.
 
 If the blueprint doesn't say how to poll a delete, but a state such as `DELETING` or a note shows that the service deletes the resource later, codegen asks for `waitForDelete`. Use `false` only if the resource is gone when the call returns, or if deploy shouldn't wait, such as for a deletion that is scheduled for a later day.
 

@@ -25,6 +25,10 @@ For plain CRUD, put `<module>.resource.json` next to the target module in `packa
 4. Document the resource, its loss, limitations and token permissions on its service page. Add a changeset, and say in it which resources have a Blood version. The docs navigation finds a new service page by itself. Export a new service from `packages/<provider>/src/resources/index.ts`, in alphabetical order. Don't list the resource in other docs, because parallel changes to the same list conflict. Explain a hand-written resource in `docs/internals/<provider>-internals.md` only if its behavior needs it.
 5. Run the selected checks. A hand-written resource adds its blueprint to the generator's tests, so also run `pnpm exec vitest run packages/codegen/test/installed.test.ts -u` for it and check the diff. If the blueprint is refused or its draft has type errors, add it to the lists in that test. When ready, run the affected Core or Standard live test once and check that it passed. Missing credentials can skip it. The hub checks independently.
 
+## Providers other than AWS and Cloudflare
+
+`pok provider add <id>` has already written the clients in `src/api`, so don't add one. If a client is missing, report it. In the example of a live test, import `account` from `../e2e` and use it as the owner, such as the organization of a repository. Never use another account.
+
 ## Included and optional AWS services
 
 `@notation/aws` installs the blueprint packages of the main services. All other services are optional, and users install the package themselves. A new service is optional unless the issue says that it is included. `packages/aws/package.json` shows the kind. The package of an included service is in `dependencies`, and that of an optional one in `peerDependencies`. The generator reads it there and writes the matching code.
