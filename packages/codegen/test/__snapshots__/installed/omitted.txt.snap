@@ -673,6 +673,7 @@ aws/ssm/maintenance-window update: UpdateMaintenanceWindow leaves out Replace, w
 aws/ssm/maintenance-window update: UpdateMaintenanceWindow leaves out Enabled, since the create doesn't send Enabled
 aws/ssm/patch-baseline create: CreatePatchBaseline leaves out ClientToken, which no field maps. User-provided idempotency token.
 aws/ssm/patch-baseline update: UpdatePatchBaseline leaves out Replace, which no field maps. Replace eligible optional fields that are omitted instead of keeping them.
+cloudflare/access/identity-provider create: POST /accounts/{account_id}/access/identity_providers leaves out id, which no field maps. The model lists the property in the request, but it is read from the resource.
 cloudflare/containers/application create: POST /accounts/{account_id}/containers/applications leaves out durable_objects.script_name, which no field maps. The Worker that hosts the namespace. Sent with `class_name` in place of `namespace_id`.
 cloudflare/containers/application create: POST /accounts/{account_id}/containers/applications leaves out durable_objects.class_name, which no field maps. The namespace's Durable Object class. Sent with `script_name` in place of `namespace_id`.
 cloudflare/containers/application update: PATCH /accounts/{account_id}/containers/applications/{application_id} leaves out configuration.authorized_keys, since the param is immutable

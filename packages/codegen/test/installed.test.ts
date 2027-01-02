@@ -183,6 +183,10 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // The read returns the whole `config`, whose `redirect_url` is only an output.
+  "cloudflare/access/identity-provider": [
+    "TS2322 Type '(key: { readonly AccountId: string; readonly IdentityProviderId: ",
+  ],
   // A document can require other documents, so the draft imports
   // `SystemsManagerDocumentInstance`, which it also declares.
   "aws/ssm/document": ["TS2440 Import declaration conflicts"],
