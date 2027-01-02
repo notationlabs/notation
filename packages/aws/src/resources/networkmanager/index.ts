@@ -10,6 +10,7 @@ export * from "./network-manager-device";
 export * from "./network-manager-global-network";
 export * from "./network-manager-link";
 export * from "./network-manager-link-association";
+export * from "./network-manager-network-scope";
 export * from "./network-manager-site";
 export * from "./network-manager-sse-connect";
 export * from "./network-manager-sse-connect-transit-gateway-attachment";

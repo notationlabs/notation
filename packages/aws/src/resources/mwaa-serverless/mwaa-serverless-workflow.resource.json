@@ -1,0 +1,49 @@
+{
+  "blueprint": "aws/mwaa-serverless/workflow",
+  "level": "untested",
+  "deletes": "versions and run history",
+  "readCall": "GetWorkflow",
+  "newKeyEvidence": "The blueprint says that workflow names are unique in the account, and that CreateWorkflow fails with ConflictException if it would create an existing workflow. Its token only prevents duplicate requests, and deploy never repeats one.",
+  "omitRequests": ["ClientToken", "WorkflowVersion"],
+  "updateCalls": ["UpdateWorkflow"],
+  "fields": {
+    "DefinitionS3Location": {
+      "external": true
+    },
+    "Code": {
+      "rejectClear": "AWS doesn't document how an update removes the code. Set another value instead.",
+      "external": true
+    },
+    "LoggingConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes the log group. Set another value instead.",
+      "external": true
+    },
+    "NetworkConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes the network. Set another value instead.",
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes the description. Set another value instead."
+    },
+    "EngineVersion": {
+      "rejectClear": "AWS doesn't document how an update removes the engine version. Set another value instead."
+    },
+    "TriggerMode": {
+      "rejectClear": "AWS doesn't document how an update removes the trigger mode. Set another value instead."
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "EncryptionConfiguration": {
+      "external": true
+    },
+    "OnBehalfOf": {
+      "rejectClear": "Set it to EXECUTION_ROLE instead.",
+      "writeOnly": true
+    }
+  },
+  "secrets": {
+    "Environment.Variables": true
+  },
+  "omitFields": ["Environment"]
+}

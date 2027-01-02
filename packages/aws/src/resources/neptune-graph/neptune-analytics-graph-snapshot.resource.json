@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/neptune-graph/graph-snapshot",
+  "level": "untested",
+  "deletes": "backup",
+  "newKeyEvidence": "AWS assigns the ID of the snapshot. The blueprint lists ConflictException with status 409 for CreateGraphSnapshot as a refusal, and records no idempotency token.",
+  "fields": {
+    "sourceGraphId": {
+      "external": true
+    }
+  }
+}

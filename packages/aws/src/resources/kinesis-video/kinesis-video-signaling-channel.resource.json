@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/kinesis-video/signaling-channel",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that the name of a signaling channel is unique in the account and Region, and lists ResourceInUseException as a refusal of CreateSignalingChannel. The request has no idempotency token.",
+  "updateCalls": ["UpdateSignalingChannel"],
+  "tags": false,
+  "fields": {
+    "SingleMasterConfiguration": {
+      "required": true
+    }
+  },
+  "waitForDelete": true,
+  "omitRequests": ["ChannelName", "CurrentVersion"]
+}

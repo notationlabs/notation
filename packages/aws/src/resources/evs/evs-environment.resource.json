@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/evs/environment",
+  "level": "untested",
+  "deletes": "virtual machines, VLAN subnets and stored passwords",
+  "deletedStates": {
+    "environmentState": ["DELETED"]
+  },
+  "newKeyEvidence": "AWS assigns environmentId. The blueprint says that Amazon EVS ignores the clientToken, so a repeated request can create a second environment.",
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "kmsKeyId": {
+      "external": true
+    },
+    "vpcId": {
+      "external": true
+    },
+    "serviceAccessSubnetId": {
+      "external": true
+    },
+    "serviceAccessSecurityGroups": {
+      "external": true
+    },
+    "initialVlans": {
+      "external": true
+    },
+    "hosts": {
+      "rejectReplace": "Use EVSEnvironmentHost to add and remove hosts instead"
+    }
+  },
+  "secrets": {
+    "licenseInfo[].solutionKey": true,
+    "licenseInfo[].vsanKey": true
+  },
+  "omitFields": ["licenseInfo"]
+}

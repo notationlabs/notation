@@ -12,6 +12,7 @@ Amazon Neptune is a graph database. The data is in a cluster, and instances in t
 | [`NeptuneGlobalCluster`](#global-cluster) | A database with clusters in several regions | **Untested** |
 | [`NeptuneEventSubscription`](#event-subscription) | Messages to an SNS topic | **Untested** |
 | [`NeptuneAnalyticsPrivateGraphEndpoint`](#private-graph-endpoint) | Access from a VPC to a Neptune Analytics graph | **Untested** |
+| [`NeptuneAnalyticsGraphSnapshot`](#graph-snapshot) | A backup of a Neptune Analytics graph | **Untested** |
 
 Neptune is an [optional service](./overview.md#optional-services), so install its package first. Neptune Analytics has a package of its own:
 
@@ -24,7 +25,7 @@ Notation doesn't manage clusters, instances or graphs. Create them outside Notat
 
 ## What the resources have in common
 
-Import the classes from `@notation/aws/resources/neptune`, and `NeptuneAnalyticsPrivateGraphEndpoint` from `@notation/aws/resources/neptune-graph`.
+Import the classes from `@notation/aws/resources/neptune`, and the classes that start with `NeptuneAnalytics` from `@notation/aws/resources/neptune-graph`.
 
 - **Names are in lowercase and can't change.** Neptune, DocumentDB and RDS share the names in an account and region, so a name that one of them uses is taken. Deploy refuses to take over an existing resource.
 - **`Tags` is an object**, such as `{ team: "search" }`. Deploy removes a tag that isn't in your code. Private graph endpoints have no tags.
@@ -165,6 +166,23 @@ export const graphAccess = new NeptuneAnalyticsPrivateGraphEndpoint(
 
 **None of its settings can change.** To change one, remove the endpoint and deploy, then declare it again. Deploy only checks that the endpoint still exists, and not whether its settings differ from your code. Delete the endpoint before its graph.
 
+## Graph snapshot
+
+This makes a backup of a Neptune Analytics graph when you deploy it:
+
+```ts [infra/graph.ts]
+import { NeptuneAnalyticsGraphSnapshot } from "@notation/aws/resources/neptune-graph";
+
+export const graphBackup = new NeptuneAnalyticsGraphSnapshot("graph:backup", {
+  config: {
+    GraphSnapshotName: "recommendations-before-upgrade",
+    SourceGraphId: "g-abcdefghij",
+  },
+});
+```
+
+The graph must have provisioned capacity. Only `Tags` can change. For a new backup, declare another snapshot. **Destroying the snapshot deletes the backup.** The graph stays.
+
 ## Permissions
 
 Neptune uses the permissions of `rds`, and Neptune Analytics those of `neptune-graph`:
@@ -178,5 +196,6 @@ Neptune uses the permissions of `rds`, and Neptune Analytics those of `neptune-g
 | Event subscription | `rds:CreateEventSubscription`, `rds:DescribeEventSubscriptions`, `rds:ModifyEventSubscription`, `rds:DeleteEventSubscription` |
 | Tags of these resources | `rds:ListTagsForResource`, `rds:AddTagsToResource`, `rds:RemoveTagsFromResource` |
 | Private graph endpoint | `neptune-graph:CreatePrivateGraphEndpoint`, `neptune-graph:GetPrivateGraphEndpoint`, `neptune-graph:DeletePrivateGraphEndpoint` |
+| Graph snapshot | `neptune-graph:CreateGraphSnapshot`, `neptune-graph:GetGraphSnapshot`, `neptune-graph:DeleteGraphSnapshot`, `neptune-graph:ListTagsForResource`, `neptune-graph:TagResource`, `neptune-graph:UntagResource` |
 
 To create a private graph endpoint, deploy also needs `route53:AssociateVPCWithHostedZone`, and these permissions of `ec2`: `CreateVpcEndpoint`, `ModifyVpcEndpoint`, `DescribeVpcEndpoints`, `DescribeVpcs`, `DescribeVpcAttribute`, `DescribeSubnets`, `DescribeSecurityGroups` and `DescribeAvailabilityZones`.

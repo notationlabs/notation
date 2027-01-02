@@ -24,6 +24,7 @@ Network Manager describes a company's network in one place. A global network hol
 | [`NetworkManagerContextStore`](#context-store)                               | A store of context records about the network           | **Untested** |
 | [`NetworkManagerSseConnect`](#sse-connect)                                   | A connection to a security service edge (SSE) provider | **Untested** |
 | [`NetworkManagerSseConnectTransitGatewayAttachment`](#sse-connect)           | The attachment of an SSE connect to a transit gateway  | **Untested** |
+| [`NetworkManagerNetworkScope`](#network-scope) | The accounts and regions that AWS Ops Agent can look at | **Untested** |
 
 AWS Network Manager is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -386,6 +387,24 @@ export const securityAttachment =
 - `SseVendor` and `SseLicenseModel` can't change. The license model is `"BRING_YOUR_OWN_LICENSE"` if you leave it out, or `"AWS_MARKETPLACE"`.
 - The owner of a transit gateway in another account has to accept the attachment. Deploy doesn't wait for that.
 - A delete of the SSE connect doesn't end your subscription with the provider. Remove the routes to an attachment before you delete the attachment.
+
+## Network scope
+
+AWS Ops Agent for networking analyzes your networks. A network scope says in which accounts and regions it does that:
+
+```ts [infra/network.ts]
+import { NetworkManagerNetworkScope } from "@notation/aws/resources/networkmanager";
+
+export const europe = new NetworkManagerNetworkScope("network:europe", {
+  config: {
+    Name: "europe",
+    AccessMode: "ACCOUNTS",
+    NetworkScopeRegions: ["eu-west-1", "eu-central-1"],
+  },
+});
+```
+
+`AccessMode` can't change. With `"ORGANIZATIONS"`, the scope takes accounts of your organization, and you must deploy to its management account or to the delegated administrator for Network Manager. Notation doesn't manage the accounts of a scope, so add them in AWS. After a destroy, the agent no longer analyzes the scope. Your networks stay as they are.
 
 ## Permissions
 

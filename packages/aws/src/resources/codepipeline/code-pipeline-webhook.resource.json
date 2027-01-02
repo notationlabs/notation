@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/codepipeline/webhook",
+  "level": "untested",
+  "deletes": "URL",
+  "omitFields": ["authenticationConfiguration.SecretToken"],
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that PutWebhook updates the webhook with the same name. The name identifies a webhook in its account and Region, so the create affects no other one.",
+    "readEvidence": "The blueprint says to match definition.name of the list against the name of the webhook. ListWebhooks has no filter, and returns every webhook of the account and Region."
+  },
+  "tags": {
+    "resource": "arn"
+  },
+  "fields": {
+    "targetPipeline": {
+      "external": true
+    },
+    "targetAction": {
+      "external": true
+    }
+  }
+}

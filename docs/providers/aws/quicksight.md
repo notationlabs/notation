@@ -25,6 +25,7 @@ Amazon QuickSight, which AWS now also calls Quick Sight and Quick, shows data in
 | [`QuickSightTemplateAlias`](#template-and-theme-aliases) | A name for a version of a template | **Untested** |
 | [`QuickSightThemeAlias`](#template-and-theme-aliases) | A name for a version of a theme | **Untested** |
 | [`QuickSightVPCConnection`](#vpc-connection) | Access from QuickSight to data in a VPC | **Untested** |
+| [`QuickSightRoleMembership`](#role-membership) | A group whose members all have a role | **Untested** |
 
 QuickSight is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -98,6 +99,27 @@ export const maria = new QuickSightGroupMembership("quicksight:maria", {
 Use `"default"` as the `Namespace` if you don't use namespaces. An [approval policy](#approval-policy) takes the group's output `Arn`.
 
 Destroying a group takes away what its members could access through it, also if you added the members outside Notation. Destroying a membership keeps the user.
+
+## Role membership
+
+This gives everyone in a group the role of an author:
+
+```ts [infra/quicksight.ts]
+import { QuickSightRoleMembership } from "@notation/aws/resources/quicksight";
+
+export const authors = new QuickSightRoleMembership("quicksight:authors", {
+  config: {
+    AwsAccountId,
+    Namespace: "default",
+    Role: "AUTHOR",
+    MemberName: "bi-authors", // ← the name of the group
+  },
+});
+```
+
+`Role` is `"ADMIN"`, `"AUTHOR"`, `"READER"`, `"ADMIN_PRO"`, `"AUTHOR_PRO"` or `"READER_PRO"`. The group comes from the identity system that your QuickSight account uses, such as IAM Identity Center.
+
+A membership can't change. **After a destroy, people lose the role**, unless they also have it through another group. The group stays.
 
 ## Custom permissions
 
@@ -530,3 +552,4 @@ Deploy needs the permissions of `quicksight` to create, describe, update and del
 | Dataset | `quicksight:PassDataSource` and `quicksight:PassDataSet`, and `quicksight:CreateFolderMembership` for `FolderArns` |
 | Template | `quicksight:DescribeAnalysis` or `quicksight:DescribeTemplate` for the source |
 | VPC connection | `iam:PassRole` for the role |
+| Role membership | `quicksight:ListRoleMemberships` to read, and no update permission. Also `quicksight:SetGroupMapping` and `quicksight:GetGroupMapping` for some requests |

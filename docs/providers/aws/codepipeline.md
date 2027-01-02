@@ -1,6 +1,6 @@
 # AWS CodePipeline
 
-A CodePipeline pipeline runs actions in stages, such as a build, a test and then a deployment. Notation manages pipelines, and action types of your own, whose jobs run on your servers.
+A CodePipeline pipeline runs actions in stages, such as a build, a test and then a deployment. Notation manages pipelines, webhooks that start them, and action types of your own, whose jobs run on your servers.
 
 > **These resources are Untested.** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and update a pipeline.
 
@@ -8,6 +8,7 @@ A CodePipeline pipeline runs actions in stages, such as a build, a test and then
 | :---------------------------------------------------- | :----------------------------------------------- | :----------- |
 | [`CodePipelinePipeline`](#pipeline)                   | The stages of a pipeline and the actions in them | **Untested** |
 | [`CodePipelineCustomActionType`](#custom-action-type) | An action type for the pipelines of the account  | **Untested** |
+| [`CodePipelineWebhook`](#webhook) | A URL that starts a pipeline | **Untested** |
 
 CodePipeline is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -158,6 +159,35 @@ You also need a worker that asks CodePipeline for jobs of this type and runs the
 
 Deploy only checks that the action type still exists. It doesn't compare the other parameters, and it doesn't manage tags.
 
+## Webhook
+
+A webhook gives you a URL. When another tool calls it, the pipeline starts. This one only accepts calls from one network:
+
+```ts [infra/pipeline.ts]
+import { CodePipelineWebhook } from "@notation/aws/resources/codepipeline";
+
+export const buildServer = new CodePipelineWebhook("shop:build-server", {
+  config: {
+    WebhookName: "shop-build-server",
+    TargetPipeline: "shop",
+    TargetAction: "Source", // ← the name of the source action
+    Filters: [{ jsonPath: "$.branch", matchEquals: "main" }],
+    Authentication: "IP",
+    AuthenticationConfiguration: { AllowedIPRange: "203.0.113.0/24" },
+    Tags: {}, // ← required
+  },
+});
+```
+
+**`GITHUB_HMAC` doesn't work here.** It needs `SecretToken`, which Notation would store as plain text, so deploy refuses this token. For GitHub, use a connection, as in the example of the [pipeline](#pipeline). With `"UNAUTHENTICATED"` and an empty `AuthenticationConfiguration`, **anyone who knows the URL can start the pipeline**.
+
+- Copy the URL from AWS, because Notation has no output for it. Notation doesn't register the webhook at GitHub or another host.
+- All `Filters` must match a call before the pipeline starts.
+- `WebhookName` can't change.
+- Deploy reads the webhook first and refuses one that already exists. If someone else creates the same webhook between this read and the create, deploy overwrites it.
+
+**Destroying a webhook loses its URL.** A new webhook gets another URL, also if it has the same name.
+
 ## Permissions
 
 Deploy needs these permissions of `codepipeline`:
@@ -166,5 +196,6 @@ Deploy needs these permissions of `codepipeline`:
 | :----------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
 | `CodePipelinePipeline`         | `CreatePipeline`, `GetPipeline`, `UpdatePipeline`, `DeletePipeline`, `ListTagsForResource`, `TagResource`, `UntagResource` |
 | `CodePipelineCustomActionType` | `CreateCustomActionType`, `ListActionTypes`, `DeleteCustomActionType`                                                      |
+| `CodePipelineWebhook` | `PutWebhook`, `ListWebhooks`, `DeleteWebhook`, `TagResource`, `UntagResource` |
 
 A pipeline also needs `iam:PassRole` for each role that your code names.

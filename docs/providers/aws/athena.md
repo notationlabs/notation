@@ -8,6 +8,7 @@ Amazon Athena runs SQL queries on data in Amazon S3. These resources save a quer
 | :-------------------------------------------------------------- | :------------------------------------- | :----------- |
 | [`AthenaPreparedStatement`](#prepared-statement)                | A query with parameters                | **Untested** |
 | [`AthenaSystemTableConfiguration`](#system-table-configuration) | Whether Athena publishes system tables | **Untested** |
+| [`AthenaNamedQuery`](#named-query) | A query that people can open and run | **Untested** |
 
 Athena is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -44,6 +45,30 @@ Deploy fails if the workgroup already has a statement with this name. It refuses
 | `Description`    | Required, because AWS doesn't document how to clear it                     |
 
 Deploy needs the permissions `CreatePreparedStatement`, `GetPreparedStatement`, `UpdatePreparedStatement` and `DeletePreparedStatement` of `athena`.
+
+## Named query
+
+A named query appears in the Athena console, where people can open and run it:
+
+```ts [infra/queries.ts]
+import { AthenaNamedQuery } from "@notation/aws/resources/athena";
+
+export const ordersPerDay = new AthenaNamedQuery("orders-per-day", {
+  config: {
+    Name: "Orders per day",
+    Description: "The number of orders on each day",
+    Database: "shop",
+    WorkGroup: "analytics",
+    QueryString: "SELECT day, count(*) FROM orders GROUP BY day",
+  },
+});
+```
+
+`Database` and `WorkGroup` can't change. You can change `Description`, but not remove it. Without `WorkGroup`, Athena saves the query in the workgroup `primary`. Names don't have to be unique, because Athena finds a query by the output `NamedQueryId`.
+
+**If someone deletes the query in Athena, the next deploy fails.** AWS doesn't document which error it then returns, so Notation can't tell a missing query from another problem.
+
+Deploy needs the permissions `CreateNamedQuery`, `GetNamedQuery`, `UpdateNamedQuery` and `DeleteNamedQuery` of `athena`.
 
 ## System table configuration
 

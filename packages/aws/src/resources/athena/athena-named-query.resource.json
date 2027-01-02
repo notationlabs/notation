@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/athena/named-query",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that Athena returns a unique NamedQueryId when it creates the saved query, and that only a repeated ClientRequestToken returns the original result. Deploy never repeats a token.",
+  "fields": {
+    "Database": {
+      "external": true
+    },
+    "WorkGroup": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes the description. Set another value instead."
+    }
+  },
+  "omitRequests": ["ClientRequestToken"]
+}

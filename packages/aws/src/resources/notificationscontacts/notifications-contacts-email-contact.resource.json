@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/notificationscontacts/email-contact",
+  "level": "untested",
+  "deletes": "activation by the recipient",
+  "secrets": {
+    "emailAddress": true
+  },
+  "newKeyEvidence": "AWS assigns the ARN of the contact. The blueprint records no unique name or address and no idempotency token, and lists ConflictException with status 409 for CreateEmailContact."
+}

@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/cloudhsm-v2/cluster",
+  "level": "untested",
+  "deletes": "users and keys, except those in its backups",
+  "updateCalls": ["ModifyCluster"],
+  "newKeyEvidence": "AWS assigns ClusterId. The blueprint records that CreateCluster returns the ID of the new cluster, and lists no unique name, no idempotency token and no answer for an existing cluster.",
+  "fields": {
+    "SubnetIds": {
+      "external": true
+    },
+    "SourceBackupId": {
+      "external": true
+    },
+    "BackupRetentionPolicy": {
+      "required": true
+    }
+  },
+  "waitStates": {
+    "State": [
+      "CREATE_IN_PROGRESS",
+      "INITIALIZE_IN_PROGRESS",
+      "UPDATE_IN_PROGRESS",
+      "MODIFY_IN_PROGRESS",
+      "ROLLBACK_IN_PROGRESS"
+    ]
+  }
+}

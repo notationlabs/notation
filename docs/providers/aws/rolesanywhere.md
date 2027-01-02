@@ -8,6 +8,7 @@ With IAM Roles Anywhere, a server outside AWS gets temporary AWS credentials by 
 | :------------------------------------------ | :-------------------------------------- | :----------- |
 | [`RolesAnywhereTrustAnchor`](#trust-anchor) | A certificate authority that AWS trusts | **Untested** |
 | [`RolesAnywhereProfile`](#profile)          | The roles and limits of a session       | **Untested** |
+| [`RolesAnywhereCrl`](#revocation-list) | Certificates that AWS must refuse | **Untested** |
 
 IAM Roles Anywhere is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -68,7 +69,30 @@ Once they are set, `SessionPolicy`, `ManagedPolicyArns`, `DurationSeconds`, `Acc
 
 The credential helper of AWS on your server needs the outputs `TrustAnchorArn` and `ProfileArn`, and the ARN of the role.
 
-## What both have in common
+## Revocation list
+
+A certificate revocation list (CRL) names certificates that are no longer valid, such as the one of a stolen server. Your CA makes the list:
+
+```ts [infra/servers.ts]
+import { readFileSync } from "node:fs";
+import { RolesAnywhereCrl } from "@notation/aws/resources/rolesanywhere";
+
+export const revoked = new RolesAnywhereCrl("revoked-servers", {
+  config: {
+    CrlName: "revoked-servers",
+    CrlData: readFileSync("office-ca.crl.pem", "utf8"),
+    TrustAnchorArn:
+      "arn:aws:rolesanywhere:eu-west-1:123456789012:trust-anchor/1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+    Enabled: true,
+  },
+});
+```
+
+To revoke another certificate, let the CA make a new list, replace the file and deploy. AWS keeps using a list after the date on which it should have been renewed.
+
+**After a destroy, AWS accepts the revoked certificates again.** Deploy refuses a change of `TrustAnchorArn`, and it must be the ARN with the ID of the trust anchor, not the ARN with an alias. A trust anchor can have 2 lists.
+
+## What the resources have in common
 
 - **`Enabled` is only set at creation.** Deploy refuses a change of it and can't see one. To stop all sessions quickly, disable the trust anchor or the profile in AWS, and leave the code as it is.
 - Deploy treats `NotificationSettings` of a trust anchor and `RequireInstanceProperties` of a profile in the same way.
@@ -78,4 +102,4 @@ The credential helper of AWS on your server needs the outputs `TrustAnchorArn` a
 
 ## Permissions
 
-Deploy needs the permissions of `rolesanywhere` to create, get, update and delete each resource that you declare, such as `rolesanywhere:CreateProfile`, `rolesanywhere:GetProfile`, `rolesanywhere:UpdateProfile` and `rolesanywhere:DeleteProfile`. It also needs `rolesanywhere:ListTagsForResource`, `rolesanywhere:TagResource` and `rolesanywhere:UntagResource`, and `iam:PassRole` for the roles of a profile.
+Deploy needs the permissions of `rolesanywhere` to create, get, update and delete each resource that you declare, such as `rolesanywhere:CreateProfile`, `rolesanywhere:GetProfile`, `rolesanywhere:UpdateProfile` and `rolesanywhere:DeleteProfile`. A revocation list needs `rolesanywhere:ImportCrl` in place of a create permission. It also needs `rolesanywhere:ListTagsForResource`, `rolesanywhere:TagResource` and `rolesanywhere:UntagResource`, and `iam:PassRole` for the roles of a profile.

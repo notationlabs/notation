@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/networkmanager/network-scope",
+  "level": "untested",
+  "deletes": false,
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "newKeyEvidence": "The blueprint says that only a repeated ClientToken with the same parameters returns the original scope, for eight hours. Deploy never repeats a token.",
+  "omitRequests": ["ClientToken"]
+}

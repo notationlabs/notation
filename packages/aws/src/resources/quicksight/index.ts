@@ -11,6 +11,7 @@ export * from "./quick-sight-knowledge-base-refresh-schedule";
 export * from "./quick-sight-limits-profile";
 export * from "./quick-sight-namespace";
 export * from "./quick-sight-refresh-schedule";
+export * from "./quick-sight-role-membership";
 export * from "./quick-sight-space";
 export * from "./quick-sight-template";
 export * from "./quick-sight-template-alias";

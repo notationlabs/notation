@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/payment-cryptography/alias",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that the name of an alias is unique in the account and Region, and that CreateAlias refuses an existing name with another key with ConflictException. Its sources disagree whether a repeat with the same key succeeds, and such a repeat leaves the alias as it is.",
+    "readEvidence": "The blueprint says that GetAlias takes the AliasName, which is the whole key, and that names are case sensitive. CreateAlias accepts no other form of the name."
+  },
+  "fields": {
+    "KeyArn": {
+      "external": true,
+      "required": true
+    }
+  }
+}
