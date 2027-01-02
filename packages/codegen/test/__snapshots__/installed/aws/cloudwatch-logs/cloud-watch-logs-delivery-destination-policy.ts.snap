@@ -1,0 +1,181 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutDeliveryDestinationPolicyInput,
+  GetDeliveryDestinationPolicyOutput,
+} from "@notation/blueprints-aws-cloudwatch-logs";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
+import type { CloudWatchLogsDeliveryDestinationInstance } from "src/resources/cloudwatch-logs/cloud-watch-logs-delivery-destination";
+
+export type CloudWatchLogsDeliveryDestinationPolicyKey = {
+  DeliveryDestinationName: string;
+};
+
+export type CloudWatchLogsDeliveryDestinationPolicyCreateParams = {
+  DeliveryDestinationName: string;
+  DeliveryDestinationPolicy: string;
+};
+
+export type CloudWatchLogsDeliveryDestinationPolicyUpdateParams = {
+  DeliveryDestinationPolicy: string;
+};
+
+export type CloudWatchLogsDeliveryDestinationPolicyReadResult = {};
+
+export type CloudWatchLogsDeliveryDestinationPolicySchema = {
+  Key: CloudWatchLogsDeliveryDestinationPolicyKey;
+  CreateParams: CloudWatchLogsDeliveryDestinationPolicyCreateParams;
+  UpdateParams: CloudWatchLogsDeliveryDestinationPolicyUpdateParams;
+  ReadResult: CloudWatchLogsDeliveryDestinationPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type CloudWatchLogsDeliveryDestinationPolicyDependencies = {
+  deliveryDestination: CloudWatchLogsDeliveryDestinationInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const cloudWatchLogsDeliveryDestinationPolicy =
+  resource<CloudWatchLogsDeliveryDestinationPolicySchema>({
+    type: "aws/cloudwatch-logs/CloudWatchLogsDeliveryDestinationPolicy",
+    provider: "@notation/aws/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const cloudWatchLogsDeliveryDestinationPolicyItems = {
+  // TODO: check: 1 to 60 characters, matching ^[\w-]*$.
+  /**
+   * The name of the delivery destination to assign this policy to.
+   *
+   * Constraint: 1 to 60 characters, matching ^[\w-]*$
+   */
+  DeliveryDestinationName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 51200 characters.
+  // TODO: The policy must include a statement enabling general logs delivery
+  //   and a statement authorizing delivery to the chosen destination.
+  /**
+   * The contents of the policy.
+   *
+   * Constraint: 1 to 51200 characters
+   */
+  DeliveryDestinationPolicy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: CloudWatchLogsDeliveryDestinationPolicyCreateParams,
+): PutDeliveryDestinationPolicyInput => ({
+  deliveryDestinationName: params.DeliveryDestinationName,
+  deliveryDestinationPolicy: params.DeliveryDestinationPolicy,
+});
+
+const updateRequest = (
+  key: CloudWatchLogsDeliveryDestinationPolicyKey,
+  params: CloudWatchLogsDeliveryDestinationPolicyUpdateParams,
+): PutDeliveryDestinationPolicyInput => ({
+  deliveryDestinationName: key.DeliveryDestinationName,
+  deliveryDestinationPolicy: params.DeliveryDestinationPolicy,
+});
+
+const keyRequest = (key: CloudWatchLogsDeliveryDestinationPolicyKey) => ({
+  deliveryDestinationName: key.DeliveryDestinationName,
+});
+
+const readParams = (output: GetDeliveryDestinationPolicyOutput) => ({
+  DeliveryDestinationPolicy: output.policy?.deliveryDestinationPolicy,
+});
+
+/**
+ * Authorizes cross-account delivery to a delivery destination.
+ *
+ * Follows the blueprint `aws/cloudwatch-logs/delivery-destination-policy` at version 1.0.0.
+ */
+export const CloudWatchLogsDeliveryDestinationPolicy =
+  cloudWatchLogsDeliveryDestinationPolicy
+    .defineSchema(cloudWatchLogsDeliveryDestinationPolicyItems)
+    .defineOperations({
+      create: async (params) => {
+        const cloudWatchLogs = cloudWatchLogsClient();
+        try {
+          await cloudWatchLogs.putDeliveryDestinationPolicy(
+            createRequest(params),
+          );
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: GetDeliveryDestinationPolicyOutput | undefined;
+        const cloudWatchLogs = cloudWatchLogsClient();
+        try {
+          output = await cloudWatchLogs.getDeliveryDestinationPolicy(
+            keyRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            cloudWatchLogs.getDeliveryDestinationPolicy,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "CloudWatchLogsDeliveryDestinationPolicy was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      update: async (key, _patch, params) => {
+        const cloudWatchLogs = cloudWatchLogsClient();
+        try {
+          await cloudWatchLogs.putDeliveryDestinationPolicy(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      delete: async (key) => {
+        const cloudWatchLogs = cloudWatchLogsClient();
+        try {
+          await cloudWatchLogs.deleteDeliveryDestinationPolicy(keyRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            cloudWatchLogs.deleteDeliveryDestinationPolicy,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<CloudWatchLogsDeliveryDestinationPolicyDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      DeliveryDestinationName:
+        deps.deliveryDestination.output.DeliveryDestinationName,
+    }));
+
+export type CloudWatchLogsDeliveryDestinationPolicyInstance = InstanceType<
+  typeof CloudWatchLogsDeliveryDestinationPolicy
+>;

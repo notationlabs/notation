@@ -1,0 +1,258 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateCustomerGatewayInput,
+  DescribeCustomerGatewaysOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/customer-gateway"),
+  )
+).values;
+
+export type EC2CustomerGatewayKey = {
+  CustomerGatewayId: string;
+};
+
+export type EC2CustomerGatewayCreateParams = {
+  BgpAsn?: number;
+  CertificateArn?: string;
+  Type: (typeof values)["Type"][number];
+  DeviceName?: string;
+  IpAddress?: string;
+  BgpAsnExtended?: number;
+};
+
+export type EC2CustomerGatewayUpdateParams = {};
+
+export type EC2CustomerGatewayReadResult = {
+  State?: string;
+};
+
+export type EC2CustomerGatewaySchema = {
+  Key: EC2CustomerGatewayKey;
+  CreateParams: EC2CustomerGatewayCreateParams;
+  UpdateParams: EC2CustomerGatewayUpdateParams;
+  ReadResult: EC2CustomerGatewayReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns CustomerGatewayId.
+// TODO: PublicIp is not a param, since CreateCustomerGateway doesn't send it.
+//   It is set by CreateCustomerGateway.
+// TODO: Tags is not a param, since CreateCustomerGateway doesn't send it. It is
+//   set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+const ec2CustomerGateway = resource<EC2CustomerGatewaySchema>({
+  type: "aws/ec2/EC2CustomerGateway",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2CustomerGatewayItems = {
+  /** The ID of the customer gateway. */
+  CustomerGatewayId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: DescribeCustomerGateways doesn't return it.
+  /** For customer gateway devices that support BGP, specify the device's ASN. */
+  BgpAsn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The Amazon Resource Name (ARN) for the customer gateway certificate. */
+  CertificateArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The type of VPN connection that this customer gateway supports (ipsec.1). */
+  Type: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.Type),
+  },
+  // TODO: check: Up to 255 characters.
+  /**
+   * A name for the customer gateway device.
+   *
+   * Constraint: Up to 255 characters.
+   */
+  DeviceName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The IP address for the customer gateway device's outside interface. */
+  IpAddress: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeCustomerGateways doesn't return it.
+  /** For customer gateway devices that support BGP, specify the device's ASN. */
+  BgpAsnExtended: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The current state of the customer gateway (pending | available | deleting | deleted). */
+  State: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2CustomerGatewayCreateParams,
+): CreateCustomerGatewayInput => ({
+  BgpAsn: params.BgpAsn,
+  CertificateArn: params.CertificateArn,
+  Type: params.Type,
+  DeviceName: params.DeviceName,
+  IpAddress: params.IpAddress,
+  PublicIp: params.IpAddress,
+  BgpAsnExtended: params.BgpAsnExtended,
+});
+
+const readRequest = (key: EC2CustomerGatewayKey) => ({});
+
+const deleteRequest = (key: EC2CustomerGatewayKey) => ({
+  CustomerGatewayId: key.CustomerGatewayId,
+});
+
+const readParams = (
+  output: NonNullable<
+    DescribeCustomerGatewaysOutput["CustomerGateways"]
+  >[number],
+) => ({
+  CertificateArn: output.CertificateArn,
+  Type: output.Type,
+  DeviceName: output.DeviceName,
+  IpAddress: output.IpAddress,
+  State: output.State,
+});
+
+/**
+ * Manages customer gateway in Amazon EC2.
+ *
+ * Follows the blueprint `aws/ec2/customer-gateway` at version 1.1.0.
+ */
+export const EC2CustomerGateway = ec2CustomerGateway
+  .defineSchema(ec2CustomerGatewayItems)
+  .defineOperations({
+    // TODO: Provide the address or certificate information for the customer
+    //   device. For a device behind NAT, use the public IP of the NAT device.
+    // TODO: the request of CreateCustomerGateway leaves out TagSpecifications,
+    //   which no field maps. The tags to apply to the customer gateway.
+    // TODO: the request of CreateCustomerGateway leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateCustomerGateway leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateCustomerGateway leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    //   Constraints: Tag keys are case-sensitive and accept a maximum of 127
+    //   Unicode characters. May not begin with aws: .
+    // TODO: the request of CreateCustomerGateway leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag. Constraints: Tag values are case-sensitive and accept a maximum of
+    //   256 Unicode characters.
+    // TODO: the request of CreateCustomerGateway leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createCustomerGateway(createRequest(params));
+        return { CustomerGatewayId: output.CustomerGateway.CustomerGatewayId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Match CustomerGatewayId in the results. Follow pagination when the
+    //   request can return more than one page.
+    // TODO: the request of DescribeCustomerGateways leaves out
+    //   CustomerGatewayIds, which no field maps. One or more customer gateway
+    //   IDs.
+    // TODO: the request of DescribeCustomerGateways leaves out Filters, which
+    //   no field maps. One or more filters.
+    // TODO: the request of DescribeCustomerGateways leaves out Filters[].Name,
+    //   which no field maps. The name of the filter.
+    // TODO: the request of DescribeCustomerGateways leaves out
+    //   Filters[].Values, which no field maps. The filter values.
+    // TODO: the request of DescribeCustomerGateways leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: DescribeCustomerGateways sends no field of the key, so the request
+    //   doesn't name the resource.
+    read: async (key) => {
+      let output: DescribeCustomerGatewaysOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeCustomerGateways(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeCustomerGateways);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.CustomerGateways?.find(
+        (entry) => entry.CustomerGatewayId === key.CustomerGatewayId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2CustomerGateway was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: the request of DeleteCustomerGateway leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response. If you have the required permissions, the error response is
+    //   DryRunOperation . Otherwise, it is UnauthorizedOperation .
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteCustomerGateway(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteCustomerGateway);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type EC2CustomerGatewayInstance = InstanceType<
+  typeof EC2CustomerGateway
+>;
