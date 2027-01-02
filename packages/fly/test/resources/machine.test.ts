@@ -64,12 +64,28 @@ it("deletes a Machine that runs", async () => {
 });
 
 it("hides variables, files and headers inside the config", () => {
+  const headers = [{ name: "A", values: ["s3cret-header"] }];
   const Config = {
     image: "nginx",
     env: { KEY: "s3cret-env" },
     files: [{ guest_path: "/key", raw_value: "s3cret-file" }],
     processes: [{ env: { KEY: "s3cret-process" } }],
-    checks: { web: { headers: [{ name: "A", values: ["s3cret-header"] }] } },
+    checks: { web: { headers } },
+    containers: [
+      {
+        env: { KEY: "s3cret-container" },
+        files: [{ guest_path: "/key", raw_value: "s3cret-container-file" }],
+        healthchecks: [{ http: { headers } }],
+      },
+    ],
+    services: [
+      {
+        checks: [{ headers }],
+        ports: [
+          { http_options: { response: { headers: { A: "s3cret-response" } } } },
+        ],
+      },
+    ],
   };
   const hidden = hideSensitive(
     { qualifiedId: "machine:web", schema: machines.Machine.schema },
