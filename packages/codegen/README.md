@@ -340,6 +340,14 @@ If the service refuses the update, the error names the settings that were sent b
 
 `exclusive` has pairs that the service refuses together. The update leaves out the one that the config doesn't have. If the config has neither, and the service returns both, it sends only the first. If the config has just removed one of them, it sends neither, because the service can derive the other from it. `notSentBack` has the reason why an update can't send the setting back. Look for a setting that is deprecated, that repeats another one, that a read returns in an old state while a change waits, or that the service accepts only with some values of another one. If the blueprint has that condition in `acceptedWhen`, codegen checks it by itself.
 
+The meaning of a setting can depend on another one. For example, the method of a health monitor depends on its type. Set `sentBackWith` to the path of that other setting. The update then leaves the value out if it changes the other setting, and the description of the resource says so:
+
+```json
+"fields": {
+  "method": { "sentBackWith": "type" }
+}
+```
+
 ## Lists without an order
 
 Some services return a list in an order of their own. For example, RDS returns the subnets of a subnet group in another order than the request had. Deploy compares lists in order, so each deploy would take that for a change. If the order has no meaning to the service, say in `unordered` how you know that:

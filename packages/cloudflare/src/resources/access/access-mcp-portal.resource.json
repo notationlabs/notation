@@ -11,7 +11,8 @@
       "notSentBack": "It is deprecated. code_mode has the same meaning, and Cloudflare refuses the two if they disagree."
     },
     "code_mode": {
-      "rejectClear": "CodeMode can't be removed, because Cloudflare doesn't document what an update without it does. Set it to opt_in, which a new portal has."
+      "rejectClear": "CodeMode can't be removed, because Cloudflare doesn't document what an update without it does. Set it to opt_in, which a new portal has.",
+      "sentBackWith": "allow_code_mode"
     },
     "description": {
       "rejectClear": "The description of a portal can't be removed, because Cloudflare doesn't document how. Set another one."

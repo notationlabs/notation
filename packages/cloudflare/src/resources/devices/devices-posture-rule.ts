@@ -322,7 +322,9 @@ const readOutput = async (key: DevicesPostureRuleKey) => {
 
 /**
  * Untested. Replacement is disabled. Defines a Cloudflare One Client or service
- * provider check used in Access and Gateway policy decisions.
+ * provider check used in Access and Gateway policy decisions. An update that
+ * changes Type removes a value that someone sets outside deploy for Input, if
+ * the config leaves it out.
  *
  * Follows the blueprint `cloudflare/devices/posture-rule` at version 1.0.1.
  */
@@ -352,13 +354,14 @@ export const DevicesPostureRule = devicesPostureRule
 
     update: async (key, patch, params) => {
       const current = await readOutput(key);
-      const unset = unsetSettings(patch, params, readParams(current), [
-        "Description",
-        "Expiration",
-        "Input",
-        "Match",
-        "Schedule",
-      ]);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        ["Description", "Expiration", "Input", "Match", "Schedule"],
+        [],
+        { Input: ["Type", null] },
+      );
       try {
         await devices.updatePostureRule(
           updateRequest(key, { ...params, ...unset }),

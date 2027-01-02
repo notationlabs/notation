@@ -332,9 +332,9 @@ export const MediaPackageV2Channel = mediaPackageV2Channel
           ],
           [],
           {
-            InputSwitchConfiguration: ["InputType", ["CMAF"]],
-            OutputHeaderConfiguration: ["InputType", ["CMAF"]],
-            MultiviewConfiguration: ["InputType", ["MULTIVIEW"]],
+            InputSwitchConfiguration: ["InputType", ["CMAF"], "HLS"],
+            OutputHeaderConfiguration: ["InputType", ["CMAF"], "HLS"],
+            MultiviewConfiguration: ["InputType", ["MULTIVIEW"], "HLS"],
           },
         );
         try {
