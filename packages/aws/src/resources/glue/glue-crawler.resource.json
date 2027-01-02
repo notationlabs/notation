@@ -56,5 +56,9 @@
       "external": true,
       "clear": ""
     }
-  }
+  },
+  "leftOutCalls": {
+    "StopCrawler": "UpdateCrawler works while the crawler is ready, and AWS lists CrawlerRunningException for it if the crawler runs."
+  },
+  "beforeDelete": false
 }

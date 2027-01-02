@@ -13,6 +13,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import { withoutOutputs } from "src/resources/utils/without-outputs";
 
 const values = (
   await optionalPackage(
@@ -300,50 +301,53 @@ const glueJobItems = {
   SourceControlDetails: {
     propertyType: "param",
     presence: "optional",
-    value: v.object({
-      /** The provider for the remote repository. */
-      Provider: v.optional(v.picklist(values["SourceControlDetails.Provider"])),
-      /**
-       * The name of the remote repository that contains the job artifacts.
-       *
-       * Constraint: 1 to 512 characters
-       */
-      Repository: v.optional(v.string()),
-      /**
-       * The owner of the remote repository that contains the job artifacts.
-       *
-       * Constraint: 1 to 512 characters
-       */
-      Owner: v.optional(v.string()),
-      /**
-       * An optional branch in the remote repository.
-       *
-       * Constraint: 1 to 512 characters
-       */
-      Branch: v.optional(v.string()),
-      /**
-       * An optional folder in the remote repository.
-       *
-       * Constraint: 1 to 512 characters
-       */
-      Folder: v.optional(v.string()),
-      /**
-       * The last commit ID for a commit in the remote repository.
-       *
-       * Constraint: 1 to 512 characters
-       */
-      LastCommitId: v.optional(v.string()),
-      /** The type of authentication, which can be an authentication token stored in Amazon Web Services Secrets Manager, or a personal access token. */
-      AuthStrategy: v.optional(
-        v.picklist(values["SourceControlDetails.AuthStrategy"]),
+    value: v.pipe(
+      v.any(),
+      v.check(
+        (value) => value?.["AuthToken"] === undefined,
+        "This resource doesn't support AuthToken",
       ),
-      /**
-       * The value of an authorization token.
-       *
-       * Constraint: 1 to 512 characters
-       */
-      AuthToken: v.optional(v.string()),
-    }),
+      v.object({
+        /** The provider for the remote repository. */
+        Provider: v.optional(
+          v.picklist(values["SourceControlDetails.Provider"]),
+        ),
+        /**
+         * The name of the remote repository that contains the job artifacts.
+         *
+         * Constraint: 1 to 512 characters
+         */
+        Repository: v.optional(v.string()),
+        /**
+         * The owner of the remote repository that contains the job artifacts.
+         *
+         * Constraint: 1 to 512 characters
+         */
+        Owner: v.optional(v.string()),
+        /**
+         * An optional branch in the remote repository.
+         *
+         * Constraint: 1 to 512 characters
+         */
+        Branch: v.optional(v.string()),
+        /**
+         * An optional folder in the remote repository.
+         *
+         * Constraint: 1 to 512 characters
+         */
+        Folder: v.optional(v.string()),
+        /**
+         * The last commit ID for a commit in the remote repository.
+         *
+         * Constraint: 1 to 512 characters
+         */
+        LastCommitId: v.optional(v.string()),
+        /** The type of authentication, which can be an authentication token stored in Amazon Web Services Secrets Manager, or a personal access token. */
+        AuthStrategy: v.optional(
+          v.picklist(values["SourceControlDetails.AuthStrategy"]),
+        ),
+      }),
+    ),
   },
   /**
    * This field specifies a day of the week and hour for a maintenance window for streaming jobs.
@@ -437,7 +441,9 @@ const readParams = (output: NonNullable<GetJobOutput>) => ({
   NumberOfWorkers: output.Job?.NumberOfWorkers,
   WorkerType: output.Job?.WorkerType,
   ExecutionClass: output.Job?.ExecutionClass,
-  SourceControlDetails: output.Job?.SourceControlDetails,
+  SourceControlDetails: withoutOutputs(output.Job?.SourceControlDetails, [
+    "AuthToken",
+  ]),
   MaintenanceWindow: output.Job?.MaintenanceWindow,
 });
 

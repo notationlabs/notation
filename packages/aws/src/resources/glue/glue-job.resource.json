@@ -16,5 +16,9 @@
     "SecurityConfiguration": {
       "external": true
     }
-  }
+  },
+  "secrets": {
+    "SourceControlDetails.AuthToken": true
+  },
+  "omitFields": ["SourceControlDetails.AuthToken"]
 }

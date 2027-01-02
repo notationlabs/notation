@@ -4,29 +4,29 @@ AWS Glue finds the structure of data in S3 and other stores, and runs the jobs t
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`GlueDatabase`](#database) | A group of tables in the Data Catalog | **Untested** |
-| [`GluePartition`](#partition) | A part of a table, such as the orders of a day | **Untested** |
-| [`GluePartitionIndex`](#partition-index) | An index that finds partitions faster | **Untested** |
-| [`GlueUserDefinedFunction`](#user-defined-function) | A function that queries can call | **Untested** |
-| [`GlueTableOptimizer`](#table-optimizer) | The cleanup of the files of an Iceberg table | **Untested** |
-| [`GlueColumnStatisticsTaskSettings`](#column-statistics) | When Glue computes statistics of a table | **Untested** |
-| [`GlueCrawler`](#crawler) | A crawler that finds tables and partitions | **Untested** |
-| [`GlueJob`](#job) | A script and the workers that run it | **Untested** |
-| [`GlueTrigger`](#trigger) | What starts a job or a crawler | **Untested** |
-| [`GlueWorkflow`](#workflow) | Triggers, jobs and crawlers that run together | **Untested** |
-| [`GlueBlueprint`](#blueprint) | A template of workflows | **Untested** |
-| [`GlueSecurityConfiguration`](#security-configuration) | How Glue encrypts what jobs and crawlers write | **Untested** |
-| [`GlueUsageProfile`](#usage-profile) | Limits for the jobs and sessions of your users | **Untested** |
-| [`GlueDataQualityRuleset`](#data-quality-ruleset) | Rules that the data of a table must follow | **Untested** |
-| [`GlueDataQualityEvaluationConfig`](#data-quality-evaluation) | When Glue checks the rules | **Untested** |
-| [`GlueCustomEntityType`](#custom-entity-type) | A pattern that detects sensitive data | **Untested** |
-| [`GlueMLTransform`](#ml-transform) | A model that finds matching records | **Untested** |
-| [`GlueGlossary`](#glossary-and-terms) | A list of business terms | **Untested** |
-| [`GlueGlossaryTerm`](#glossary-and-terms) | A term in a glossary | **Untested** |
-| [`GlueIntegrationResourceProperty`](#zero-etl-integration) | The role and network of a zero-ETL integration | **Untested** |
-| [`GlueIntegrationTableProperties`](#zero-etl-integration) | The settings of a table in a zero-ETL integration | **Untested** |
+| Class                                                         | Manages                                           | Status       |
+| :------------------------------------------------------------ | :------------------------------------------------ | :----------- |
+| [`GlueDatabase`](#database)                                   | A group of tables in the Data Catalog             | **Untested** |
+| [`GluePartition`](#partition)                                 | A part of a table, such as the orders of a day    | **Untested** |
+| [`GluePartitionIndex`](#partition-index)                      | An index that finds partitions faster             | **Untested** |
+| [`GlueUserDefinedFunction`](#user-defined-function)           | A function that queries can call                  | **Untested** |
+| [`GlueTableOptimizer`](#table-optimizer)                      | The cleanup of the files of an Iceberg table      | **Untested** |
+| [`GlueColumnStatisticsTaskSettings`](#column-statistics)      | When Glue computes statistics of a table          | **Untested** |
+| [`GlueCrawler`](#crawler)                                     | A crawler that finds tables and partitions        | **Untested** |
+| [`GlueJob`](#job)                                             | A script and the workers that run it              | **Untested** |
+| [`GlueTrigger`](#trigger)                                     | What starts a job or a crawler                    | **Untested** |
+| [`GlueWorkflow`](#workflow)                                   | Triggers, jobs and crawlers that run together     | **Untested** |
+| [`GlueBlueprint`](#blueprint)                                 | A template of workflows                           | **Untested** |
+| [`GlueSecurityConfiguration`](#security-configuration)        | How Glue encrypts what jobs and crawlers write    | **Untested** |
+| [`GlueUsageProfile`](#usage-profile)                          | Limits for the jobs and sessions of your users    | **Untested** |
+| [`GlueDataQualityRuleset`](#data-quality-ruleset)             | Rules that the data of a table must follow        | **Untested** |
+| [`GlueDataQualityEvaluationConfig`](#data-quality-evaluation) | When Glue checks the rules                        | **Untested** |
+| [`GlueCustomEntityType`](#custom-entity-type)                 | A pattern that detects sensitive data             | **Untested** |
+| [`GlueMLTransform`](#ml-transform)                            | A model that finds matching records               | **Untested** |
+| [`GlueGlossary`](#glossary-and-terms)                         | A list of business terms                          | **Untested** |
+| [`GlueGlossaryTerm`](#glossary-and-terms)                     | A term in a glossary                              | **Untested** |
+| [`GlueIntegrationResourceProperty`](#zero-etl-integration)    | The role and network of a zero-ETL integration    | **Untested** |
+| [`GlueIntegrationTableProperties`](#zero-etl-integration)     | The settings of a table in a zero-ETL integration | **Untested** |
 
 AWS Glue is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -153,10 +153,10 @@ A delete removes the function from the catalog. The JAR file stays in S3.
 
 A table optimizer works on the files of an Apache Iceberg table in the background. Each has one of three types:
 
-| `Type` | Effect | Settings |
-| :--- | :--- | :--- |
-| `"compaction"` | Joins small files into larger ones | `compactionConfiguration` |
-| `"retention"` | **Deletes old snapshots** of the table | `retentionConfiguration` |
+| `Type`                   | Effect                                       | Settings                          |
+| :----------------------- | :------------------------------------------- | :-------------------------------- |
+| `"compaction"`           | Joins small files into larger ones           | `compactionConfiguration`         |
+| `"retention"`            | **Deletes old snapshots** of the table       | `retentionConfiguration`          |
 | `"orphan_file_deletion"` | **Deletes files** that the table doesn't use | `orphanFileDeletionConfiguration` |
 
 ```ts [infra/lake.ts]
@@ -171,7 +171,9 @@ export const compaction = new GlueTableOptimizer("glue:orders:compaction", {
     Configuration: {
       roleArn: "arn:aws:iam::123456789012:role/glue-optimizer",
       enabled: true,
-      compactionConfiguration: { icebergConfiguration: { strategy: "binpack" } },
+      compactionConfiguration: {
+        icebergConfiguration: { strategy: "binpack" },
+      },
     },
   },
 });
@@ -272,6 +274,8 @@ Deploy doesn't upload the script or run the job.
 
 `AllocatedCapacity` is deprecated, so use `WorkerType` and `NumberOfWorkers`. Set `MaxCapacity` instead of them only for Python shell jobs and Glue 1.0 or earlier.
 
+`SourceControlDetails` doesn't take an `AuthToken`, because deploy would show it. Set the token outside Notation.
+
 ## Trigger
 
 A trigger starts jobs and crawlers. This runs the job after each successful crawl:
@@ -300,12 +304,12 @@ export const afterCrawl = new GlueTrigger("glue:after-crawl", {
 
 `Type` can't change, and decides which other settings you need:
 
-| `Type` | Starts | Settings |
-| :--- | :--- | :--- |
-| `"SCHEDULED"` | At fixed times | `Schedule` |
-| `"CONDITIONAL"` | When other jobs or crawlers end | `Predicate` |
-| `"EVENT"` | After events from EventBridge | `EventBatchingCondition`, which is optional |
-| `"ON_DEMAND"` | When you start it | None |
+| `Type`          | Starts                          | Settings                                    |
+| :-------------- | :------------------------------ | :------------------------------------------ |
+| `"SCHEDULED"`   | At fixed times                  | `Schedule`                                  |
+| `"CONDITIONAL"` | When other jobs or crawlers end | `Predicate`                                 |
+| `"EVENT"`       | After events from EventBridge   | `EventBatchingCondition`, which is optional |
+| `"ON_DEMAND"`   | When you start it               | None                                        |
 
 **Set `StartOnCreation: true` for a scheduled or conditional trigger.** Without it, the trigger isn't active. Deploy can't activate it later, so you would do that in AWS. `StartOnCreation` can't change after the create, and isn't allowed for `"ON_DEMAND"`.
 
@@ -554,11 +558,11 @@ For a target, use the ARN of the database with `TargetProcessingProperties` and 
 
 Deploy needs the permissions of `glue` to create, get, update and delete each resource that you declare, such as `glue:CreateJob`, `glue:GetJob`, `glue:UpdateJob` and `glue:DeleteJob`. The names follow the API, so those of a partition index are `glue:CreatePartitionIndex`, `glue:GetPartitionIndexes` and `glue:DeletePartitionIndex`. These are the additions:
 
-| Resource | Permissions |
-| :--- | :--- |
-| Job, crawler, ML transform, table optimizer, column statistics, data quality evaluation, integration resource property | `iam:PassRole` for the role |
-| Job | `glue:GetUsageProfile` if you use a usage profile |
-| Table optimizer with `vpcConfiguration`, database with `FederatedDatabase` | `glue:PassConnection` |
-| Resources in the Data Catalog, such as a database or partition | The permissions also apply to the catalog, the database and the table that contain the resource |
+| Resource                                                                                                               | Permissions                                                                                     |
+| :--------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| Job, crawler, ML transform, table optimizer, column statistics, data quality evaluation, integration resource property | `iam:PassRole` for the role                                                                     |
+| Job                                                                                                                    | `glue:GetUsageProfile` if you use a usage profile                                               |
+| Table optimizer with `vpcConfiguration`, database with `FederatedDatabase`                                             | `glue:PassConnection`                                                                           |
+| Resources in the Data Catalog, such as a database or partition                                                         | The permissions also apply to the catalog, the database and the table that contain the resource |
 
 If Lake Formation manages your catalog, the role that deploys also needs its permissions there.
