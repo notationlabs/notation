@@ -1,17 +1,23 @@
 # AWS RDS
 
-RDS runs relational databases, including Aurora clusters. Notation manages resources that surround a database, such as subnet groups, proxies and endpoints. It has no resource for a DB instance or a DB cluster yet, so create the database with another tool and pass its identifier or ARN.
+RDS runs relational databases, including Aurora clusters. Notation manages the databases and what surrounds them, such as subnet groups, parameter groups, proxies and endpoints.
 
-| Class                                             | Manages                                                       | Status       |
-| :------------------------------------------------ | :------------------------------------------------------------ | :----------- |
-| [`RDSDBSubnetGroup`](#subnet-group)               | The subnets that a database can be placed in                  |              |
-| [`RDSDBProxy`](#proxy)                            | A pool of connections between your application and a database | **Untested** |
-| [`RDSDBProxyEndpoint`](#proxy-endpoint)           | Another address of a proxy, for reads or for another VPC      | **Untested** |
-| [`RDSDBClusterEndpoint`](#cluster-endpoint)       | An address for some of the instances of an Aurora cluster     | **Untested** |
-| [`RDSDBShardGroup`](#shard-group)                 | The compute of an Aurora PostgreSQL Limitless Database        | **Untested** |
-| [`RDSGlobalCluster`](#global-database)            | An Aurora database with clusters in several Regions           | **Untested** |
-| [`RDSBlueGreenDeployment`](#bluegreen-deployment) | A staging copy of a database that can take over from it       | **Untested** |
-| [`RDSEventSubscription`](#event-subscription)     | Messages to an SNS topic about events of your databases       | **Untested** |
+| Class                                             | Manages                                                             | Status       |
+| :------------------------------------------------ | :------------------------------------------------------------------ | :----------- |
+| [`RDSDBInstance`](#db-instance)                   | A MySQL or PostgreSQL database, or an instance of an Aurora cluster | **Untested** |
+| [`RDSDBCluster`](#db-cluster)                     | An Aurora cluster or a Multi-AZ cluster                             | **Untested** |
+| [`RDSDBSubnetGroup`](#subnet-group)               | The subnets that a database can be placed in                        |              |
+| [`RDSDBParameterGroup`](#parameter-groups)        | The engine's settings for DB instances                              |              |
+| [`RDSDBClusterParameterGroup`](#parameter-groups) | The engine's settings for a whole cluster                           |              |
+| [`RDSOptionGroup`](#option-group)                 | Optional features of the engine, such as audit logs                 |              |
+| [`RDSDBProxy`](#proxy)                            | A pool of connections between your application and a database       | **Untested** |
+| [`RDSDBProxyEndpoint`](#proxy-endpoint)           | Another address of a proxy, for reads or for another VPC            | **Untested** |
+| [`RDSDBClusterEndpoint`](#cluster-endpoint)       | An address for some of the instances of an Aurora cluster           | **Untested** |
+| [`RDSDBShardGroup`](#shard-group)                 | The compute of an Aurora PostgreSQL Limitless Database              | **Untested** |
+| [`RDSGlobalCluster`](#global-database)            | An Aurora database with clusters in several Regions                 | **Untested** |
+| [`RDSBlueGreenDeployment`](#bluegreen-deployment) | A staging copy of a database that can take over from it             | **Untested** |
+| [`RDSBranch`](#branch)                            | A temporary copy of an Aurora PostgreSQL cluster                    | **Untested** |
+| [`RDSEventSubscription`](#event-subscription)     | Messages to an SNS topic about events of your databases             | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** No test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update them in place or destroy them.
 
@@ -25,13 +31,189 @@ Import the classes from the path of the service, `@notation/aws/resources/rds`.
 
 ## Changes and deletes
 
-The tables below call a parameter **fixed** if it can't change after the resource is created. Deploy refuses such a change, and can't see one that was made outside your code. The name of each resource is fixed too, except that a new name [replaces a subnet group](#subnet-group).
+The tables below call a parameter **fixed** if it can't change after the resource is created. Deploy refuses such a change, and can't see one that was made outside your code. The name of each resource is fixed too, except that a new name replaces a [subnet group](#subnet-group), a [parameter group](#parameter-groups) or an [option group](#option-group).
 
-Deploy fails if the name already exists, and never takes over a resource that it didn't create. It waits until a new proxy, endpoint, shard group, global database or blue/green deployment is available. It also waits until a deleted one is gone, except for a global database.
+Deploy fails if the name already exists, and never takes over a resource that it didn't create. It waits until a new database, proxy, endpoint, shard group, global database, blue/green deployment or branch is available. It also waits until a deleted one is gone, except for a global database.
 
 All of these resources except the blue/green deployment take `Tags`, an object with a value for each key. You can change the tags in place.
 
-**AWS can return a list in another order than your code**, such as the security groups of a proxy. Every deploy then shows a change. If this happens, write the list in the order that AWS returned.
+**AWS can return a list in another order than your code**, such as the security groups of a proxy. The order doesn't matter for databases, parameter groups and option groups. For the other resources, every deploy then shows a change. If this happens, write the list in the order that AWS returned.
+
+## DB instance
+
+This is a PostgreSQL database with a standby in another Availability Zone. RDS makes its password and keeps it in Secrets Manager:
+
+```ts [infra/database.ts]
+import { RDSDBInstance } from "@notation/aws/resources/rds";
+
+export const database = new RDSDBInstance("database", {
+  config: {
+    DBInstanceIdentifier: "shop",
+    DBInstanceClass: "db.t4g.medium",
+    Engine: "postgres",
+    EngineVersion: "17",
+    AllocatedStorage: 50,
+    StorageType: "gp3",
+    StorageEncrypted: true,
+    MultiAZ: true,
+    DBName: "shop",
+    MasterUsername: "shop",
+    ManageMasterUserPassword: true,
+    DBSubnetGroupName: "shop-database",
+    VpcSecurityGroupIds: ["sg-0123456789abcdef0"],
+    BackupRetentionPeriod: 7,
+    DeletionProtection: true,
+    FinalDBSnapshotIdentifier: "shop-final",
+  },
+});
+```
+
+Other resources can use `database.outputRef("Endpoint")`, an object with the `Address` and the `Port`, and `database.outputRef("MasterUserSecretArn")`. There are also `DBInstanceArn` and `DbiResourceId`.
+
+**A database can cost a lot, also while nobody uses it.** A stopped one is still billed for its storage, and RDS starts it again after seven days.
+
+### Master password
+
+Choose one of two ways to set the password. Neither puts it in the state, a plan or an error:
+
+- **`ManageMasterUserPassword: true`** lets RDS make the password, keep it in Secrets Manager and change it every seven days. `MasterUserSecretKmsKeyId` chooses the KMS key of the secret, and can't change afterwards.
+- **`MasterUserPassword`** takes a credential of a [credential source](../../core/secrets.md#external-sources). Deploy refuses a plain string, because it would end up in the state:
+
+  ```ts [infra/database.ts]
+  import { sources } from "@notation/std/resources";
+
+  const password = new sources.Env("database-password", {
+    config: { key: "DATABASE_PASSWORD", version: "1" },
+  });
+
+  // In the config of the database
+  MasterUserPassword: password.credentials.value,
+  ```
+
+You can switch between the two. To switch back to `MasterUserPassword`, RDS needs a new password. RDS never returns the password, so deploy can't see that someone changed it.
+
+### Delete a database
+
+Deploy asks before it deletes a database, and its config must say what happens to the data:
+
+| Parameter                   | Description                                                                                                             |
+| :-------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
+| `DeletionProtection`        | Required. With `true`, neither deploy nor destroy can delete the database                                               |
+| `FinalDBSnapshotIdentifier` | The name of the snapshot that RDS takes first. AWS bills it until you delete it                                         |
+| `SkipFinalSnapshot`         | `true` to lose the data. Set either this or `FinalDBSnapshotIdentifier`                                                 |
+| `DeleteAutomatedBackups`    | Whether the automated backups go too. RDS deletes them by default. `false` keeps them until their retention period ends |
+
+To delete a database, set `DeletionProtection` to `false` and deploy. Then remove the database from your code and deploy again, or run `notation destroy`.
+
+**RDS deletes nothing if a snapshot already has the name.** Set `FinalDBSnapshotIdentifier` to a new name, deploy, and delete the database again. This can happen when you create a database again under its old name.
+
+**Notation never changes or deletes a database that it didn't create**, also if someone deleted yours and created another one with the same name. Deploy and destroy then fail if they would change or delete it.
+
+If a database failed, for example because it has no network, deploy can't change it, and RDS can't take the final snapshot. If nobody needs its data, delete it in RDS without a snapshot.
+
+### Change a database
+
+| Parameter                                                                                                                               | Description                                                                                                                                           |
+| :-------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DBInstanceClass`                                                                                                                       | Required. Such as `"db.t4g.medium"`                                                                                                                   |
+| `Engine`                                                                                                                                | Required, fixed. `"postgres"`, `"mysql"`, `"aurora-postgresql"` or `"aurora-mysql"`                                                                   |
+| `EngineVersion`                                                                                                                         | Such as `"17"` or `"17.2"`. A later minor version in RDS counts as equal, because RDS can't go back                                                   |
+| `AllowMajorVersionUpgrade`                                                                                                              | Must be `true` when `EngineVersion` changes to another major version                                                                                  |
+| `MasterUsername`, `DBName`                                                                                                              | Fixed. The user is required                                                                                                                           |
+| `AllocatedStorage`                                                                                                                      | Required. The storage in GiB. It can only grow. More storage in RDS counts as equal                                                                   |
+| `MaxAllocatedStorage`                                                                                                                   | Lets RDS grow the storage up to this size. The value of `AllocatedStorage` turns this off                                                             |
+| `StorageType`, `Iops`, `StorageThroughput`                                                                                              | `"gp3"`, `"gp2"`, `"io1"` or `"io2"`, and its speed                                                                                                   |
+| `StorageEncrypted`, `KmsKeyId`                                                                                                          | Fixed. The KMS key needs `StorageEncrypted: true`                                                                                                     |
+| `DBSubnetGroupName`, `VpcSecurityGroupIds`, `Port`, `NetworkType`                                                                       | The network. Another subnet group can move the database to another VPC, which interrupts it                                                           |
+| `PubliclyAccessible`                                                                                                                    | Defaults to `false`. AWS's own default can be `true`, so deploy always sends this                                                                     |
+| `MultiAZ`, `AvailabilityZone`                                                                                                           | Whether there is a standby in another zone. The zone is fixed                                                                                         |
+| `DBParameterGroupName`, `OptionGroupName`                                                                                               | The [parameter group](#parameter-groups) and the [option group](#option-group)                                                                        |
+| `BackupRetentionPeriod`                                                                                                                 | Days, up to `35`. `0` turns the automated backups off and deletes them, so deploy only changes it to `0` together with `DeleteAutomatedBackups: true` |
+| `PreferredBackupWindow`, `PreferredMaintenanceWindow`                                                                                   | In UTC, such as `"03:00-04:00"` and `"sun:04:30-sun:05:30"`                                                                                           |
+| `AutoMinorVersionUpgrade`, `EngineLifecycleSupport`, `CACertificateIdentifier`, `CopyTagsToSnapshot`, `EnableIAMDatabaseAuthentication` | As in the RDS API                                                                                                                                     |
+| `MonitoringInterval`, `MonitoringRoleArn`                                                                                               | Enhanced Monitoring. An interval above `0` needs the role                                                                                             |
+| `DatabaseInsightsMode`, `EnablePerformanceInsights`, `PerformanceInsightsKMSKeyId`, `PerformanceInsightsRetentionPeriod`                | Performance data. The key must be an ARN                                                                                                              |
+| `EnableCloudwatchLogsExports`                                                                                                           | The logs to send to CloudWatch, such as `["postgresql"]`                                                                                              |
+| `ApplyImmediately`                                                                                                                      | Defaults to `true`. With `false`, a change that needs the maintenance window waits for it, and deploy doesn't                                         |
+
+**A change starts at once by default, and can restart the database.** RDS then also starts every other change that waits for the maintenance window. Set `ApplyImmediately` to `false` to wait for the window. Some changes, such as a new port, still start at once.
+
+RDS doesn't show that some changes wait for the window. With `ApplyImmediately: false`, deploy refuses them before it changes the database:
+
+- **A DB instance:** `NetworkType`, and `VpcSecurityGroupIds` together with a new `DBSubnetGroupName`
+- **A DB cluster:** `DBSubnetGroupName`, `NetworkType`, `DBClusterInstanceClass`, `EngineLifecycleSupport`, `AutoMinorVersionUpgrade`, `BacktrackWindow`, monitoring and performance data
+
+To make such a change, set `ApplyImmediately` to `true` and deploy when an interruption is acceptable.
+
+Deploy waits until RDS shows the change. If RDS cancels an upgrade, deploy fails and tells you to check the events of the database.
+
+Deploy refuses a change that would replace the database, such as another name or engine, and never makes the storage smaller. If your code no longer sets a parameter, deploy fails too, because AWS doesn't say how to return it to its default. Set the value that you want instead.
+
+Deploy can't see that someone changed a fixed parameter. It fails if RDS reports that the database itself failed, for example because it can't reach its KMS key.
+
+## DB cluster
+
+An Aurora cluster holds the data, and its instances answer the queries. Declare the cluster first, and then at least one instance in it:
+
+```ts [infra/database.ts]
+import { RDSDBCluster, RDSDBInstance } from "@notation/aws/resources/rds";
+
+const cluster = new RDSDBCluster("cluster", {
+  config: {
+    DBClusterIdentifier: "shop",
+    Engine: "aurora-postgresql",
+    EngineVersion: "17.4",
+    DatabaseName: "shop",
+    MasterUsername: "shop",
+    ManageMasterUserPassword: true,
+    StorageEncrypted: true,
+    DBSubnetGroupName: "shop-database",
+    VpcSecurityGroupIds: ["sg-0123456789abcdef0"],
+    ServerlessV2ScalingConfiguration: { MinCapacity: 0.5, MaxCapacity: 8 },
+    DeletionProtection: true,
+    FinalDBSnapshotIdentifier: "shop-final",
+  },
+});
+
+export const writer = new RDSDBInstance("writer", {
+  config: {
+    DBInstanceIdentifier: "shop-1",
+    DBClusterIdentifier: cluster.outputRef("DBClusterIdentifier"),
+    DBInstanceClass: "db.serverless",
+    Engine: "aurora-postgresql",
+  },
+});
+```
+
+`Endpoint` is the address of the writer, and `ReaderEndpoint` spreads connections over the readers. The other outputs are `DBClusterArn`, `DbClusterResourceId` and `MasterUserSecretArn`.
+
+The [password](#master-password), the [delete](#delete-a-database) and the [changes](#change-a-database) work as for a DB instance. The cluster decides most settings of its instances. An instance takes only its class, zone, parameter group, maintenance window, `PromotionTier`, `PubliclyAccessible`, `AutoMinorVersionUpgrade`, monitoring and certificate, and deploy refuses the rest. `DBSubnetGroupName` of an instance must be the one of the cluster.
+
+**Destroying an instance keeps the data, and destroying the cluster deletes it.** Deploy refuses to delete a cluster that still has instances, also those that Aurora Auto Scaling added, or that is part of a global database.
+
+With the engine `"postgres"` or `"mysql"` you get a Multi-AZ cluster, whose three instances RDS makes itself. It needs `DBClusterInstanceClass`, `AllocatedStorage`, `StorageType` and `Iops`, and its name can have 52 characters.
+
+These parameters are only for clusters:
+
+| Parameter                                               | Description                                                                                                   |
+| :------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------ |
+| `DatabaseName`, `CharacterSetName`, `AvailabilityZones` | Fixed                                                                                                         |
+| `DBClusterParameterGroupName`                           | The [cluster parameter group](#parameter-groups)                                                              |
+| `DBInstanceParameterGroupName`                          | The group that the instances get with a new major version                                                     |
+| `ServerlessV2ScalingConfiguration`                      | The capacity of `db.serverless` instances. `SecondsUntilAutoPause` needs a `MinCapacity` of `0`               |
+| `StorageType`                                           | `"aurora"` or `"aurora-iopt1"` for Aurora                                                                     |
+| `EnableHttpEndpoint`                                    | Whether the RDS Data API can reach an Aurora cluster                                                          |
+| `BacktrackWindow`                                       | Seconds that Aurora MySQL can go back. Set it when you create the cluster, because RDS can't turn it on later |
+
+### What databases leave out
+
+Use another tool for these, and don't declare such a database in Notation:
+
+- Engines other than MySQL and PostgreSQL, RDS Custom and Aurora Serverless v1
+- Read replicas, restores from a backup, and clusters in a global database or with write forwarding
+- IAM roles of a database, such as for imports from S3, and Active Directory domains
+- CPU options, extra storage volumes, dedicated log volumes, capacity reservations and express configuration
+- Renames, and to stop, start, reboot, fail over or rotate the password
 
 ## Subnet group
 
@@ -61,6 +243,82 @@ export const subnets = new RDSDBSubnetGroup("subnets", {
 Deploy can change the description, the subnets and the tags in place. The order of the subnets doesn't matter.
 
 **A new name replaces the group.** Deploy deletes the old group before it creates the new one. AWS refuses to delete a group while a database uses it, so move the database to another group first. A subnet group is free and holds no data.
+
+## Parameter groups
+
+A parameter group holds settings of the engine, such as the memory for a query. `RDSDBParameterGroup` is for DB instances, and `RDSDBClusterParameterGroup` for the whole of an Aurora or Multi-AZ cluster. On Aurora, a value in an instance's group wins over the cluster's group.
+
+```ts [infra/database.ts]
+import { RDSDBParameterGroup } from "@notation/aws/resources/rds";
+
+export const settings = new RDSDBParameterGroup("settings", {
+  config: {
+    DBParameterGroupName: "shop-17",
+    DBParameterGroupFamily: "postgres17",
+    Description: "Settings of the shop",
+    Parameters: [
+      { ParameterName: "work_mem", ParameterValue: "8192" },
+      { ParameterName: "max_connections", ParameterValue: "200" },
+    ],
+  },
+});
+```
+
+| Parameter                                               | Description                                                                                                              |
+| :------------------------------------------------------ | :----------------------------------------------------------------------------------------------------------------------- |
+| `DBParameterGroupName` or `DBClusterParameterGroupName` | Required. Up to 255 lowercase letters, digits and single hyphens, starting with a letter                                 |
+| `DBParameterGroupFamily`                                | Required. The engine and its major version, such as `"postgres17"` or `"aurora-postgresql17"`                            |
+| `Description`                                           | Required                                                                                                                 |
+| `Parameters`                                            | The settings that differ from the engine's defaults. Each has a `ParameterName`, a `ParameterValue` and an `ApplyMethod` |
+
+**Deploy manages every parameter of the group.** It resets a parameter that isn't in your code, also one that someone else set. Write a value as RDS returns it, or every deploy shows a change.
+
+**A change reaches every database that uses the group.** A dynamic parameter changes at once. A static one, such as `max_connections`, changes when you reboot the instances, because deploy never does. Set `ApplyMethod` to `"pending-reboot"` to keep a dynamic parameter for the next reboot too.
+
+Another family or description needs a new group, so change the name as well. Deploy creates the new group, moves the databases in your code to it, and then deletes the old one. RDS keeps a group that a database still uses.
+
+AWS says to wait five minutes after you create or change a group, before you create the first database with it. Otherwise the database can start with other values. Deploy doesn't wait, so deploy the group first.
+
+The values are visible in the state and in plans, so don't put a secret in them.
+
+## Option group
+
+An option group turns on features that some engines have, such as the audit log of MySQL. Aurora and PostgreSQL don't use option groups:
+
+```ts [infra/database.ts]
+import { RDSOptionGroup } from "@notation/aws/resources/rds";
+
+export const options = new RDSOptionGroup("options", {
+  config: {
+    OptionGroupName: "shop-mysql-80",
+    EngineName: "mysql",
+    MajorEngineVersion: "8.0",
+    OptionGroupDescription: "Audit log of the shop",
+    Options: [
+      {
+        OptionName: "MARIADB_AUDIT_PLUGIN",
+        OptionSettings: [{ Name: "SERVER_AUDIT_EVENTS", Value: "CONNECT" }],
+      },
+    ],
+  },
+});
+```
+
+| Parameter                          | Description                                                                                                                                   |
+| :--------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OptionGroupName`                  | Required. Up to 255 lowercase letters, digits and single hyphens, starting with a letter                                                      |
+| `EngineName`, `MajorEngineVersion` | Required. Such as `"mysql"` and `"8.0"`                                                                                                       |
+| `OptionGroupDescription`           | Required                                                                                                                                      |
+| `Options`                          | The options that are on. Each has an `OptionName`, and can have a `Port`, `OptionVersion`, `OptionSettings` and `VpcSecurityGroupMemberships` |
+| `ApplyImmediately`                 | Whether the databases get a change at once. Defaults to `true`. An option with a port needs `true`                                            |
+
+**Deploy manages every option of the group.** It removes an option that isn't in your code, and gives a setting that isn't there its default.
+
+**A change reaches every database that uses the group.** Some changes restart them, such as to remove the audit plugin.
+
+Another engine, version or description needs a new group, so change the name as well. RDS keeps a group that a database or a snapshot still uses. Automated snapshots count too, so an old group can stay until they expire.
+
+**Notation refuses a setting that holds a secret**, such as `AGENT_REGISTRATION_PASSWORD` of Oracle's `OEM_AGENT`, because its value would end up in the state. Manage an option group with such a setting with another tool.
 
 ## Proxy
 
@@ -138,7 +396,7 @@ AWS bills each endpoint. A proxy can have 20 of them.
 
 ## Cluster endpoint
 
-An Aurora cluster has an address for its writer and another for its readers. A custom endpoint is a further address for the instances that you choose:
+An [Aurora cluster](#db-cluster) has an address for its writer and another for its readers. A custom endpoint is a further address for the instances that you choose:
 
 ```ts [infra/database.ts]
 import { RDSDBClusterEndpoint } from "@notation/aws/resources/rds";
@@ -262,6 +520,37 @@ All parameters are fixed. Deploy only checks that the deployment still exists, a
 
 **Destroying the deployment deletes neither the production database nor the copy.** AWS bills the copy until you delete it yourself. After a switch, the old production database stays too, and is billed as well. The old cluster of an Aurora database is read-only until you destroy the deployment, and can accept writes afterwards.
 
+## Branch
+
+A branch is a copy of an Aurora cluster that has its own endpoint, for example to try a migration. Branches are in preview for Aurora PostgreSQL 17 and later, in `us-east-2`, `eu-central-1` and `ap-south-1`:
+
+```ts [infra/database.ts]
+import { RDSBranch } from "@notation/aws/resources/rds";
+
+export const migration = new RDSBranch("migration", {
+  config: {
+    DBClusterIdentifier: "shop",
+    BranchName: "try-migration",
+    TtlSeconds: 604800, // <- 7 days
+    ScalingConfiguration: { MaxCapacity: 4, SecondsUntilAutoPause: 300 },
+  },
+});
+```
+
+**A branch expires, and AWS then deletes it with its data.** If the class is still in your code, the next deploy creates a new copy of the cluster.
+
+| Parameter              | Description                                                                                                                                                         |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DBClusterIdentifier`  | Required, fixed. The cluster to copy                                                                                                                                |
+| `BranchName`           | Required, fixed. 1 to 63 letters, digits and hyphens, starting with a letter                                                                                        |
+| `SourceBranchName`     | Fixed. Another branch to copy instead of the cluster. It can't be a copy of a branch itself. Leave out `TtlSeconds`, because the new branch expires with its source |
+| `TtlSeconds`           | Fixed. How long the branch lives, from `3600` to `7776000`. Defaults to `86400`, which is a day                                                                     |
+| `ScalingConfiguration` | Fixed. `MaxCapacity` is up to 64 Aurora capacity units. `SecondsUntilAutoPause` is how long an idle branch waits before it pauses                                   |
+
+The outputs are `BranchArn`, `Endpoint`, `Port` and `BranchExpiryTime`.
+
+**Destroying a branch deletes its database.** The cluster stays as it is. Delete the branches that were made from a branch first.
+
 ## Event subscription
 
 This sends a message to an SNS topic when a database fails or fails over:
@@ -295,16 +584,29 @@ RDS can send events late, in another order or not at all, so don't rely on them 
 
 Deploy needs these permissions of `rds`, and `ListTagsForResource`, `AddTagsToResource` and `RemoveTagsFromResource` for the tags:
 
-| Class                    | Permissions                                                                                                      |
-| :----------------------- | :--------------------------------------------------------------------------------------------------------------- |
-| `RDSDBSubnetGroup`       | `CreateDBSubnetGroup`, `DescribeDBSubnetGroups`, `ModifyDBSubnetGroup`, `DeleteDBSubnetGroup`                    |
-| `RDSDBProxy`             | `CreateDBProxy`, `DescribeDBProxies`, `ModifyDBProxy`, `DeleteDBProxy`, and `iam:PassRole` for `RoleArn`         |
-| `RDSDBProxyEndpoint`     | `CreateDBProxyEndpoint`, `DescribeDBProxyEndpoints`, `ModifyDBProxyEndpoint`, `DeleteDBProxyEndpoint`            |
-| `RDSDBClusterEndpoint`   | `CreateDBClusterEndpoint`, `DescribeDBClusterEndpoints`, `ModifyDBClusterEndpoint`, `DeleteDBClusterEndpoint`    |
-| `RDSDBShardGroup`        | `CreateDBShardGroup`, `DescribeDBShardGroups`, `ModifyDBShardGroup`, `DeleteDBShardGroup`                        |
-| `RDSGlobalCluster`       | `CreateGlobalCluster`, `DescribeGlobalClusters`, `ModifyGlobalCluster`, `DeleteGlobalCluster`                    |
-| `RDSBlueGreenDeployment` | `CreateBlueGreenDeployment`, `DescribeBlueGreenDeployments`, `DeleteBlueGreenDeployment`, and those listed below |
-| `RDSEventSubscription`   | `CreateEventSubscription`, `DescribeEventSubscriptions`, `ModifyEventSubscription`, `DeleteEventSubscription`    |
+| Class                        | Permissions                                                                                                                                                                                          |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RDSDBInstance`              | `CreateDBInstance`, `DescribeDBInstances`, `ModifyDBInstance`, `DeleteDBInstance`, `CreateDBSnapshot`, and those listed below                                                                        |
+| `RDSDBCluster`               | `CreateDBCluster`, `DescribeDBClusters`, `ModifyDBCluster`, `DeleteDBCluster`, `CreateDBClusterSnapshot`, `EnableHttpEndpoint`, `DisableHttpEndpoint`, and those listed below                        |
+| `RDSDBParameterGroup`        | `CreateDBParameterGroup`, `DescribeDBParameterGroups`, `DescribeDBParameters`, `ModifyDBParameterGroup`, `ResetDBParameterGroup`, `DeleteDBParameterGroup`                                           |
+| `RDSDBClusterParameterGroup` | `CreateDBClusterParameterGroup`, `DescribeDBClusterParameterGroups`, `DescribeDBClusterParameters`, `ModifyDBClusterParameterGroup`, `ResetDBClusterParameterGroup`, `DeleteDBClusterParameterGroup` |
+| `RDSOptionGroup`             | `CreateOptionGroup`, `DescribeOptionGroups`, `ModifyOptionGroup`, `DeleteOptionGroup`                                                                                                                |
+| `RDSDBSubnetGroup`           | `CreateDBSubnetGroup`, `DescribeDBSubnetGroups`, `ModifyDBSubnetGroup`, `DeleteDBSubnetGroup`                                                                                                        |
+| `RDSDBProxy`                 | `CreateDBProxy`, `DescribeDBProxies`, `ModifyDBProxy`, `DeleteDBProxy`, and `iam:PassRole` for `RoleArn`                                                                                             |
+| `RDSDBProxyEndpoint`         | `CreateDBProxyEndpoint`, `DescribeDBProxyEndpoints`, `ModifyDBProxyEndpoint`, `DeleteDBProxyEndpoint`                                                                                                |
+| `RDSDBClusterEndpoint`       | `CreateDBClusterEndpoint`, `DescribeDBClusterEndpoints`, `ModifyDBClusterEndpoint`, `DeleteDBClusterEndpoint`                                                                                        |
+| `RDSDBShardGroup`            | `CreateDBShardGroup`, `DescribeDBShardGroups`, `ModifyDBShardGroup`, `DeleteDBShardGroup`                                                                                                            |
+| `RDSGlobalCluster`           | `CreateGlobalCluster`, `DescribeGlobalClusters`, `ModifyGlobalCluster`, `DeleteGlobalCluster`                                                                                                        |
+| `RDSBlueGreenDeployment`     | `CreateBlueGreenDeployment`, `DescribeBlueGreenDeployments`, `DeleteBlueGreenDeployment`, and those listed below                                                                                     |
+| `RDSBranch`                  | `CreateBranch`, `DescribeBranches`, `DeleteBranch`                                                                                                                                                   |
+| `RDSEventSubscription`       | `CreateEventSubscription`, `DescribeEventSubscriptions`, `ModifyEventSubscription`, `DeleteEventSubscription`                                                                                        |
+
+A database needs more permissions for some of its settings:
+
+- **`ManageMasterUserPassword`** needs `kms:DescribeKey`, `secretsmanager:CreateSecret` and `secretsmanager:TagResource`. Your own KMS key also needs `kms:Decrypt`, `kms:GenerateDataKey` and `kms:CreateGrant`.
+- **`KmsKeyId`** needs `kms:CreateGrant` and `kms:DescribeKey`.
+- **`MonitoringRoleArn`** needs `iam:PassRole`.
+- **The first database of an account** needs `iam:CreateServiceLinkedRole`.
 
 AWS creates and deletes databases for a blue/green deployment with your permissions:
 

@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/vpc-lattice/domain-verification",
+  "level": "untested",
+  "deletes": "verified status",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry needs the same clientToken to avoid repeating the action. The resource never reuses a token, so each successful StartDomainVerification makes a new domain verification with an ID from AWS. The documented answer for a conflict is ConflictException.",
+  "outputs": ["arn", "status", "txtMethodConfig"]
+}

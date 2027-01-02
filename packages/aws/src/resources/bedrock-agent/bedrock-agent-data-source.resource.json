@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/bedrock-agent/data-source",
+  "level": "untested",
+  "deletes": "data source, and its embeddings unless DataDeletionPolicy is RETAIN",
+  "newKeyEvidence": "The blueprint says that AWS assigns dataSourceId, and that the client token identifies retries of the same request. The resource never repeats a token, and the blueprint lists ConflictException with status 409 for CreateDataSource as a refusal.",
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "knowledgeBaseId": {
+      "external": true
+    },
+    "dataSourceConfiguration": {
+      "external": true
+    },
+    "serverSideEncryptionConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes ServerSideEncryptionConfiguration. Set the value that you want instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "dataDeletionPolicy": {
+      "rejectClear": "AWS doesn't document how an update removes DataDeletionPolicy. Set the value that you want instead."
+    },
+    "vectorIngestionConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes VectorIngestionConfiguration. Set the value that you want instead."
+    }
+  },
+  "omitFields": [
+    "dataSourceConfiguration.managedKnowledgeBaseConnectorConfiguration",
+    "vectorIngestionConfiguration.chunkingConfiguration"
+  ]
+}

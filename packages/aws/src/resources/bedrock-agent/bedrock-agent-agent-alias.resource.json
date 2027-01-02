@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/bedrock-agent/agent-alias",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns agentAliasId, and that the client token identifies retries of the same request. The resource never repeats a token, and the blueprint lists ConflictException with status 409 for CreateAgentAlias as a refusal.",
+  "omitRequests": ["clientToken", "aliasInvocationState"],
+  "tags": {
+    "resource": "agentAliasArn"
+  },
+  "fields": {
+    "agentId": {
+      "external": true
+    },
+    "routingConfiguration": {
+      "external": true,
+      "required": true
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    }
+  }
+}
