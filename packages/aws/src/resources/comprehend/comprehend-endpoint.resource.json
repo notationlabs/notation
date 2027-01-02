@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/comprehend/endpoint",
+  "level": "untested",
+  "omitRequests": [
+    "ClientRequestToken",
+    "DesiredModelArn",
+    "DesiredDataAccessRoleArn"
+  ],
+  "newKeyEvidence": "CreateEndpoint fails with ResourceInUseException if the endpoint name is already in use. The resource sends no ClientRequestToken, so a request can't repeat an earlier one.",
+  "deletes": false,
+  "fields": {
+    "ModelArn": {
+      "rejectReplace": "Deploy can't change the model of an endpoint. Declare an endpoint with another ID and name instead."
+    },
+    "DataAccessRoleArn": {
+      "external": true,
+      "rejectReplace": "Deploy can't change the role of an endpoint. Declare an endpoint with another ID and name instead."
+    },
+    "FlywheelArn": {
+      "external": true,
+      "rejectClear": "Comprehend might keep the flywheel. Declare an endpoint with another ID and name instead."
+    }
+  }
+}

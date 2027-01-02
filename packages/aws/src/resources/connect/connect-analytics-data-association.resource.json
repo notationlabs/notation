@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/connect/analytics-data-association",
+  "level": "untested",
+  "createCall": "AssociateAnalyticsDataSet",
+  "deleteCall": "DisassociateAnalyticsDataSet",
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the instance, the dataset and the target account, which are the whole key, so a repeated create can only make the same association again.",
+    "readEvidence": "ListAnalyticsDataAssociations takes the same instance and returns the dataset and the target account of each association."
+  },
+  "deletes": false,
+  "fields": {
+    "InstanceId": {
+      "external": true
+    }
+  }
+}
