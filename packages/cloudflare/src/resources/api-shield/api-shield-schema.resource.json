@@ -1,0 +1,16 @@
+{
+  "blueprint": "cloudflare/api-shield/schema",
+  "level": "untested",
+  "deletes": "OpenAPI schema",
+  "createCall": "POST /zones/{zone_id}/schema_validation/schemas",
+  "readCall": "GET /zones/{zone_id}/schema_validation/schemas/{schema_id}",
+  "updateCall": "PATCH /zones/{zone_id}/schema_validation/schemas/{schema_id}",
+  "deleteCall": "DELETE /zones/{zone_id}/schema_validation/schemas/{schema_id}",
+  "omitRequests": ["omit_source"],
+  "blood": true,
+  "fields": {
+    "zone_id": {
+      "external": true
+    }
+  }
+}

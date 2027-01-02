@@ -1,0 +1,14 @@
+{
+  "blueprint": "cloudflare/dns/custom-nameserver",
+  "level": "untested",
+  "deletes": "name server addresses",
+  "completeList": "Cloudflare's API reference says that the call lists an account's custom nameservers. It has no parameter for pages, and an account can have at most 25 names, in five sets of five.",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A custom nameserver can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "ns_name": {
+      "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+    }
+  }
+}
