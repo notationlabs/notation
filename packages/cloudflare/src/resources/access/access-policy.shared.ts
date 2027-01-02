@@ -150,7 +150,7 @@ export type PolicyParams = {
 };
 
 // Each optional param has a `default`, so that deploy notices when someone
-// sets the field outside notation, and clears it.
+// sets the field outside notation, and clears it. `limits` has the exceptions.
 export const policyFields = {
   /**
    * The name that the dashboard shows, at most 150 bytes in UTF-8. Two
@@ -407,14 +407,20 @@ export const readOwnParams = (policy: GetPolicyOutput, params?: PolicyParams) =>
 
 /**
  * Throws if an update would remove a rule or a limit that the code never had,
- * such as a rule to exclude that someone else has added.
+ * such as a rule to exclude that someone else has added. Returns whether the
+ * update has nothing to do. `found` has the other params that a read returns.
  */
 export function refuseLostRules(
   policy: GetPolicyOutput,
   change: { patch: object; params: PolicyParams; state: object },
-): void {
-  const names = lostSettings(readParams(policy), change, limits);
-  refuseLostSettings(`The Access policy ${policy.name}`, names);
+  found: object,
+): boolean {
+  return refuseLostSettings(
+    `The Access policy ${policy.name}`,
+    lostSettings(readParams(policy), change, limits),
+    (params) => ({ ...found, ...readOwnParams(policy, params) }),
+    change,
+  );
 }
 
 /**

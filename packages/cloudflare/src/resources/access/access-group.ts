@@ -1231,14 +1231,25 @@ export const AccessGroup = accessGroup
 
     update: async (key, patch, params, state) => {
       const current = await readOutput(key);
-      refuseLostSettings(
-        "This AccessGroup",
-        lostSettings(
-          readParams(current),
+      if (
+        refuseLostSettings(
+          "This AccessGroup",
+          lostSettings(
+            readParams(current),
+            { patch, params, state },
+            { names: ["Exclude", "Require"], lists: ["Exclude", "Require"] },
+          ),
+          (params) => ({
+            ...key,
+            ...ownSettings(readParams(current), params, {
+              names: ["Exclude", "Require"],
+              lists: ["Exclude", "Require"],
+            }),
+          }),
           { patch, params, state },
-          { names: ["Exclude", "Require"], lists: ["Exclude", "Require"] },
-        ),
-      );
+        )
+      )
+        return;
       try {
         await access.replaceGroup(updateRequest(key, params));
       } catch (error) {

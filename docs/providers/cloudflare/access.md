@@ -121,7 +121,7 @@ export const helpdesk = new access.AccessApplication("application:helpdesk", {
 
 Deploy updates an application in place. It refuses to replace one, and Cloudflare can't change an application to or from `"saas"`.
 
-**Deploy refuses an update that would remove a limit that your code never had.** These are `AllowedIdps`, a `SessionDuration`, a destination, `TargetCriteria`, a linked policy, and the settings that protect the cookie. The error names the limit. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
+**Deploy refuses an update that would remove a limit that your code never had.** These are `AllowedIdps`, a shorter `SessionDuration`, a destination, `TargetCriteria`, a linked policy, and the settings that protect the cookie. The error names the limit. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
 
 **When you delete an application, everyone can reach its origin within seconds.** The delete also removes the application's audience tag, its own policies and its certificate authority. Deploy asks for approval first.
 
@@ -245,7 +245,7 @@ export const production = new access.AccessPolicy("policy:production", {
 
 Deploy updates a policy in place. The change reaches every application that uses the policy within seconds.
 
-**Deploy refuses an update that would remove a limit that your code never had**, such as an `Exclude` or `Require` rule, an approval or a session duration that someone added in the dashboard. The error names the limit. Add it to your code, or remove it in the dashboard. The same is true for an `AccessApplicationPolicy`.
+**Deploy refuses an update that would remove a limit that your code never had**, such as an `Exclude` or `Require` rule, an approval or a session duration that someone added in the dashboard. The error names the limit. Add it to your code, or remove it in the dashboard. The same is true for an `AccessApplicationPolicy`. Deploy also refuses to remove a `SessionDuration` that is longer than the one of the application, because it doesn't compare them.
 
 **An update can still undo a stricter rule.** It sends all the rules in your code, so a person or a group that someone took out of `Include` can get access again. If you also changed the code of the resource, plan doesn't show this. See [Changes that an update can undo](../../core/reconciliation.md#changes-that-an-update-can-undo).
 
@@ -392,8 +392,6 @@ Cloudflare doesn't return the secret, so deploy can't notice that someone change
 `ScimConfig` lets the identity provider update and remove users. **Cloudflare shows the SCIM secret only once, and Notation doesn't save or output it.** After the first deploy with SCIM, open the identity provider in the dashboard, select **Regenerate Secret**, and copy the endpoint and the new secret from there.
 
 **Deploy refuses an update that would remove a setting that your code never had**, such as the SCIM settings, or `restrict_to_account_members` in `Config`. Without SCIM, users that you remove from the identity provider can keep their access. The error names the setting. Add it to your code, or remove it in the dashboard. An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter value that someone set. If you also changed the code of the resource, plan doesn't show this.
-
-If each deploy plans to update the same identity provider, Cloudflare returns `Config` or `ScimConfig` with more members than you wrote. Add them to your code as Cloudflare returns them.
 
 **When you delete an identity provider, its users can't log in with it**, and policies that name its ID no longer match. Deploy asks you to approve the delete. Cloudflare refuses it while the identity provider has a [grant](#identity-provider-grants). Cloudflare doesn't document what happens when you create a second provider of the same kind. A new Zero Trust organization already has one of the type `"cloudflare"`, so don't declare that type, and check the dashboard for a one-time PIN before you declare one.
 

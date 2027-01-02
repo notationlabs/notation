@@ -16,6 +16,7 @@ import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { access } from "src/api/access";
 import {
+  isEmpty,
   lostSettings,
   ownSettings,
   refuseLostSettings,
@@ -317,30 +318,38 @@ const readOwnParams = (
 /**
  * Throws if an update would remove a setting that the code never had. Most of
  * them limit who can log in, and without SCIM a removed user keeps their access.
+ * Returns whether the update has nothing to do.
  */
 function refuseLostLimits(
+  key: object,
   live: NonNullable<GetIdentityProviderOutput>,
   change: {
     patch: object;
     params: AccessIdentityProviderUpdateParams;
     state: object;
   },
-): void {
+): boolean {
   // The code can't have these, so `state` doesn't either.
   const unknown = (path: string, schema: v.GenericSchema, settings: unknown) =>
     Object.entries(unmanagedSettings(schema, settings))
       .filter(
         ([name, value]) =>
-          value &&
+          !isEmpty(value) &&
           !outputs.includes(name) &&
           name !== "group_member_deprovision",
       )
       .map(([name]) => `${path}.${name}`);
-  refuseLostSettings(`The identity provider ${live.name}`, [
+  const names = [
     ...lostSettings(readParams(live), change, limits),
     ...unknown("Config", configSchema, live.config),
     ...unknown("ScimConfig", scimConfigSchema, live.scim_config),
-  ]);
+  ];
+  return refuseLostSettings(
+    `The identity provider ${live.name}`,
+    names,
+    (params) => ({ ...key, ...readOwnParams(live, params) }),
+    change,
+  );
 }
 
 /** Stands in for the client secret, which Cloudflare doesn't return. */
@@ -432,7 +441,7 @@ export const AccessIdentityProvider = accessIdentityProvider
         if (!live) throw new Error("Cloudflare didn't return the provider.");
         // After a refused update, going back to the old config changes nothing.
         if (needsSecret && !changes(readParams(live, params), params)) return;
-        refuseLostLimits(live, { patch, params, state });
+        if (refuseLostLimits(key, live, { patch, params, state })) return;
         if (needsSecret) throw new Error(NEEDS_SECRET);
         const { scim_config, ...rest } = request(params);
         await access.replaceIdentityProvider({

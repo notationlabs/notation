@@ -370,14 +370,25 @@ export const AccessMcpServer = accessMcpServer
           "Cloudflare keeps this setting when an update leaves it out. Set XaaMode to off instead.",
         );
       const current = await readOutput(key);
-      refuseLostSettings(
-        "This AccessMcpServer",
-        lostSettings(
-          readParams(current),
+      if (
+        refuseLostSettings(
+          "This AccessMcpServer",
+          lostSettings(
+            readParams(current),
+            { patch, params, state },
+            { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
+          ),
+          (params) => ({
+            ...key,
+            ...ownSettings(readParams(current), params, {
+              names: ["SecureWebGateway"],
+              lists: ["SecureWebGateway"],
+            }),
+          }),
           { patch, params, state },
-          { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
-        ),
-      );
+        )
+      )
+        return;
       const unset = unsetSettings(
         patch,
         params,

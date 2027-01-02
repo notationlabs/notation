@@ -7773,7 +7773,7 @@ function operationBodies(
   const sendUpdate = (op: DraftOperation, request: string, setup: boolean) => {
     const { sendsBack = [], keeps = [] } = op;
     const refusal = limits.length
-      ? `      refuseLostSettings("This ${context.name}", lostSettings(readParams(current), { patch, params, state }, ${limitRule}));\n`
+      ? `      if (refuseLostSettings("This ${context.name}", lostSettings(readParams(current), { patch, params, state }, ${limitRule}), (params) => ({ ...key, ...ownSettings(readParams(current), params, ${limitRule}) }), { patch, params, state })) return;\n`
       : "";
     if (!sendsBack.length && !keeps.length) {
       const checked = operations.laterUpdates?.length ? "" : sameKind;

@@ -6,7 +6,7 @@ Deploy now refuses an update that would remove a limit that your code never had,
 
 - `AccessPolicy` and `AccessApplicationPolicy`: `Exclude` and `Require` rules, approvals, the session duration and the connection rules.
 - `AccessGroup`: `Exclude` and `Require` rules.
-- `AccessApplication`: the allowed login methods, the session duration, destinations, target criteria, linked policies and the cookie settings.
+- `AccessApplication`: the allowed login methods, a shorter session duration, destinations, target criteria, linked policies and the cookie settings.
 - `AccessIdentityProvider`: SCIM, the SAML certificate set and the settings in `Config`. Before, an update could turn off SCIM, so that users who were removed from your identity provider kept their access.
 - `AccessMcpPortal` and `AccessMcpServer`: `SecureWebGateway`.
 - `GatewayRule`: the expressions, the schedule, the expiration and the members of `RuleSettings`.

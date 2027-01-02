@@ -128,7 +128,8 @@ export const AccessPolicy = accessPolicySchema.defineOperations({
     } catch (error) {
       throw mapToStandardError(error);
     }
-    refuseLostRules(current, { patch, params, state });
+    const change = { patch, params, state };
+    if (refuseLostRules(current, change, key)) return;
     try {
       await access.updatePolicy({
         ...keyRequest(key),

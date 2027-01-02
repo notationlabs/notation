@@ -395,6 +395,13 @@ const limits: Limits<GatewayRuleUpdateParams> = {
     "Schedule",
     "Expiration",
   ],
+  isLooser: (path, value) =>
+    [
+      "RuleSettings.allow_child_bypass",
+      "RuleSettings.bypass_parent_rule",
+      "RuleSettings.insecure_disable_dnssec_validation",
+    ].includes(path) ||
+    (path === "RuleSettings.untrusted_cert.action" && value === "pass_through"),
 };
 
 const ruleRequest = (
@@ -444,6 +451,25 @@ const readLimits = (
   Expiration: readExpiration(rule.expiration, params?.Expiration),
 });
 
+/** Returns the rule, without the limits that `params` don't have. */
+function readRule(
+  key: GatewayRuleKey,
+  rule: GetRuleOutput,
+  params?: GatewayRuleUpdateParams,
+) {
+  return {
+    ...key,
+    RuleName: rule.name,
+    Action: rule.action,
+    Enabled: rule.enabled ?? false,
+    Filters: rule.filters,
+    ...ownSettings(readLimits(rule, params), params, limits),
+    Description: rule.description || undefined,
+    // Cloudflare chooses one if config has none.
+    Precedence: params?.Precedence === undefined ? undefined : rule.precedence,
+  };
+}
+
 // The blueprint has no error for a missing rule.
 const isMissing = (error: unknown) => errorMetadata(error)?.status === 404;
 
@@ -491,18 +517,7 @@ export const GatewayRule = gatewayRuleSchema.defineOperations({
     if (!rule || rule.deleted_at) {
       throw new ResourceNotFoundError("Gateway rule was not found");
     }
-    return {
-      ...key,
-      RuleName: rule.name,
-      Action: rule.action,
-      Enabled: rule.enabled ?? false,
-      Filters: rule.filters,
-      ...ownSettings(readLimits(rule, params), params, limits),
-      Description: rule.description || undefined,
-      // Cloudflare chooses one if config has none.
-      Precedence:
-        params?.Precedence === undefined ? undefined : rule.precedence,
-    };
+    return readRule(key, rule, params);
   },
 
   // The PUT removes what the request leaves out. So it also sends the settings
@@ -519,10 +534,22 @@ export const GatewayRule = gatewayRuleSchema.defineOperations({
         unmanagedSettings(scheduleSchema, rule.schedule),
       );
       // Without an expression, for example, an allow rule matches everyone.
-      refuseLostSettings(`The Gateway rule ${rule.name}`, [
-        ...lostSettings(readLimits(rule), { patch, params, state }, limits),
+      const change = { patch, params, state };
+      const names = [
+        ...lostSettings(readLimits(rule), change, limits),
         ...lostUnmanaged(kept, settings, "RuleSettings"),
-      ]);
+      ];
+      const readFor = (params: GatewayRuleUpdateParams) =>
+        readRule(key, rule, params);
+      if (
+        refuseLostSettings(
+          `The Gateway rule ${rule.name}`,
+          names,
+          readFor,
+          change,
+        )
+      )
+        return;
       await gateway.replaceRule({
         ...keyRequest(key),
         ...ruleRequest(params),

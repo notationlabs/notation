@@ -200,7 +200,8 @@ const accountTokenSchema = accountToken.defineSchema({
  *
  * A change made in the dashboard to the name, the policies or the IP ranges
  * is seen as drift, and the deploy updates the token back to the config. A
- * removed expiry or not-before time is not seen as drift. The read doesn't
+ * limit that config doesn't have isn't seen as drift, and an update refuses to
+ * remove it. A removed expiry or not-before time is not seen as drift. The read doesn't
  * check the token's status, so a token that is disabled in the dashboard
  * stays disabled.
  *
@@ -268,21 +269,7 @@ export const AccountToken = accountTokenSchema.defineOperations({
         permissionError(error, known) ?? mapToStandardError(error, { known })
       );
     }
-    const own = readOwnLimits(token, params);
-    return {
-      ...key,
-      Name: token.name,
-      Policies: sortedPolicies([
-        ...readPolicies(token).filter(({ effect }) => effect !== "deny"),
-        ...own.Policies,
-      ]),
-      ExpiresOn: own.ExpiresOn,
-      NotBefore: own.NotBefore,
-      // `{}` and not undefined, so that drift is seen when the IP ranges
-      // are removed in the dashboard. A config without a condition is not
-      // compared.
-      Condition: own.Condition ?? {},
-    };
+    return readToken(key, token, params);
   },
 
   // A PUT replaces the whole token, so the update sends the whole config.
@@ -294,7 +281,8 @@ export const AccountToken = accountTokenSchema.defineOperations({
     try {
       const token = await tokens.getAccountToken(keyRequest(key));
       const desired = { ...params, AccountId: key.AccountId };
-      refuseLostLimits(token, patch, desired, state);
+      const change = { patch, params: desired, state };
+      if (refuseLostLimits(key, token, change)) return;
       await tokens.updateAccountToken({
         ...keyRequest(key),
         ...tokenRequest(params),
@@ -410,30 +398,59 @@ const readOwnLimits = (
   params?: AccountTokenParams,
 ) => ownSettings(readLimits(token), params && limitsOf(params), limits);
 
+/** Returns the token, without the limits that `params` don't have. */
+function readToken(
+  key: { AccountId: string; TokenId: string },
+  token: GetAccountTokenOutput,
+  params?: AccountTokenParams,
+) {
+  const own = readOwnLimits(token, params);
+  return {
+    ...key,
+    Name: token.name,
+    Policies: sortedPolicies([
+      ...readPolicies(token).filter(({ effect }) => effect !== "deny"),
+      ...own.Policies,
+    ]),
+    ExpiresOn: own.ExpiresOn,
+    NotBefore: own.NotBefore,
+    // `{}` and not undefined, so that drift is seen when the IP ranges
+    // are removed in the dashboard. A config without a condition is not
+    // compared.
+    Condition: own.Condition ?? {},
+  };
+}
+
 /**
  * Throws if an update would remove a limit that the code never had, such as an
  * expiry that someone else has set.
  */
 function refuseLostLimits(
+  key: { AccountId: string; TokenId: string },
   token: GetAccountTokenOutput,
-  patch: object,
-  params: AccountTokenParams,
-  last: Partial<AccountTokenParams>,
-): void {
+  change: {
+    patch: object;
+    params: AccountTokenParams;
+    state: Partial<AccountTokenParams>;
+  },
+): boolean {
+  const { patch, params, state } = change;
   const names = lostSettings(
     readLimits(token),
     {
       patch,
       params: limitsOf(params),
-      state: limitsOf(last),
+      state: limitsOf(state),
     },
     limits,
   );
-  refuseLostSettings(
+  return refuseLostSettings(
     `The API token ${token.name}`,
     names.map((name) =>
       name === "Policies" ? 'Policies with the effect "deny"' : name,
     ),
+    (params) => readToken(key, token, params),
+    change,
   );
 }
 

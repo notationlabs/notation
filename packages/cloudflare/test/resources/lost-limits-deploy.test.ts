@@ -172,6 +172,40 @@ const cases: Record<string, Case> = {
     () => ({ approval_required: true }),
     "ApprovalRequired",
   ],
+  "the SSH users of a policy": [
+    AccessPolicy,
+    policy,
+    { PolicyName: "b" },
+    () => ({
+      connection_rules: {
+        ssh: { usernames: ["web"], allow_email_alias: false },
+      },
+    }),
+    "ConnectionRules.ssh.usernames",
+    { ConnectionRules: { ssh: { usernames: ["web"] } } },
+  ],
+  "the SSH capabilities of a policy": [
+    AccessPolicy,
+    { ...policy, ConnectionRules: { ssh: { usernames: ["web"] } } },
+    { PolicyName: "b" },
+    () => ({
+      connection_rules: {
+        ssh: {
+          usernames: ["web"],
+          allow_email_alias: false,
+          capabilities: { shell: true, exec: false, sftp: false },
+        },
+      },
+    }),
+    "ConnectionRules.ssh.capabilities.shell",
+  ],
+  "a rule of a group next to one that Cloudflare writes in another form": [
+    AccessGroup,
+    { ...group, Exclude: [{ ip: { ip: "192.0.2.1/32" } }] },
+    { GroupName: "b" },
+    () => ({ exclude: [{ ip: { ip: "192.0.2.1/32" } }, email] }),
+    "Exclude",
+  ],
   "a rule without values of a policy": [
     AccessPolicy,
     policy,
@@ -315,14 +349,14 @@ it.each(named)(
     const changed = { ...config, ...change };
 
     expect(await refused(deploy(R, changed))).toContain(name);
-    // Neither these deploys nor the one that Cloudflare refuses may record the
-    // setting as one of the code.
-    await deploy(R, config).catch(() => {});
-    await deploy(R, config, { driftDetection: false }).catch(() => {});
+    // The old code works again. Neither these deploys nor the one that
+    // Cloudflare refuses may record the setting as one of the code.
+    await deploy(R, config);
+    await deploy(R, config, { driftDetection: false });
     refusal = "refused";
     if (ours) await deploy(R, { ...config, ...ours }).catch(() => {});
     refusal = undefined;
-    await deploy(R, config).catch(() => {});
+    await deploy(R, config);
     expect(await refused(deploy(R, changed))).toContain(name);
     expect(writes).toBe(0);
     expect(live).toEqual(before);
@@ -351,8 +385,7 @@ it.each(named)(
     await refused(destroy(R, config));
     broken = [];
 
-    // With unchanged code, deploy leaves the limit or refuses.
-    await deploy(R, config).catch(() => {});
+    await deploy(R, config);
     expect(live).toEqual(before);
     expect(await refused(deploy(R, { ...config, ...change }))).toContain(name);
     expect(live).toEqual(before);
@@ -379,7 +412,7 @@ it.each(
     Object.assign(live, theirs());
     const before = structuredClone(live);
 
-    await deploy(R, written).catch(() => {});
+    await deploy(R, written);
     expect(live).toEqual(before);
     expect(await refused(deploy(R, next))).toContain(name);
     expect(live).toEqual(before);
@@ -418,4 +451,110 @@ it("adds the IP ranges of a token again when someone removes them", async () => 
   live.condition = undefined;
   await deploy(AccountToken, { ...token, Condition });
   expect(live).toEqual(before);
+});
+
+const ssh = { usernames: ["web"] };
+
+it.each<[string, any, any, () => object]>([
+  [
+    "DNSSEC validation",
+    GatewayRule,
+    { ...rule, RuleSettings: { insecure_disable_dnssec_validation: false } },
+    () => ({ rule_settings: { insecure_disable_dnssec_validation: true } }),
+  ],
+  [
+    "the action for an untrusted certificate",
+    GatewayRule,
+    { ...rule, RuleSettings: { block_reason: "ours" } },
+    () => ({
+      rule_settings: {
+        block_reason: "ours",
+        untrusted_cert: { action: "pass_through" },
+      },
+    }),
+  ],
+  [
+    "the SSH users that match an email",
+    AccessPolicy,
+    { ...policy, ConnectionRules: { ssh } },
+    () => ({ connection_rules: { ssh: { ...ssh, allow_email_alias: true } } }),
+  ],
+  [
+    "the SSH capabilities",
+    AccessPolicy,
+    {
+      ...policy,
+      ConnectionRules: { ssh: { ...ssh, capabilities: { shell: true } } },
+    },
+    () => {
+      const capabilities = live.connection_rules.ssh.capabilities;
+      return {
+        connection_rules: {
+          ssh: {
+            ...live.connection_rules.ssh,
+            capabilities: { ...capabilities, local_port_forwarding: true },
+          },
+        },
+      };
+    },
+  ],
+  [
+    "a longer session",
+    AccessApplication,
+    { ...app, SessionDuration: "24h" },
+    () => ({ session_duration: "720h" }),
+  ],
+  [
+    "a longer session than the default",
+    AccessApplication,
+    app,
+    () => ({ session_duration: "720h" }),
+  ],
+  [
+    "the cookie setting",
+    AccessApplication,
+    app,
+    () => ({ same_site_cookie_attribute: "none" }),
+  ],
+  ["who is included", AccessPolicy, policy, () => ({ include: [email] })],
+])(
+  "restores %s when someone else gives more access",
+  async (_, R, config, theirs) => {
+    await deploy(R, config);
+    const before = structuredClone(live);
+    Object.assign(live, theirs());
+    writes = 0;
+    await deploy(R, config);
+    expect(writes).toBe(1);
+    expect(live.rule_settings ?? null).toEqual(before.rule_settings ?? null);
+    expect(live.connection_rules ?? null).toEqual(
+      before.connection_rules ?? null,
+    );
+    expect(live.session_duration).toBe(before.session_duration);
+    expect(live.same_site_cookie_attribute).toBe(
+      before.same_site_cookie_attribute,
+    );
+    expect(live.include).toEqual(before.include);
+  },
+);
+
+it("updates and removes a rule of a group that Cloudflare stores in another form", async () => {
+  const stores = () => {
+    live.exclude = [{ ip: { ip: "192.0.2.1/32" } }];
+  };
+  const Exclude = [{ ip: { ip: "192.0.2.1" } }];
+  await deploy(AccessGroup, { ...group, Exclude });
+  stores();
+  await deploy(AccessGroup, { ...group, GroupName: "b", Exclude });
+  expect(live.name).toBe("b");
+  stores();
+  await deploy(AccessGroup, { ...group, GroupName: "b" });
+  expect(live.exclude ?? []).toEqual([]);
+});
+
+it("applies a new name that differs only in its case, or refuses", async () => {
+  await deploy(AccessPolicy, { ...policy, PolicyName: "staff" });
+  live.exclude = [email];
+  const renamed = { ...policy, PolicyName: "Staff" };
+  expect(await refused(deploy(AccessPolicy, renamed))).toContain("Exclude");
 });

@@ -173,7 +173,9 @@ export const AccessApplicationPolicy =
       } catch (error) {
         throw mapToStandardError(error);
       }
-      refuseLostRules(asPolicy(current), { patch, params, state });
+      const change = { patch, params, state };
+      const found = { ...key, Precedence: current.precedence };
+      if (refuseLostRules(asPolicy(current), change, found)) return;
       try {
         await access.updateApplicationPolicy({
           ...keyRequest(key),

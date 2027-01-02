@@ -297,8 +297,8 @@ const replaceMessage =
   "Deploy doesn't replace an Access application. That would delete its audience tag and its own policies, and everyone could reach the origin in between. To replace it, remove it from code and deploy, then add it back and deploy again.";
 
 // Each optional param has a `default`, so that deploy notices when someone
-// sets the field outside notation, and clears it. Cloudflare leaves out a field
-// that isn't set.
+// sets the field outside notation, and clears it. `limits` has the exceptions. Cloudflare
+// leaves out a field that isn't set.
 const accessApplicationSchema = accessApplication.defineSchema({
   AccountId: {
     propertyType: "param",
@@ -851,11 +851,29 @@ const limits: Limits<AccessApplicationUpdateParams> = {
     "PathCookieAttribute",
   ],
   lists: ["Destinations", "TargetCriteria", "Policies"],
+  // A session that is longer than in config isn't a limit.
+  isLooser: (path, value, params) =>
+    path === "SessionDuration"
+      ? seconds(value) >= seconds(params.SessionDuration ?? DEFAULT_SESSION)
+      : path === "SameSiteCookieAttribute" && value === "none",
 };
 
 const DEFAULT_SESSION = "24h";
 
-/** Leaves out the default session, which isn't a limit. */
+const units = { ns: 1e-9, us: 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600 };
+
+/** Returns the seconds of a duration, such as `2h45m`. */
+const seconds = (duration: unknown) =>
+  [...String(duration).matchAll(/([\d.]+)(ns|us|ms|s|m|h)/g)].reduce(
+    (sum, [, count, unit]) =>
+      sum + Number(count) * units[unit as keyof typeof units],
+    0,
+  );
+
+/**
+ * Leaves out the default session. It can come from the schema, so it doesn't
+ * tell that the code has one.
+ */
 const withoutDefault = <P extends { SessionDuration?: string }>(params: P) => ({
   ...params,
   SessionDuration:
@@ -870,7 +888,7 @@ function readOwnParams(
   params?: AccessApplicationUpdateParams,
 ) {
   const own = ownSettings(
-    withoutDefault(readParams(application)),
+    readParams(application),
     params && withoutDefault(params),
     limits,
   );
@@ -880,23 +898,28 @@ function readOwnParams(
 /**
  * Throws if an update would remove a limit that the code never had, such as the
  * login methods that someone else has allowed. Without one of its destinations,
- * everyone could reach it.
+ * everyone could reach it. Returns whether the update has nothing to do.
  */
 function refuseLostLimits(
+  key: object,
   application: GetApplicationOutput,
   change: {
     patch: object;
     params: AccessApplicationUpdateParams;
     state: object;
   },
-): void {
+): boolean {
   const live = readParams(application);
-  const names = lostSettings(
-    withoutDefault(live),
-    { ...change, params: withoutDefault(change.params) },
-    limits,
+  return refuseLostSettings(
+    `The Access application ${live.AppName}`,
+    lostSettings(
+      live,
+      { ...change, params: withoutDefault(change.params) },
+      limits,
+    ),
+    (params) => ({ ...key, ...readOwnParams(application, params) }),
+    change,
   );
-  refuseLostSettings(`The Access application ${live.AppName}`, names);
 }
 
 /**
@@ -1013,7 +1036,7 @@ export const AccessApplication = accessApplicationSchema.defineOperations({
     } catch (error) {
       throw mapToStandardError(error);
     }
-    refuseLostLimits(current, { patch, params, state });
+    if (refuseLostLimits(key, current, { patch, params, state })) return;
     const request = {
       ...keyRequest(key),
       ...applicationRequest(params),

@@ -424,14 +424,25 @@ export const AccessMcpPortal = accessMcpPortal
           "The description of a portal can't be removed, because Cloudflare doesn't document how. Set another one.",
         );
       const current = await readOutput(key);
-      refuseLostSettings(
-        "This AccessMcpPortal",
-        lostSettings(
-          readParams(current),
+      if (
+        refuseLostSettings(
+          "This AccessMcpPortal",
+          lostSettings(
+            readParams(current),
+            { patch, params, state },
+            { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
+          ),
+          (params) => ({
+            ...key,
+            ...ownSettings(readParams(current), params, {
+              names: ["SecureWebGateway"],
+              lists: ["SecureWebGateway"],
+            }),
+          }),
           { patch, params, state },
-          { names: ["SecureWebGateway"], lists: ["SecureWebGateway"] },
-        ),
-      );
+        )
+      )
+        return;
       const unset = unsetSettings(
         patch,
         params,
