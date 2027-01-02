@@ -16,6 +16,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { networkSecurityManagerClient } from "src/resources/network-security-manager/client";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
 import {
   explainUnsetSettings,
@@ -273,13 +274,17 @@ export const NetworkSecurityManagerDeployment = networkSecurityManagerDeployment
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: await readTags(key.DeploymentArn),
-      };
+      return withoutDefaults(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: await readTags(key.DeploymentArn),
+        },
+        params,
+        { "DeploymentConfiguration.enableCrossAccountVisibility": false },
+      );
     },
 
     update: async (key, patch, params) => {

@@ -2058,6 +2058,31 @@ it("leaves out the members that AWS fills in", () => {
   ).toThrow("Leave out filledIn for RequireTLS");
 });
 
+it("leaves out the defaults that AWS returns inside an object", () => {
+  const policy = loadBlueprint(
+    join(repo, `${awsInstalled}cloudfront/cache-policy.json`),
+  );
+  const name = "ParametersInCacheKeyAndForwardedToOrigin";
+  const spec = {
+    blueprint: policy.id,
+    deletes: false,
+    readCall: "GetCachePolicy",
+  };
+  const code = (choice: object) =>
+    generate(policy, {
+      ...spec,
+      fields: { Comment: { default: "" }, ...choice },
+    }).code;
+  expect(code({})).toMatch(
+    new RegExp(
+      `withoutDefaults\\([^]+, params, \\{\\s*"${name}.EnableAcceptEncodingBrotli":\\s*false`,
+    ),
+  );
+  // This leaves out every member that the config doesn't have.
+  const filledIn = "The live test.";
+  expect(code({ [name]: { filledIn } })).not.toContain("withoutDefaults");
+});
+
 describe("an IAM role", () => {
   const role = loadBlueprint(join(repo, `${awsInstalled}iam/role.json`));
   const encoded = { urlEncoded: "GetRole returns it URL-encoded." };

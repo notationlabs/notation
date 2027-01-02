@@ -3446,12 +3446,13 @@ function applyFieldChoices(
     ) {
       const value = field.sensitive ? undefined : field.readWhenNeverSet?.value;
       if (value !== undefined) {
-        const fallback =
-          (field.type === "string" || field.type === "enum") &&
-          !value.startsWith('"')
-            ? value
-            : JSON.parse(value);
-        spec.fields[path] = { ...spec.fields[path], default: fallback };
+        spec.fields[path] = {
+          ...spec.fields[path],
+          default: defaultOf(
+            field.type,
+            value,
+          ) as Decisions["fields"][string]["default"],
+        };
       } else if (
         !["AWS", "Cloudflare"].includes(index.blueprint.provider) &&
         !param.immutable &&
@@ -5882,6 +5883,18 @@ function resourceModule(
     params,
     createdKey(context, operations.create, params),
     read.takesConfig,
+    spec
+      ? memberDefaults(
+          context.index,
+          spec,
+          params,
+          (name) =>
+            input.readValues.has(name) ||
+            (operations.laterReads ?? []).some(({ values }) =>
+              values.has(name),
+            ),
+        )
+      : {},
   );
 
   if (spec) {
@@ -5936,6 +5949,9 @@ ${kept
       decodesJson: body.code.some((code) => code.includes("withDecodedJson(")),
       dropsFilledIn: body.code.some((code) =>
         code.includes("withoutFilledIn("),
+      ),
+      dropsDefaults: body.code.some((code) =>
+        code.includes("withoutDefaults("),
       ),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
@@ -6066,6 +6082,7 @@ type ImportedNames = {
   /** Whether the read decodes JSON. */
   decodesJson: boolean;
   dropsFilledIn: boolean;
+  dropsDefaults: boolean;
 
   /** The functions that make deploy wait. */
   waits: string[];
@@ -6205,6 +6222,14 @@ function resourceImports(
           {
             from: "src/resources/utils/only-configured",
             names: ["withoutFilledIn"],
+          },
+        ]
+      : []),
+    ...(names.dropsDefaults
+      ? [
+          {
+            from: "src/resources/utils/member-defaults",
+            names: ["withoutDefaults"],
           },
         ]
       : []),
@@ -7443,6 +7468,61 @@ export function valueOfNull(param: Param, spec: Decisions) {
 }
 
 /**
+ * Returns the default of each optional member inside an input that an AWS read
+ * returns, by the path of the member. AWS fills these in, so a read has more
+ * members than the config.
+ */
+function memberDefaults(
+  index: FieldIndex,
+  spec: Decisions,
+  params: Param[],
+  isRead: (name: string) => boolean,
+): Record<string, unknown> {
+  if (index.blueprint.provider !== "AWS") return {};
+  const compared = params.filter(
+    ({ path, name, propertyType, immutable, tags }) =>
+      propertyType === "param" &&
+      !immutable &&
+      !tags &&
+      isRead(name) &&
+      // These decisions already leave out what AWS fills in.
+      !spec.fields[path]?.filledIn &&
+      !spec.emptyWhenUnset[path],
+  );
+  return Object.fromEntries(
+    index.paths().flatMap((path) => {
+      const param = compared.find(
+        (param) => param.path === topField(index, path),
+      );
+      const { role, sensitive, type, readWhenNeverSet } = index.get(path);
+      const value = readWhenNeverSet?.value;
+      if (
+        !param ||
+        param.path === path ||
+        role !== "input" ||
+        sensitive ||
+        value === undefined
+      ) {
+        return [];
+      }
+      return [
+        [
+          `${param.name}${path.slice(param.path.length)}`,
+          defaultOf(type, value),
+        ],
+      ];
+    }),
+  );
+}
+
+/** Returns the default of a field, which a blueprint can write without quotes if it is text. */
+function defaultOf(type: string, value: string): unknown {
+  return (type === "string" || type === "enum") && !value.startsWith('"')
+    ? value
+    : JSON.parse(value);
+}
+
+/**
  * Returns the outermost outputs inside an input, which the provider adds to the
  * value, such as the time of the next backup in the settings of a backup.
  */
@@ -7638,6 +7718,8 @@ function operationBodies(
   created: string[] | undefined,
   /** Whether `readParams` takes the config too. */
   takesConfig: boolean,
+  /** The defaults of the members inside the params, by path. */
+  defaults: Record<string, unknown>,
 ): {
   code: string[];
   /** The functions that the operations share, if any. */
@@ -7723,6 +7805,11 @@ function operationBodies(
     unordered.length
       ? `inConfigOrder(${value}, params, ${JSON.stringify(unordered)})`
       : value;
+  const hasDefaults = Object.keys(defaults).length > 0;
+  const withoutDefaults = (value: string) =>
+    hasDefaults
+      ? `withoutDefaults(${value}, params, ${JSON.stringify(defaults)})`
+      : value;
   const readRequest = `${sameKey ? "keyRequest" : "readRequest"}(key)`;
   // A GraphQL answer has no status, so a delete whose blueprint has no `not
   // found` error can't tell a missing resource from a real failure. Nor can a
@@ -7759,7 +7846,11 @@ function operationBodies(
   const limitNames = JSON.stringify(limits.map(({ name }) => name));
   const limitRule = `{ names: ${limitNames}, lists: ${limitNames} }`;
   const readArguments =
-    takesConfig || encoded.length || filledIn.length || unordered.length
+    takesConfig ||
+    encoded.length ||
+    filledIn.length ||
+    unordered.length ||
+    hasDefaults
       ? `, ${waits?.create ? "context" : "_context"}, params`
       : waits?.create
         ? ", context"
@@ -7774,6 +7865,7 @@ function operationBodies(
         encoded.length > 0 ||
         filledIn.length > 0 ||
         unordered.length > 0 ||
+        hasDefaults ||
         params.some((param) => param.clear) ||
         checksOf(remove).length > 0 ||
         shape.list !== undefined ||
@@ -7983,7 +8075,7 @@ function operationBodies(
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key${readArguments}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(inOrderOfConfig(`{ ...key, ...readParams(output${config})${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`))};`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inForm(withoutDefaults(inOrderOfConfig(`{ ...key, ...readParams(output${config})${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`)))};`
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}${config})${later} };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),

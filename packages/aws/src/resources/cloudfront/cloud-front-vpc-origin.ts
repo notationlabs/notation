@@ -14,6 +14,7 @@ import {
 } from "src/resources/utils/errors";
 import { cloudFrontClient } from "src/resources/cloudfront/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 
 const values = (
   await optionalPackage(
@@ -235,7 +236,7 @@ export const CloudFrontVpcOrigin = cloudFrontVpcOrigin
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "CloudFrontVpcOrigin",
@@ -243,7 +244,13 @@ export const CloudFrontVpcOrigin = cloudFrontVpcOrigin
         { changing: ["Deploying"], failed: [] },
         context,
       );
-      return { ...key, ...readParams(output) };
+      return withoutDefaults({ ...key, ...readParams(output) }, params, {
+        "VpcOriginEndpointConfig.OriginSslProtocols": {
+          Quantity: 3,
+          Items: ["TLSv1", "TLSv1.1", "TLSv1.2"],
+        },
+        "VpcOriginEndpointConfig.IpAddressType": "ipv4",
+      });
     },
 
     update: async (key, _patch, params, _state, context) =>

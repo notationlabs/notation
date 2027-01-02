@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import { errorMetadata, matchError } from "@notation/blueprints-core";
 import {
   resource,
@@ -61,13 +61,12 @@ const cloudFrontKeyValueStore = resource<CloudFrontKeyValueStoreSchema>({
   type: "aws/cloudfront/CloudFrontKeyValueStore",
   provider: "@notation/aws/resources/cloudfront",
   deletes: "key-value pairs",
-  untested: true,
 });
 
 /**
- * Untested. Replacement is disabled. A store of key-value pairs that CloudFront
- * Functions read at the edge. Deploy manages the store, but not its pairs.
- * CloudFront refuses a name that is taken.
+ * A store of key-value pairs that CloudFront Functions read at the edge. Deploy
+ * manages the store, but not its pairs. It refuses to replace the store, because
+ * a new one wouldn't have the pairs. CloudFront refuses a name that is taken.
  *
  * CloudFront finds a store by its name. Deploy also compares the ID, so it
  * never changes or deletes a store that someone else made with the same name.
@@ -87,6 +86,8 @@ export const CloudFrontKeyValueStore = cloudFrontKeyValueStore
       presence: "required",
       immutable: true,
       secondaryKey: true,
+      rejectReplace: () =>
+        "CloudFront can't rename a store. A new name would need a new store, and lose the pairs of this one. Keep the Name, or declare another store with its own ID and name, copy the pairs to it and move the functions, then remove this one.",
       value: v.pipe(
         v.string(),
         v.regex(
@@ -230,6 +231,12 @@ export const CloudFrontKeyValueStore = cloudFrontKeyValueStore
         throw changedSince(error, key) ?? mapToStandardError(error, { known });
       }
     },
+
+    // Without it, `--replace` would delete the pairs.
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this CloudFrontKeyValueStore would delete its key-value pairs."
+        : undefined,
   });
 
 export type CloudFrontKeyValueStoreInstance = InstanceType<

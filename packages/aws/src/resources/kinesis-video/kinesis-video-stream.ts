@@ -21,6 +21,7 @@ import {
 } from "src/resources/utils/errors";
 import { kinesisVideoClient } from "src/resources/kinesis-video/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import {
   explainUnsetSettings,
   unsetSettings,
@@ -275,7 +276,7 @@ export const KinesisVideoStream = kinesisVideoStream
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "KinesisVideoStream",
@@ -283,11 +284,15 @@ export const KinesisVideoStream = kinesisVideoStream
         { changing: ["CREATING", "UPDATING", "DELETING"], failed: [] },
         context,
       );
-      return {
-        ...key,
-        ...readParams(output),
-        ...(await describeStreamStorageConfigurationRead(key)),
-      };
+      return withoutDefaults(
+        {
+          ...key,
+          ...readParams(output),
+          ...(await describeStreamStorageConfigurationRead(key)),
+        },
+        params,
+        { "StreamStorageConfiguration.DefaultStorageTier": "HOT" },
+      );
     },
 
     update: async (key, patch, params, _state, context) =>

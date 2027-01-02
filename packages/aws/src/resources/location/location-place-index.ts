@@ -13,6 +13,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { locationClient } from "src/resources/location/client";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import {
   replaceTags,
   tagMap,
@@ -227,9 +228,13 @@ export const LocationPlaceIndex = locationPlaceIndex
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output), Tags: tagsOfMap(output.Tags) };
+      return withoutDefaults(
+        { ...key, ...readParams(output), Tags: tagsOfMap(output.Tags) },
+        params,
+        { "DataSourceConfiguration.IntendedUse": "SingleUse" },
+      );
     },
 
     update: async (key, patch, params) => {

@@ -5,23 +5,25 @@ A CloudFront distribution serves your site from AWS's edge locations. It refers 
 | Class                                                                      | Manages                                                               | Status       |
 | :------------------------------------------------------------------------- | :-------------------------------------------------------------------- | :----------- |
 | [`CloudFrontDistribution`](#distribution)                                  | The origins, cache behaviors, domain names and certificate of a site  | **Untested** |
-| [`CloudFrontCachePolicy`](#cache-policy)                                   | The cache key, and how long objects stay in the cache                 |              |
-| [`CloudFrontOriginRequestPolicy`](#origin-request-policy)                  | The headers, cookies and query strings that go to the origin          |              |
-| [`CloudFrontOriginAccessControl`](#origin-access-control)                  | How CloudFront signs its requests to an origin, such as an S3 bucket  |              |
-| [`CloudFrontPublicKey`](#public-key)                                       | A public key that checks signed URLs and cookies                      |              |
-| [`CloudFrontKeyGroup`](#key-group)                                         | The public keys that signed URLs and cookies are checked with         | **Untested** |
+| [`CloudFrontCachePolicy`](#cache-policy)                                   | The cache key, and how long objects stay in the cache                 | Tested       |
+| [`CloudFrontOriginRequestPolicy`](#origin-request-policy)                  | The headers, cookies and query strings that go to the origin          | Tested       |
+| [`CloudFrontOriginAccessControl`](#origin-access-control)                  | How CloudFront signs its requests to an origin, such as an S3 bucket  | Tested       |
+| [`CloudFrontPublicKey`](#public-key)                                       | A public key that checks signed URLs and cookies                      | Tested       |
+| [`CloudFrontKeyGroup`](#key-group)                                         | The public keys that signed URLs and cookies are checked with         | Tested       |
 | [`CloudFrontMonitoringSubscription`](#monitoring-subscription)             | Additional CloudWatch metrics for a distribution                      | **Untested** |
 | [`CloudFrontRealtimeLogConfig`](#real-time-log-configuration)              | Logs of requests that go to a Kinesis data stream                     | **Untested** |
 | [`CloudFrontContinuousDeploymentPolicy`](#continuous-deployment-policy)    | The share of traffic that goes to a staging distribution              | **Untested** |
 | [`CloudFrontFieldLevelEncryptionProfile`](#field-level-encryption-profile) | The form fields that CloudFront encrypts for the origin               | **Untested** |
 | [`CloudFrontResourcePolicy`](#resource-policy)                             | Who can use a VPC origin                                              | **Untested** |
-| [`CloudFrontResponseHeadersPolicy`](#response-headers-policy)              | The headers that CloudFront adds to responses or removes              | **Untested** |
+| [`CloudFrontResponseHeadersPolicy`](#response-headers-policy)              | The headers that CloudFront adds to responses or removes              | Tested       |
 | [`CloudFrontVpcOrigin`](#vpc-origin)                                       | An origin in a private subnet                                         | **Untested** |
 | [`CloudFrontTrustStore`](#trust-store)                                     | The certificate authorities that client certificates are checked with | **Untested** |
 | [`CloudFrontConnectionGroup`](#connection-group)                           | How viewers connect to the tenants of a multi-tenant distribution     | **Untested** |
-| [`CloudFrontKeyValueStore`](#key-value-store)                              | A store that CloudFront Functions read                                | **Untested** |
+| [`CloudFrontKeyValueStore`](#key-value-store)                              | A store that CloudFront Functions read                                | Tested       |
 
 > **An Untested resource only follows its blueprint, and no test of Notation runs it against AWS.** Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still update it in place or destroy it.
+
+The tested resources were created, updated, repaired after a change from outside, deleted and created again on AWS. The tests have no distribution, so they don't check that one serves content with these resources.
 
 CloudFront is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -39,9 +41,11 @@ A distribution has no name. Each name of the other resources must be unique in t
 
 Deleting one of these resources deletes only settings, except for the [distribution](#change-or-delete-a-distribution) and the [key-value store](#key-value-store). CloudFront refuses to delete a policy, an origin access control, a key group or a real-time log configuration that a distribution uses. Remove it from the distribution first, then deploy again. It also refuses to delete a public key that a key group or a field-level encryption profile uses.
 
+If you ask for a [replacement](../../core/reconciliation.md#replacement) of a key group or one of the tested policies, deploy deletes it first, and the new one gets another `Id`. CloudFront refuses the delete while a distribution uses the resource, so the distribution keeps working and the deploy stops. Deploy never replaces a [key-value store](#key-value-store).
+
 ### Lists in another order
 
-**CloudFront can return the names in a list in another order than your code.** Every deploy then shows a change and sends the same settings again. This affects the lists of headers, cookies and query strings in the two kinds of policies. Run `notation plan` after the first deploy. If it shows a change in the order, try writing the names in the order that CloudFront returned.
+CloudFront can return a list in another order than your code. Deploy ignores the order of the headers, cookies and query strings in the two kinds of policies, the keys of a key group, and the fields of a real-time log configuration. It compares other lists in order, such as the field names of an encryption profile. If every deploy shows a change of such a list, write it in the order that CloudFront returned.
 
 `Quantity` must be the number of names in `Items`. A distribution takes plain lists instead, and ignores their order where it has no meaning.
 
@@ -209,7 +213,7 @@ Use the output `Id` as the `CachePolicyId` of a cache behavior.
 | `MinTTL`, `DefaultTTL`, `MaxTTL`           | Required. Seconds from `0` to `3153600000`, in ascending order                         |
 | `ParametersInCacheKeyAndForwardedToOrigin` | Required. What goes in the cache key. CloudFront also sends these values to the origin |
 
-**Always set `EnableAcceptEncodingBrotli`.** If you leave it out, CloudFront returns `false`, so every deploy shows a change. With a `MaxTTL` of `0`, both encoding flags must be `false` and each behavior `"none"`.
+`EnableAcceptEncodingBrotli` is `false` if you leave it out. With a `MaxTTL` of `0`, both encoding flags must be `false` and each behavior `"none"`.
 
 `HeaderBehavior` is `"none"` or `"whitelist"`. `CookieBehavior` and `QueryStringBehavior` can also be `"allExcept"` or `"all"`. Only `"whitelist"` and `"allExcept"` take a list, of up to 10 names.
 
@@ -327,7 +331,7 @@ export const downloads = new CloudFrontKeyGroup("downloads", {
 
 **When you remove a key from `Items`, CloudFront stops accepting URLs and cookies signed with it.** To rotate a key, add the new one first, and remove the old one after its signatures have expired.
 
-`Name` has 1 to 128 letters, digits, `-` and `_`. `Items` has 1 to 5 IDs by default. Write each ID once, because CloudFront drops repeated IDs and every deploy would then show a change. `Comment` has at most 128 characters.
+`Name` has 1 to 128 letters, digits, `-` and `_`. `Items` has 1 to 5 IDs by default, in any order. Write each ID once, because CloudFront drops repeated IDs and every deploy would then show a change. `Comment` has at most 128 characters.
 
 ## Monitoring subscription
 
@@ -384,10 +388,10 @@ export const requests = new CloudFrontRealtimeLogConfig("requests", {
 | :------------- | :--------------------------------------------------------------------------- |
 | `Name`         | Required. 1 to 64 letters, digits and `+=,.@_-`. Deploy refuses to change it |
 | `SamplingRate` | Required. A whole number from `1` to `100`                                   |
-| `Fields`       | Required. At least one field, in CloudFront's order                          |
+| `Fields`       | Required. At least one field, in any order                                   |
 | `EndPoints`    | Required. Exactly one stream                                                 |
 
-CloudFront returns `Fields` in its own order, so write them in that order. Otherwise, every deploy shows a change. It is the order of the fields in the type of `Fields`, and `notation plan` also shows it after the first deploy.
+CloudFront returns `Fields` in an order of its own, whatever order your code has. It is the order of the fields in the type of `Fields`.
 
 ## Continuous deployment policy
 
@@ -512,7 +516,7 @@ export const headers = new CloudFrontResponseHeadersPolicy("headers", {
 
 The policy can also have a `CorsConfig`, a `SecurityHeadersConfig` and a `ServerTimingHeadersConfig`. `Quantity` is the number of `Items`.
 
-CloudFront also returns the headers that you leave out of a `SecurityHeadersConfig`, as empty objects. **If you don't set all six of them, every deploy shows a change** and sends the same settings again. The same happens without `AccessControlExposeHeaders` in a `CorsConfig`.
+You can leave out the security headers that you don't need, and `AccessControlExposeHeaders` in a `CorsConfig`. Deploy removes one that someone else adds to an object in your code. `ServerTimingHeadersConfig` needs a `SamplingRate` if `Enabled` is `true`.
 
 ## VPC origin
 
@@ -536,7 +540,7 @@ export const api = new CloudFrontVpcOrigin("api-origin", {
 });
 ```
 
-- **Always set `OriginSslProtocols` and `IpAddressType`.** Otherwise CloudFront returns its defaults, and every deploy tries to change the origin.
+- Without `OriginSslProtocols`, CloudFront also allows TLS 1.0 and 1.1. `IpAddressType` is `"ipv4"` by default.
 - CloudFront refuses to change or delete the origin while a distribution uses it, even a disabled one.
 - Deploy waits for CloudFront, which can take 10 minutes for a create.
 - [Tags](#tags) can't change.
@@ -586,7 +590,7 @@ Point the DNS records of the tenants to the output `RoutingEndpoint`. **If you d
 
 ## Key-value store
 
-A key-value store has data that CloudFront Functions read at the edge, such as redirects. `CloudFrontKeyValueStore` is **Untested**, and deploy never replaces it:
+A key-value store has data that CloudFront Functions read at the edge, such as redirects. Deploy never replaces it:
 
 ```ts [infra/routes.ts]
 import { CloudFrontKeyValueStore } from "@notation/aws/resources/cloudfront";
@@ -609,12 +613,14 @@ export const arn = routes.outputRef("ARN");
 Notation manages the store, but not its pairs. Your application or the AWS CLI changes them with the KeyValueStore API. `ImportSource` is optional and fills the new store from a file such as `{ "data": [{ "key": "/old", "value": "/new" }] }`, with up to 5 MiB.
 
 - **Destroying the store deletes all of its pairs.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first. CloudFront refuses it while a function uses the store. Remove the store from the function and publish the function first.
-- `Name` and `ImportSource` can't change, because a new store would lose the pairs. Keep `ImportSource` in your code after the first deploy. Deploy doesn't notice a change of the file.
+- **Deploy refuses a change of `Name` or `ImportSource`, and a replacement that you ask for**, because a new store would lose the pairs. To move to another name, declare a second store with its own ID, copy the pairs and move the functions to it, then remove the first one. Keep `ImportSource` in your code after the first deploy. Deploy doesn't notice a change of the file.
 - If the import fails, the store is empty and can't be used. Delete it in CloudFront, fix the file, then deploy again.
 - CloudFront finds a store by its name, so deploy also compares the `Id`. If someone deletes your store and makes another with the name, deploy doesn't change or delete theirs.
 - If a deploy stops while it creates a store, the next one refuses the name. Delete the store if that deploy made it, then deploy again.
 
 The outputs are `Id` and `ARN`. A function takes the `ARN`.
+
+The live test covers an import from S3, the comment and the tags. It doesn't use the store in a function.
 
 ## Tags
 

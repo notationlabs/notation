@@ -288,7 +288,9 @@ Use `"urlEncoded": false` if the note is about something else. Codegen accepts b
 
 ## Members that AWS fills in
 
-AWS can return an object with more members than the create sent. For example, RDS adds `ClientPasswordAuthType` to the `Auth` of a proxy. Without a decision, each deploy would take that for a change and update the resource again. Set `filledIn` to the evidence:
+AWS can return an object with more members than the create sent. If the blueprint has the value of such a member in `readWhenNeverSet`, codegen needs no decision. The read then leaves out the member if the config doesn't have it and AWS returns that value. Deploy still notices any other value, because someone must have set it. For example, CloudFront returns `{ "Quantity": 0 }` for an `AccessControlExposeHeaders` that the create didn't send.
+
+Otherwise, the blueprint doesn't say what AWS returns. For example, RDS adds `ClientPasswordAuthType` to the `Auth` of a proxy. Without a decision, each deploy would take that for a change and update the resource again. Set `filledIn` to the evidence:
 
 ```json
 "fields": {

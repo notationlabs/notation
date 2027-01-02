@@ -14,6 +14,7 @@ import {
 } from "src/resources/utils/errors";
 import { eventBridgeClient } from "src/resources/utils/aws-clients";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 
 export type EventBridgeEndpointKey = {
   Name: string;
@@ -239,7 +240,7 @@ export const EventBridgeEndpoint = eventBridgeEndpoint
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "EventBridgeEndpoint",
@@ -250,7 +251,9 @@ export const EventBridgeEndpoint = eventBridgeEndpoint
         },
         context,
       );
-      return { ...key, ...readParams(output) };
+      return withoutDefaults({ ...key, ...readParams(output) }, params, {
+        "ReplicationConfig.State": "ENABLED",
+      });
     },
 
     update: async (key, _patch, params, _state, context) =>

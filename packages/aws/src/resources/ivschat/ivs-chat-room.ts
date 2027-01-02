@@ -17,6 +17,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { ivsChatClient } from "src/resources/ivschat/client";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
 import {
   explainUnsetSettings,
@@ -254,9 +255,13 @@ export const IVSChatRoom = ivsChatRoom
       }
     },
 
-    read: async (key) => {
+    read: async (key, _context, params) => {
       const output = await readOutput(key);
-      return { ...key, ...readParams(output), Tags: tagsOfMap(output.tags) };
+      return withoutDefaults(
+        { ...key, ...readParams(output), Tags: tagsOfMap(output.tags) },
+        params,
+        { "MessageReviewHandler.fallbackResult": "ALLOW" },
+      );
     },
 
     update: async (key, patch, params) => {

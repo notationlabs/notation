@@ -63,7 +63,7 @@ Deploy waits until the service runs. The service is public unless `NetworkConfig
 
 `ServiceName` and `EncryptionConfiguration` can't change. The source can't switch between an image and a code repository. Everything else can change, but deploy refuses to remove `InstanceConfiguration`, `HealthCheckConfiguration`, `NetworkConfiguration`, `ObservabilityConfiguration` or `AutoScalingConfigurationArn`, because it isn't known what AWS does then. Deploy can't see whether someone else changed `AutoScalingConfigurationArn`.
 
-**Set every member of an object that you use**, such as `HealthCheckConfiguration`. AWS returns its defaults for the members that you leave out, and each deploy might then show a change.
+AWS returns its defaults for the members that you leave out of an object, such as `HealthCheckConfiguration`. Deploy ignores the ones that AWS documents. If each deploy still plans the same change, set the member that the plan shows.
 
 **Check an update in the App Runner console.** If it fails, App Runner can keep running the previous version. Deploy only waits until the service has settled, so it can report success.
 

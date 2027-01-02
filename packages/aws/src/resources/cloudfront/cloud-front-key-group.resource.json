@@ -1,7 +1,17 @@
 {
   "blueprint": "aws/cloudfront/key-group",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
   "readCall": "GetKeyGroup",
-  "fields": { "Comment": { "default": "" }, "Items": { "external": true } }
+  "unordered": {
+    "Items": "A key group is a set of keys, any of which can sign. CloudFront returned four keys in the same order, whatever order the request had. Tested on AWS."
+  },
+  "fields": {
+    "Comment": {
+      "default": ""
+    },
+    "Items": {
+      "external": true
+    }
+  }
 }

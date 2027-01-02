@@ -18,6 +18,7 @@ import {
 } from "src/resources/utils/errors";
 import { transferFamilyClient } from "src/resources/transfer/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withoutDefaults } from "src/resources/utils/member-defaults";
 import {
   replaceTags,
   tagList,
@@ -387,7 +388,7 @@ export const TransferFamilyConnector = transferFamilyConnector
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "TransferFamilyConnector",
@@ -395,11 +396,15 @@ export const TransferFamilyConnector = transferFamilyConnector
         { changing: ["PENDING"], failed: ["ERRORED"] },
         context,
       );
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: tagsOfList(output.Connector?.Tags, "Key", "Value"),
-      };
+      return withoutDefaults(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: tagsOfList(output.Connector?.Tags, "Key", "Value"),
+        },
+        params,
+        { "SftpConfig.MaxConcurrentConnections": 1 },
+      );
     },
 
     update: async (key, patch, params, _state, context) =>
