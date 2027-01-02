@@ -6435,7 +6435,7 @@ function requestBuilders(
 /** Returns the name of the function that builds an update's request. */
 function updateRequest(updates: DraftOperation[], update: DraftOperation) {
   return updates.length > 1
-    ? `${camel(update.call.name)}Request`
+    ? `${camel(update.call.clientFunction ?? update.call.name)}Request`
     : "updateRequest";
 }
 
