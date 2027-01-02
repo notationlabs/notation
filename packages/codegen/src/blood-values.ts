@@ -112,6 +112,9 @@ export function checkValue(plan: Plan, path: string) {
   const { type } = plan.index.get(path);
   const { collections, item } = parseType(type);
   const inside = collections.length > 0 || path !== topOf(path);
+  if (plan.index.get(path).sensitive && path !== topOf(path)) {
+    throw unsupported(plan, `${path}, a secret inside another value`);
+  }
   if (item === "object") {
     for (const member of membersOf(plan, path)) checkValue(plan, member);
   } else if (!SCALARS[item] && !(inside && item === "json")) {

@@ -49,7 +49,7 @@ An update can send a field that the create can't, such as `enabled` of a keyless
 
 An AWS field can hold bytes, such as a certificate. Set `text: true` if its value is always text, which a request sends as UTF-8. Codegen refuses other bytes, because the config can't hold them.
 
-Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Nested secrets and sensitive keys need custom handling. The provider checks conditions the generated schema cannot express.
+Use `writeOnly: true` for an input the read omits. This includes an input that the read returns only in the entries of a list, such as the security groups of an RDS instance. Document that deploy cannot detect drift in it. Sensitive string inputs are automatically marked sensitive and excluded from reads. Never put secrets in decisions. Sensitive keys need custom handling, and so do nested secrets, except [inside a Cloudflare object](#secrets-inside-a-cloudflare-object). The provider checks conditions the generated schema cannot express.
 
 ## Included and optional AWS services
 
@@ -96,6 +96,14 @@ An update sends the object without these members, so it might reset a value that
 Members that only the service sets need no decision. The config can't contain them, and a read leaves them out.
 
 Cloudflare takes an entry of a list without its ID for a new entry. If the entries have an ID that the config can't give, such as the policies of an API token, an update could give every entry a new ID. Codegen refuses that list, unless each entry refers to another resource that identifies it.
+
+## Secrets inside a Cloudflare object
+
+An object such as `config` of an Access identity provider can contain a secret. Cloudflare doesn't return it, so the read takes it from the config if Cloudflare still has the object. Document that deploy can't notice a secret that was changed outside deploy. If the object has one secret, only the secret is hidden in the output of deploy. Otherwise the whole object is hidden.
+
+An update replaces the whole object. If the secret is a credential of another resource that didn't change, deploy doesn't have its value, and the update could remove it. The update then fails and asks for a new value of the credential.
+
+Codegen refuses a secret in an entry of a list, because the read can't tell which entry of the config it belongs to.
 
 ## Waits for AWS resources
 
@@ -148,6 +156,7 @@ These values can contain outputs that deploy knows only later. The operations ch
 
 The generator stops with the reason if it can't write a resource in Blood. It can't write these yet:
 
+- A secret inside another value
 - AWS resources, because the Blood SDK has only Cloudflare calls
 - `deletionRefused`
 - A key that the provider doesn't assign, a key inside another value, and `outputs`

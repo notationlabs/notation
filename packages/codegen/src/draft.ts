@@ -1193,6 +1193,38 @@ function entriesMadeAgain(
 }
 
 /**
+ * Returns the paths, inside a Cloudflare object, of the secrets that the config
+ * gives and a read takes from there. A secret in an entry of a list isn't one,
+ * because the read can't tell which entry of the config it belongs to.
+ */
+function secretsInside(index: FieldIndex, path: string): string[] {
+  if (
+    index.blueprint.provider !== "Cloudflare" ||
+    index.get(path).type !== "object"
+  ) {
+    return [];
+  }
+  return inputsInside(index, path)
+    .filter((member) => {
+      const { sensitive, type } = index.get(member);
+      return (
+        sensitive &&
+        !member.includes("[]") &&
+        (type === "string" || type === "map<string, string>")
+      );
+    })
+    .map((member) => member.slice(path.length + 1));
+}
+
+/** Returns the `sensitive` of an object's schema item, which hides its secrets. */
+function hiddenSecrets(secrets: string[]): string {
+  // The schema takes one path, so several secrets hide the whole object.
+  return secrets.length === 1
+    ? `sensitive: { path: ${JSON.stringify(secrets[0]!.split("."))} }`
+    : "sensitive: true";
+}
+
+/**
  * Whether a call that sends an object sends every member that the config can
  * give, in one value or one by one. A list inside the object must be sent as one
  * value. An update that takes the members one by one must clear the ones that a
@@ -1515,7 +1547,13 @@ function applyFieldChoices(
           continue;
         }
         if (child.references) hasReference = true;
-        if (child.sensitive || (child.references && !choice?.external)) {
+        if (
+          (child.sensitive &&
+            !secretsInside(index, path).includes(
+              member.slice(path.length + 1),
+            )) ||
+          (child.references && !choice?.external)
+        ) {
           unsupported(`${member} needs custom handling`);
         }
       }
@@ -3075,6 +3113,7 @@ function resourceModule(
     shape,
     params,
     createdKey(context, operations.create, params),
+    read.takesConfig,
   );
 
   if (spec) {
@@ -3099,6 +3138,9 @@ function resourceModule(
       matchError: body.matchError,
       mappers: body.mappers,
       makesToken: requests.code.some((code) => code.includes("randomUUID()")),
+      secretHelpers: ["checkedSecrets", "withSecrets"].filter((name) =>
+        [...requests.code, read.code].some((code) => code.includes(`${name}(`)),
+      ),
       leavesOutputs: read.code.includes("withoutOutputs("),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
@@ -3193,6 +3235,9 @@ type ImportedNames = {
   /** Whether a request has an idempotency token. */
   makesToken: boolean;
 
+  /** The functions of `src/resources/utils/secrets`. */
+  secretHelpers: string[];
+
   /** Whether the read leaves out the outputs inside an input. */
   leavesOutputs: boolean;
 
@@ -3280,6 +3325,9 @@ function resourceImports(
     ...(names.findsEntry
       ? [{ from: "src/resources/utils/find-entry", names: ["findEntry"] }]
       : []),
+    ...(names.secretHelpers.length
+      ? [{ from: "src/resources/utils/secrets", names: names.secretHelpers }]
+      : []),
     ...(names.leavesOutputs
       ? [
           {
@@ -3343,7 +3391,11 @@ function schemaItems(
         ? "immutable: true"
         : "",
       param.role ? `${param.role}: true` : "",
-      param.field.sensitive ? "sensitive: true" : "",
+      param.field.sensitive
+        ? "sensitive: true"
+        : context.spec && secretsInside(index, param.path).length
+          ? hiddenSecrets(secretsInside(index, param.path))
+          : "",
       choice?.default !== undefined
         ? `default: ${Array.isArray(choice.default) ? `v.parse(${value}, ${JSON.stringify(choice.default)})` : JSON.stringify(choice.default)}`
         : "",
@@ -3944,6 +3996,7 @@ function entryProjections(
 // A param left out of the config is unset with the value that the blueprint
 // lists for the update call.
 function updateSource(
+  index: FieldIndex,
   update: DraftOperation,
   repeated: Param[],
   spec?: Decisions,
@@ -3956,10 +4009,14 @@ function updateSource(
     if (param.immutable) return undefined;
     if (spec) {
       const choice = spec.fields[param.path];
+      const secrets = secretsInside(index, param.path);
+      const value = secrets.length
+        ? `checkedSecrets(params.${param.name}, ${JSON.stringify(secrets)})`
+        : `params.${param.name}`;
       if (choice?.clear !== undefined) {
-        return `params.${param.name} ?? ${JSON.stringify(choice.clear)}`;
+        return `${value} ?? ${JSON.stringify(choice.clear)}`;
       }
-      return `params.${param.name}${choice?.default === null ? " ?? undefined" : ""}`;
+      return `${value}${choice?.default === null ? " ?? undefined" : ""}`;
     }
     const unset = param.field.clearRequest?.value;
     if (
@@ -4099,7 +4156,7 @@ function requestBuilders(
             immutable: param.immutable || param.update !== update,
           }))
         : params,
-      updateSource(update, repeated, context.spec),
+      updateSource(context.index, update, repeated, context.spec),
       omitted,
       false,
       Boolean(context.spec),
@@ -4169,7 +4226,7 @@ function readParams(
   params: Param[],
   readValues: Map<string, string>,
   shape: ReadShape,
-): { code: string; type: string } {
+): { code: string; type: string; takesConfig: boolean } {
   const type = context.client.outputType(read.call);
   const entries = params
     .filter((param) => readValues.has(param.name))
@@ -4189,12 +4246,22 @@ function readParams(
       const input = outputs.length
         ? `withoutOutputs(${value}, ${JSON.stringify(outputs)})`
         : value;
-      return `  ${param.name}: ${input}${unset === undefined ? "" : ` ?? ${JSON.stringify(unset)}`},`;
+      const secrets = context.spec
+        ? secretsInside(context.index, param.path)
+        : [];
+      const whole = secrets.length
+        ? `withSecrets(${input}, config?.${param.name}, ${JSON.stringify(secrets)})`
+        : input;
+      return `  ${param.name}: ${whole}${unset === undefined ? "" : ` ?? ${JSON.stringify(unset)}`},`;
     });
+  const config = entries.some((entry) => entry.includes("config?."))
+    ? `, config?: ${context.name}CreateParams`
+    : "";
 
   return {
-    code: `const readParams = (output: ${context.spec ? readOutputType(type, shape) : shape.list === undefined ? type : listEntryType(type, shape.list)}) => ({\n${entries.join("\n")}\n});`,
+    code: `const readParams = (output: ${context.spec ? readOutputType(type, shape) : shape.list === undefined ? type : listEntryType(type, shape.list)}${config}) => ({\n${entries.join("\n")}\n});`,
     type,
+    takesConfig: config !== "",
   };
 }
 
@@ -4329,6 +4396,8 @@ function operationBodies(
   params: Param[],
   /** The statements that return the create's result from its call's `output`. */
   created: string[] | undefined,
+  /** Whether `readParams` takes the config too. */
+  takesConfig: boolean,
 ): {
   code: string[];
   /** The functions that the operations share, if any. */
@@ -4454,6 +4523,7 @@ function operationBodies(
         : []),
     );
   }
+  const config = takesConfig ? ", params" : "";
   const code = [
     `${todoLines([...create.todos, ...(spec ? [] : createTodos(context, create))], "    ")}    create: async (params) => {${preflight}\n${tryCall(
       created
@@ -4472,10 +4542,10 @@ function operationBodies(
       "mapToStandardCreateError",
       !preflight || sharedRead,
     )}\n    },`,
-    `${todoLines(readTodos, "    ")}    read: async (key${waits?.create ? ", context" : ""}) => {\n${
+    `${todoLines(readTodos, "    ")}    read: async (key${waits?.create ? ", context" : takesConfig ? ", _context" : ""}${config}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return { ...key, ...readParams(output)${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
-        : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}) };`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return { ...key, ...readParams(output${config})${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
+        : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}${config}) };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
     `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
