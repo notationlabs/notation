@@ -50,7 +50,7 @@ const diff = (filter, ...folders) => [
     : []),
 ];
 
-const folders = ["packages/cloudflare", "packages/aws"];
+const folders = ["packages"];
 const checks = selectChecks({
   paths: diff("d", ...folders),
   added: new Set(diff("A", ...folders)),
