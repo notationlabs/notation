@@ -2900,6 +2900,22 @@ function applyFieldChoices(
         .filter((member) => index.ancestors(member).includes(path));
       for (const member of nested) {
         const child = index.get(member);
+        // A service can show such a secret only once.
+        const shown =
+          child.sensitive &&
+          child.role === "output" &&
+          [create, ...updates].find(({ call }) =>
+            call.returns.some(
+              (entry) =>
+                isMapped(entry) &&
+                [member, ...index.ancestors(member)].includes(entry.field),
+            ),
+          );
+        if (shown) {
+          unsupported(
+            `${shown.call.name} returns the secret ${member}, which the resource would lose. Write the resource by hand, or add ${member} to omitFields and say in the docs how to get the secret`,
+          );
+        }
         // The schema and the read leave these out.
         if (
           outputsInside(index, path).some(

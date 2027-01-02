@@ -67,7 +67,7 @@ export const users = new WorkSpacesWebUserSettings("portal:users", {
 
 **A change of a timeout ends all active sessions.** Changes of the five permissions apply only to new sessions.
 
-Notation doesn't manage the branding of the portal, because AWS never returns the uploaded images.
+Notation doesn't manage the branding of the portal, because AWS never returns the uploaded images. AWS doesn't say whether an update of the user settings keeps branding that it isn't sent, so check the branding after you change them.
 
 ## Network settings
 

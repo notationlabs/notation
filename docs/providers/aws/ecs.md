@@ -156,7 +156,7 @@ Deploy fails if an active service of the cluster already has the name. The ARN o
 
 ### What deploy doesn't manage
 
-`ECSService` has no parameter for Service Connect, EBS volumes configured at launch, VPC Lattice, gateway connectors or the resolution of metrics. ECS doesn't return them as settings of the service, and the log options of Service Connect can contain secrets. An update leaves them as they are.
+`ECSService` has no parameter for Service Connect, EBS volumes configured at launch, VPC Lattice, gateway connectors or the resolution of metrics. ECS doesn't return them as settings of the service, and the log options of Service Connect can contain secrets. An update leaves them as they are, except that it isn't known whether it keeps gateway connectors. If you add one outside Notation, check it after each update.
 
 The `hookDetails` of a lifecycle hook are stored in state as text, so don't put a secret in them.
 

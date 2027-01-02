@@ -98,5 +98,12 @@
       "value": true,
       "evidence": "It stops only the tasks of the service. Without it, ECS refuses to delete a service that is not scaled down to zero tasks."
     }
-  ]
+  ],
+  "omitEvidence": {
+    "monitoring": "Tested in eu-west-2 on 2 January 2027 with a Fargate service and a desired count of 0: UpdateService without the field kept it, with the same task definition, with a new one, and with forceNewDeployment.",
+    "serviceConnectConfiguration": "Tested in eu-west-2 on 2 January 2027 with a Fargate service and a desired count of 0: UpdateService without the field kept it, with the same task definition, with a new one, and with forceNewDeployment.",
+    "volumeConfigurations": "Tested in eu-west-2 on 2 January 2027 with a Fargate service and a desired count of 0: UpdateService without the field kept it, with the same task definition, with a new one, and with forceNewDeployment.",
+    "vpcLatticeConfigurations": "Tested in eu-west-2 on 2 January 2027 with a Fargate service and a desired count of 0: UpdateService without the field kept it, with the same task definition, with a new one, and with forceNewDeployment.",
+    "gatewayConnectors": "Not tested, because a gateway needs a paid load balancer. UpdateService kept the four other fields that the resource leaves out. The docs of the resource say that this one is unknown."
+  }
 }

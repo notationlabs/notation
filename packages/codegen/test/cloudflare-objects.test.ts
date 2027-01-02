@@ -29,6 +29,19 @@ describe("an object of a Cloudflare resource", () => {
     expect(code(pool, decisions)).toMatch(pattern);
   });
 
+  it("is refused if it would lose a secret that Cloudflare shows once", () => {
+    const b = structuredClone(pool);
+    const origins = b.fields.find((field) => field.name === "origins")!;
+    const added = { ...origins.fields![0]!, name: "token", role: "output" };
+    origins.fields!.push({ ...added, sensitive: true } as never);
+    expect(() => code(b, decisions)).toThrow(
+      /returns the secret origins\S*token, which the resource would lose/,
+    );
+    const omitFields = ["origins[].token"];
+    // The read strips it, so that the state never has it.
+    expect(code(b, { ...decisions, omitFields })).toContain('"[].token"])');
+  });
+
   it("is refused if the update can't change a member", () => {
     const b = structuredClone(pool);
     const origins = b.fields.find((field) => field.name === "origins")!;

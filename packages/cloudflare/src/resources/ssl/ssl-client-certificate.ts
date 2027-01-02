@@ -117,26 +117,6 @@ const readParams = (output: NonNullable<GetClientCertificateOutput>) => ({
   FingerprintSha256: output.fingerprint_sha256,
 });
 
-const readOutput = async (key: SSLClientCertificateKey) => {
-  let output: GetClientCertificateOutput | undefined;
-  try {
-    output = await ssl.getClientCertificate(keyRequest(key));
-  } catch (error) {
-    const known =
-      matchError(error, ssl.getClientCertificate) ??
-      (errorMetadata(error)?.status === 404
-        ? { kind: "not found" as const }
-        : undefined);
-    if (known?.kind !== "not found") {
-      throw mapToStandardError(error, { known });
-    }
-  }
-  if (!output || ["revoked"].includes(String(output.status))) {
-    throw new ResourceNotFoundError("SSLClientCertificate was not found");
-  }
-  return output;
-};
-
 /**
  * Untested. Replacement is disabled. A client certificate issued by the
  * Cloudflare-managed CA for authenticating requests to a zone.
@@ -163,7 +143,22 @@ export const SSLClientCertificate = sslClientCertificate
     },
 
     read: async (key) => {
-      const output = await readOutput(key);
+      let output: GetClientCertificateOutput | undefined;
+      try {
+        output = await ssl.getClientCertificate(keyRequest(key));
+      } catch (error) {
+        const known =
+          matchError(error, ssl.getClientCertificate) ??
+          (errorMetadata(error)?.status === 404
+            ? { kind: "not found" as const }
+            : undefined);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SSLClientCertificate was not found");
+      }
       return { ...key, ...readParams(output) };
     },
 

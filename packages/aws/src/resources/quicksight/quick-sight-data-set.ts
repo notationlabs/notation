@@ -1476,15 +1476,37 @@ const readOutput = async (key: QuickSightDataSetKey) => {
  * Refuses an update of a dataset with settings that the resource can't manage.
  * `UpdateDataSet` has no partial updates, so it would remove them.
  */
-const checkUnmanaged = async (key: QuickSightDataSetKey) => {
+const checkUnmanaged = async (
+  key: QuickSightDataSetKey,
+  params: QuickSightDataSetUpdateParams,
+) => {
   const { DataSet } = await readOutput(key);
-  for (const name of [
-    "DataPrepConfiguration",
-    "SemanticModelConfiguration",
-  ] as const) {
-    if (DataSet?.[name] !== undefined) {
+  const tags = DataSet?.RowLevelPermissionTagConfiguration;
+  const unmanaged = {
+    DataPrepConfiguration: DataSet?.DataPrepConfiguration,
+    SemanticModelConfiguration: DataSet?.SemanticModelConfiguration,
+    TagRuleConfigurations: tags?.TagRuleConfigurations?.length,
+    MatchAllValue: tags?.TagRules?.find(
+      (rule) => rule.MatchAllValue !== undefined,
+    ),
+  };
+  for (const [name, value] of Object.entries(unmanaged)) {
+    if (value) {
       throw new Error(
         `An update would remove the ${name} of this QuickSightDataSet, which Notation can't manage. Change the dataset in QuickSight, and then make the same change in the code.`,
+      );
+    }
+  }
+  // Without these rules, people would see data that they couldn't see before.
+  const rules = {
+    RowLevelPermissionDataSet: DataSet?.RowLevelPermissionDataSet,
+    RowLevelPermissionTagConfiguration: tags,
+    ColumnLevelPermissionRules: DataSet?.ColumnLevelPermissionRules?.length,
+  };
+  for (const [name, value] of Object.entries(rules)) {
+    if (value && params[name as keyof typeof rules] === undefined) {
+      throw new Error(
+        `An update would remove the ${name} of this QuickSightDataSet, which the code doesn't have. Add it to the code, or remove it in QuickSight.`,
       );
     }
   }
@@ -1601,7 +1623,7 @@ export const QuickSightDataSet = quickSightDataSet
         );
       const quickSight = quickSightClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {
-        await checkUnmanaged(key);
+        await checkUnmanaged(key, params);
         try {
           await quickSight.updateDataSet(updateRequest(key, params));
         } catch (error) {
