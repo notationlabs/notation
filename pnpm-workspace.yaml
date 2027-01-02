@@ -30,6 +30,17 @@ minimumReleaseAgeExclude:
   - '@notation/blueprints-aws-dynamodb@0.1.1'
   - '@notation/blueprints-aws-s3@0.3.0'
   - '@notation/blueprints-blood@0.1.0'
+  - '@notation/blueprints-aws-detective@0.1.1'
+  - '@notation/blueprints-aws-dlm@0.1.1'
+  - '@notation/blueprints-aws-emr-serverless@0.1.1'
+  - '@notation/blueprints-aws-firehose@0.1.1'
+  - '@notation/blueprints-aws-grafana@0.1.1'
+  - '@notation/blueprints-aws-mwaa@0.1.1'
+  - '@notation/blueprints-aws-pipes@0.1.1'
+  - '@notation/blueprints-aws-ram@0.1.1'
+  - '@notation/blueprints-aws-rbin@0.1.1'
+  - '@notation/blueprints-aws-route53profiles@0.1.1'
+  - '@notation/blueprints-aws-signer@0.1.1'
 overrides:
   lodash-es@<4.18.1: ^4.18.1
   js-yaml@3: ^3.15.2

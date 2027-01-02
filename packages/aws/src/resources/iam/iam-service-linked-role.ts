@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -8,7 +8,7 @@ import {
 } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import { iamClient } from "src/resources/utils/aws-clients";
-import { change } from "src/resources/utils/calls";
+import { change, orMissing, readOrMissing } from "src/resources/utils/calls";
 import { mapToStandardError } from "src/resources/utils/errors";
 import { keepContext, waiting } from "src/resources/utils/wait";
 import { createError, readError } from "./errors";
@@ -31,7 +31,6 @@ const iamServiceLinkedRole = resource<IAMServiceLinkedRoleSchema>({
   type: "aws/iam/IAMServiceLinkedRole",
   provider: "@notation/aws/resources",
   deletes: "role that the AWS service uses in the whole account",
-  untested: true,
   readLagsCreate: true,
 });
 
@@ -90,10 +89,10 @@ const iamServiceLinkedRoleSchema = iamServiceLinkedRole.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A role that one AWS service uses in the
- * account. The service defines its trust policy and permissions. Create fails
- * when the account has the role, and deploy doesn't take it over. Delete waits
- * until IAM has checked that the service no longer needs the role.
+ * A role that one AWS service uses in the account. The service defines its
+ * trust policy and permissions. Create fails when the account has the role, and
+ * deploy doesn't take it over. Delete waits until IAM has checked that the
+ * service no longer needs the role.
  *
  * Follows the blueprint `aws/iam/service-linked-role` at version 1.0.0.
  */
@@ -163,7 +162,13 @@ export const IAMServiceLinkedRole = iamServiceLinkedRoleSchema.defineOperations(
             taskId,
           });
         }
-        const { Status, Reason } = await getDeletion(taskId);
+        const deletion = await getDeletion(taskId);
+        // IAM can take a moment to find the task that it just started.
+        if (!deletion) {
+          if (!(await roleExists(RoleName))) return;
+          throw waiting(`IAM to delete the role ${RoleName}`, context);
+        }
+        const { Status, Reason } = deletion;
         if (Status === "SUCCEEDED") return;
         if (Status === "FAILED") {
           throw new ResourceDeletionRefusedError(
@@ -173,7 +178,10 @@ export const IAMServiceLinkedRole = iamServiceLinkedRoleSchema.defineOperations(
         throw waiting(`IAM to delete the role ${RoleName}`, context);
       }),
 
-    rejectChange: (previous, desired) => {
+    rejectChange: (previous, desired, { replace }) => {
+      if (replace) {
+        return "Replacing this IAMServiceLinkedRole would delete the role while the AWS service still uses it. Declare another one with a new ID instead. Remove this one when nothing needs it.";
+      }
       if (!desired || isUnknownAfterApply(desired.Description)) {
         return undefined;
       }
@@ -207,15 +215,16 @@ async function getRole(RoleName: string) {
   }
 }
 
-async function getDeletion(DeletionTaskId: string) {
-  try {
-    return await iamClient().getServiceLinkedRoleDeletionStatus({
-      DeletionTaskId,
-    });
-  } catch (error) {
-    throw mapToStandardError(error);
-  }
-}
+const roleExists = async (RoleName: string) =>
+  (await orMissing(getRole(RoleName))) !== undefined;
+
+/** The status of a deletion, or undefined if IAM can't find the task. */
+const getDeletion = (DeletionTaskId: string) =>
+  orMissing(
+    readOrMissing("The deletion", () =>
+      iamClient().getServiceLinkedRoleDeletionStatus({ DeletionTaskId }),
+    ),
+  );
 
 type Reason = { Reason?: string; RoleUsageList?: object[] } | undefined;
 

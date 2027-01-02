@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError, sameValue } from "@notation/resource";
 import type { GetBucketNotificationConfigurationOutput } from "@notation/blueprints-aws-s3";
@@ -161,7 +161,6 @@ const bucketNotificationConfiguration =
     type: "aws/s3/BucketNotificationConfiguration",
     provider: "@notation/aws/resources",
     deletes: false,
-    untested: true,
     // A put replaces the whole configuration, whoever wrote it.
     requireCreateResult: true,
     // S3 deletes the configuration with the bucket.
@@ -197,12 +196,11 @@ const put = (settings: Settings) => (target: BucketTarget) =>
   });
 
 /**
- * Untested. Replacement is disabled. Where a bucket sends its events: queues,
- * topics, functions and EventBridge. A bucket has one configuration, and deploy
- * manages all of it. Create fails if the bucket already sends events, and
- * deploy doesn't take the configuration over. If someone else writes one
- * between the read and the create, deploy overwrites it. Delete removes the
- * whole configuration.
+ * Where a bucket sends its events: queues, topics, functions and EventBridge. A
+ * bucket has one configuration, and deploy manages all of it. Create fails if
+ * the bucket already sends events, and deploy doesn't take the configuration
+ * over. If someone else writes one between the read and the create, deploy
+ * overwrites it. Delete removes the whole configuration.
  *
  * Follows the blueprint `aws/s3/notification-configuration` at version 1.3.0.
  */
@@ -258,6 +256,11 @@ export const BucketNotificationConfiguration = bucketNotificationConfiguration
         `Expected at least one destination: ${NAMES.join(", ")}.`,
       );
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this BucketNotificationConfiguration would stop the events of the bucket, and S3 doesn't send the missed ones later. For another bucket, declare another one with its own ID."
+        : undefined,
   });
 
 export type BucketNotificationConfigurationInstance = InstanceType<

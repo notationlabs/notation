@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { isUnknownAfterApply, resource } from "@notation/resource";
 import { errorMetadata } from "@notation/blueprints-core";
@@ -100,7 +100,6 @@ const cognitoManagedLoginBranding = resource<CognitoManagedLoginBrandingSchema>(
     type: "aws/cognito-identity-provider/CognitoManagedLoginBranding",
     provider: "@notation/aws/resources/cognito-identity-provider",
     deletes: "style of the sign-in pages",
-    untested: true,
     // The style belongs to the pool, and is assigned to the client.
     blocksDeleteOf: [CognitoUserPool.type, CognitoUserPoolClient.type],
   },
@@ -154,10 +153,9 @@ const cognitoManagedLoginBrandingSchema =
   } as const);
 
 /**
- * Untested. Replacement is disabled. The style of the managed sign-in pages of
- * an app client. Create fails when the client has a style, and deploy never
- * takes over a style that it didn't create. Delete succeeds when the style or
- * the pool is already gone.
+ * The style of the managed sign-in pages of an app client. Create fails when the
+ * client has a style, and deploy never takes over a style that it didn't create.
+ * Delete succeeds when the style or the pool is already gone.
  *
  * Without Settings, a new style looks like Cognito's own. Deploy then keeps what
  * someone sets in the editor of the console.
