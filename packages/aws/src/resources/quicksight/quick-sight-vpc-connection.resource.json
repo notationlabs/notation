@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/quicksight/vpc-connection",
+  "level": "untested",
+  "deletes": false,
+  "outputs": ["Arn"],
+  "fields": {
+    "SubnetIds": {
+      "external": true,
+      "writeOnly": true
+    },
+    "SecurityGroupIds": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "DnsResolvers": {
+      "required": true
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/quicksight/limits-profile",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "description": {
+      "required": true
+    }
+  }
+}
