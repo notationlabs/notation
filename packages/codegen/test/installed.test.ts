@@ -92,7 +92,7 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
-  // `FolderArns` is a list, and the draft reads one ARN.
+  // `FolderArns` is a list, and the draft derives one ARN from the folder.
   "aws/quicksight/data-set": [
     "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
   ],
