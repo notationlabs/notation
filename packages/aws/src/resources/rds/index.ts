@@ -1,0 +1,6 @@
+export * from "./rds-blue-green-deployment";
+export * from "./rds-global-cluster";
+export * from "./rdsdb-cluster-endpoint";
+export * from "./rdsdb-proxy-endpoint";
+export * from "./rdsdb-proxy";
+export * from "./rdsdb-shard-group";

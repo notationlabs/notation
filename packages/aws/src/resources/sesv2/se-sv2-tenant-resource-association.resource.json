@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/sesv2/tenant-resource-association",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "TenantName": {
+      "external": true
+    }
+  },
+  "omitRequests": ["Filter"]
+}

@@ -15,11 +15,12 @@ const reviewer = { id: "resource-reviewer" };
 // For reviews and live tests, which don't compile Blood.
 const small = { id: "review" };
 
-const MAX_BUILDS = 8;
+const MAX_BUILDS = 12;
 const MAX_REPAIRS = 3;
 const MAX_UPDATES = 10;
-const CHECKS = ["integration-tests", "blood-tests (engine)"];
-// For a change that passed CHECKS before the default branch moved. The whole suite runs again on the default branch.
+// CI is off, as .github/workflows/pr.test.yaml explains. With CI on, these are "integration-tests" and "blood-tests (engine)".
+const CHECKS: string[] = [];
+// After the default branch moved. The hub refuses to merge an updated pull request without them.
 const MERGE_CHECKS = ["merge-check"];
 // The agents don't get a Cloudflare token. The hub's proxy adds it to their calls, as cloudflare-proxy.mjs explains. For
 // AWS, they get credentials that last an hour, through aws-config.
@@ -33,7 +34,7 @@ const CONFLICT = "Only the default branch moved, and it conflicts with this chan
 
 type Issue = { number: number; title: string; body: string | null };
 type Work = { pull: github.PullRequest; notes?: string };
-type Verdicts = { checks: github.CheckResults; live?: CommandResult; opinion: Review };
+type Verdicts = { checks?: github.CheckResults; live?: CommandResult; opinion: Review };
 
 export default workflow<{ repo: string; issue: Issue }, string>(async function* (step, { params: { issue } }) {
   let work: Work | undefined;
@@ -47,11 +48,11 @@ export default workflow<{ repo: string; issue: Issue }, string>(async function* 
     // The reviewer has already read the rest of the change.
     const context = reviewed ? { task: `You reviewed commit ${reviewed} of this change before. Since then, the builder repaired it, and may have merged the default branch. Only check that the repair fixes these findings and breaks nothing else:\n\n${findings}` } : undefined;
 
-    const [checks, live, opinion] = yield* step.all(`verify:${round}`, [
-      step.call(`checks:${round}`, github.checks(pull, CHECKS)),
+    const [live, opinion] = yield* step.all(`verify:${round}`, [
       step.call(`live:${round}`, run('node "$FACTORY_BASE_DIR/.factory/e2e.mjs"', { name: "live tests", at: pull, secrets, container: small })),
       step.call(`review:${round}`, review(reviewer, { at: pull, secrets, container: small, context })),
     ]);
+    const checks = CHECKS.length ? yield* step.call(`checks:${round}`, github.checks(pull, CHECKS)) : undefined;
     reviewed = pull.head;
     yield* report(step, `report:${round}`, pull, { checks, live, opinion });
     findings = problems({ checks, live, opinion });
@@ -127,7 +128,7 @@ async function* land(step: StepRunner, round: string, work: Work, verdicts: Verd
       // Someone pushed to the default branch in the meantime.
       if (checks.conflict) continue;
     }
-    if (yield* step.call(`merge:${key}`, github.merge(pull, [checks, ...approvals]))) return work;
+    if (yield* step.call(`merge:${key}`, github.merge(pull, [...(checks ? [checks] : []), ...approvals]))) return work;
   }
   throw new Error(`The default branch kept moving after ${MAX_UPDATES} updates.`);
 }
@@ -158,9 +159,9 @@ async function* report(step: StepRunner, key: string, pull: github.PullRequest, 
     `**${opinion.verdict === "approved" ? "Approved" : "Needs a fix"}.** ${opinion.summary}`,
     [
       ...(live ? [`- Live tests: ${live.code === 0 ? "passed" : "failed"}`] : []),
-      ...checks.passed.map((name) => `- ${name}: passed`),
-      ...checks.failed.map((name) => `- ${name}: failed`),
-      ...(checks.conflict ? ["- The change conflicts with the default branch"] : []),
+      ...(checks?.passed ?? []).map((name) => `- ${name}: passed`),
+      ...(checks?.failed ?? []).map((name) => `- ${name}: failed`),
+      ...(checks?.conflict ? ["- The change conflicts with the default branch"] : []),
     ].join("\n"),
   ];
   try {

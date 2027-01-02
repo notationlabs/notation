@@ -4,9 +4,12 @@ import {
   type Deployment,
   type PreparedApp,
   type ReconcilerEventEmitter,
+  type ResourceAnswerer,
 } from "@notation/core";
 import { randomUUID } from "node:crypto";
+import { createAnswerer } from "./answer";
 import { markShown, markUnchanged } from "./cli-error";
+import { isInteractive } from "./environment";
 import { runInterruptibly } from "./interrupt";
 import type { Logger } from "./logger";
 import { createJsonOutput, type OutputMode } from "./output";
@@ -42,6 +45,8 @@ export type RunContext = {
   emit: ReconcilerEventEmitter;
   executionId: string;
   signal: AbortSignal;
+  /** Not set when nobody can be asked, as in CI or with JSON output. */
+  answer?: ResourceAnswerer;
 };
 
 /** Runs a deploy or a destroy, and shows its events and its result. */
@@ -66,7 +71,11 @@ export async function showRun(
   let started = false;
   let changing = false;
   const stateless = opts.app.deployment.state === false;
-  const runWith = async (emit: ReconcilerEventEmitter, signal: AbortSignal) => {
+  const runWith = async (
+    emit: ReconcilerEventEmitter,
+    signal: AbortSignal,
+    answer?: ResourceAnswerer,
+  ) => {
     try {
       await run({
         emit: (event) => {
@@ -84,6 +93,7 @@ export async function showRun(
         },
         executionId,
         signal,
+        answer,
       });
     } catch (error) {
       if (finished && acted) markShown(error);
@@ -110,7 +120,13 @@ export async function showRun(
   await runInterruptibly(
     async (signal) => {
       try {
-        await runWith(view.emit, signal);
+        await runWith(
+          view.emit,
+          signal,
+          isInteractive()
+            ? createAnswerer({ pause: view.pause, signal })
+            : undefined,
+        );
       } catch (error) {
         if (signal.aborted) view.stop();
         else if (finished && acted) view.finish();
