@@ -2,7 +2,7 @@
 
 A metric filter watches the events that arrive in a log group, and publishes a CloudWatch metric for those that match a pattern. You can then put an alarm on the metric, for example to hear about errors that a function only writes to its log.
 
-`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. `cloudwatchLogs.CloudWatchLogsLogStream` manages a [log stream](#log-stream), and is **Untested**. To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
+`cloudwatchLogs.CloudWatchLogsMetricFilter` from `@notation/aws/resources` manages a metric filter. `cloudwatchLogs.CloudWatchLogsLogStream` manages a [log stream](#log-stream), and is **Untested**. So are the classes for [log delivery](#log-delivery) and [scheduled queries](#scheduled-query). To manage the log group of a Lambda function, see [Lambda](./lambda.md#reference-resource-group-properties).
 
 ## Count the errors of a function
 
@@ -96,6 +96,88 @@ export const importer = new cloudwatchLogs.CloudWatchLogsLogStream("logs:importe
 - Both names are fixed. Deploy refuses a stream that already exists.
 - **Use it in log groups with few streams.** To find the stream, deploy lists the streams of the group page by page, which is slow in a group with thousands of them.
 
+## Log delivery
+
+Some AWS services deliver their logs through CloudWatch Logs. A delivery source is the AWS resource that makes the logs, and a delivery destination is where they go.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `CloudWatchLogsDeliverySource` | The resource that sends logs | **Untested** |
+| `CloudWatchLogsDeliveryDestination` | The bucket, log group or stream that gets logs | **Untested** |
+
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
+
+```ts [infra/logs.ts]
+import { cloudwatchLogs } from "@notation/aws/resources";
+
+export const source = new cloudwatchLogs.CloudWatchLogsDeliverySource("logs:cdn", {
+  config: {
+    DeliverySourceName: "shop-cdn",
+    ResourceArn: "arn:aws:cloudfront::123456789012:distribution/E1ABCDEF2GHIJK",
+    LogType: "ACCESS_LOGS",
+    Tags: {},
+  },
+});
+
+export const archive = new cloudwatchLogs.CloudWatchLogsDeliveryDestination("logs:archive", {
+  config: {
+    DeliveryDestinationName: "shop-archive",
+    DeliveryDestinationType: "S3",
+    DeliveryDestinationConfiguration: {
+      destinationResourceArn: "arn:aws:s3:::shop-logs",
+    },
+    OutputFormat: "json",
+    Tags: {},
+  },
+});
+```
+
+**Logs flow only when a delivery connects the two.** Notation has no class for it, so create it outside Notation with the name of the source and the output `Arn` of the destination. Delete it before you destroy either of them.
+
+- The names are fixed. `Tags` is required, but can be `{}`. AWS's documentation disagrees on whether the tags can change later, so a change of them might fail.
+- Deploy can't see whether someone changed the `ResourceArn` outside your code.
+- For traces to X-Ray, set `DeliveryDestinationType: "XRAY"` and a `RoleArn`, and leave out `DeliveryDestinationConfiguration`.
+- Deploy refuses a source or destination that already exists. If someone creates one with the same name between Notation's check and its create, deploy overwrites it.
+
+## Scheduled query
+
+A scheduled query runs a query on a schedule and can write the results to S3.
+
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| `CloudWatchLogsScheduledQuery` | A query, its schedule and where its results go | **Untested** |
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production logs first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+
+```ts [infra/logs.ts]
+import { cloudwatchLogs } from "@notation/aws/resources";
+
+export const daily = new cloudwatchLogs.CloudWatchLogsScheduledQuery("logs:daily-errors", {
+  config: {
+    ScheduledQueryName: "shop-daily-errors",
+    QueryLanguage: "CWLI",
+    QueryString: "filter @message like /ERROR/ | stats count() by bin(1h)",
+    LogGroupIdentifiers: ["/shop/jobs"],
+    ScheduleExpression: "cron(0 6 * * ? *)",
+    StartTimeOffset: 86400,
+    ExecutionRoleArn: "arn:aws:iam::123456789012:role/shop-queries",
+    DestinationConfiguration: {
+      s3Configuration: {
+        destinationIdentifier: "s3://shop-logs/errors",
+        roleArn: "arn:aws:iam::123456789012:role/shop-queries",
+      },
+    },
+  },
+});
+```
+
+- `StartTimeOffset` is how many seconds back the query looks. **You pay for the data that each run scans.**
+- `ScheduledQueryName` is fixed. You can change an optional parameter, but not remove it. To pause the query, set `State: "DISABLED"`.
+- Don't write secrets into `QueryString`, because it is in the state as plain text.
+- Deleting the query keeps the results that it already wrote.
+
 ## Permissions
 
 For a metric filter, deploy needs `logs:PutMetricFilter`, `logs:DescribeMetricFilters` and `logs:DeleteMetricFilter` on the log group. For a log stream, it needs `logs:CreateLogStream`, `logs:DescribeLogStreams` and `logs:DeleteLogStream`.
+
+For log delivery, deploy needs `logs:PutDeliverySource`, `logs:GetDeliverySource` and `logs:DeleteDeliverySource`, and the same three actions for `DeliveryDestination`. For a scheduled query, it needs `logs:CreateScheduledQuery`, `logs:GetScheduledQuery`, `logs:UpdateScheduledQuery`, `logs:DeleteScheduledQuery` and `logs:ListTagsForResource`, and `iam:PassRole` for its roles. All of them need `logs:TagResource` and `logs:UntagResource` for tags. A destination with `RoleArn` needs `iam:PassRole` for the role.

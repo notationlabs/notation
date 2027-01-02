@@ -5,4 +5,5 @@ export * from "./iam-open-id-connect-provider";
 export * from "./iam-policy";
 export * from "./iam-policy-version";
 export * from "./iam-saml-provider";
+export * from "./iam-server-certificate";
 export * from "./iam-workload-identity-provider";
