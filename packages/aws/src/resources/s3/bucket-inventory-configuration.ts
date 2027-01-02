@@ -69,7 +69,6 @@ const bucketInventoryConfiguration =
     provider: "@notation/aws/resources",
     deletes: false,
     requireCreateResult: true,
-    untested: true,
   });
 
 const bucketInventoryConfigurationItems = {
@@ -246,11 +245,10 @@ const readOutput = async (key: BucketInventoryConfigurationKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. A daily or weekly report of a bucket's
- * objects and their metadata, written to a destination bucket. Deploy reads the
- * resource before it creates it, and refuses one that exists. If someone else
- * creates it between the read and the create, deploy overwrites it or takes it
- * over.
+ * A daily or weekly report of a bucket's objects and their metadata, written to
+ * a destination bucket. Deploy reads the resource before it creates it, and
+ * refuses one that exists. If someone else creates it between the read and the
+ * create, deploy overwrites it or takes it over.
  *
  * Follows the blueprint `aws/s3/inventory-configuration` at version 1.3.0.
  */
