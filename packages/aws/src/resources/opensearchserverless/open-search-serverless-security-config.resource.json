@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/opensearchserverless/security-config",
+  "level": "untested",
+  "omitRequests": ["clientToken"],
+  "omitFields": ["iamIdentityCenterOptions"],
+  "omitEvidence": {
+    "iamIdentityCenterOptions": "Only a config of the type iamidentitycenter has these options, and its create requires them. The resource refuses them, and the type can't change, so it has none to lose."
+  },
+  "deletes": false,
+  "fields": {
+    "description": {
+      "required": true
+    },
+    "samlOptions": {
+      "required": true
+    },
+    "iamFederationOptions": {
+      "clearByOmission": true
+    }
+  }
+}

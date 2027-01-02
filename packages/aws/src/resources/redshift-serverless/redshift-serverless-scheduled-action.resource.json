@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/redshift-serverless/scheduled-action",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "targetAction": { "external": true },
+    "roleArn": { "external": true },
+    "namespaceName": { "external": true },
+    "enabled": { "required": true, "writeOnly": true },
+    "scheduledActionDescription": { "required": true },
+    "startTime": { "required": true },
+    "endTime": { "required": true }
+  }
+}

@@ -11,6 +11,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { iamClient } from "src/resources/utils/aws-clients";
+import type { IAMPolicyInstance } from "src/resources/iam/iam-policy";
 
 export type IAMRoleKey = {
   RoleName: string;
@@ -52,13 +53,17 @@ export type IAMRoleSchema = {
   ReadResult: IAMRoleReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type IAMRoleDependencies = {
+  policy: IAMPolicyInstance;
+};
+
 // TODO: A name is unique within one account, in every Region. Names are not
 //   distinguished by case: CreateRole with the name of a role in another letter
 //   case is refused with `EntityAlreadyExistsException`, and each call that takes
 //   a role's name finds the role by its name in any letter case.
 // TODO: The calls address the role by its name only. The path is part of the
 //   ARN, but no call takes it to find the role.
-// TODO: depend on aws/iam/policy, which has no resource in the package yet.
 const iamRole = resource<IAMRoleSchema>({
   type: "aws/iam/IAMRole",
   provider: "@notation/aws/resources",
@@ -426,81 +431,85 @@ const readParams = (output: GetRoleOutput) => ({
  *
  * Follows the blueprint `aws/iam/role` at version 1.5.1.
  */
-export const IAMRole = iamRole.defineSchema(iamRoleItems).defineOperations({
-  // TODO: when the resource exists, AWS answers a create with the same input
-  //   with "refused" and one with other input with "refused", with
-  //   EntityAlreadyExistsException already exists.
-  // TODO: IAM is eventually consistent. A role that GetRole already returns
-  //   can take a few seconds before AWS services and AssumeRole can use it, and
-  //   a trust policy or permissions change can take as long to apply.
-  // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
-  //   an "already exists" error, and deploy takes the existing resource over.
-  //   Throw another error in the catch to fail instead.
-  create: async (params) => {
-    const iam = iamClient();
-    try {
-      await iam.createRole(createRequest(params));
-    } catch (error) {
-      throw mapToStandardCreateError(error);
-    }
-  },
+export const IAMRole = iamRole
+  .defineSchema(iamRoleItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   EntityAlreadyExistsException already exists.
+    // TODO: IAM is eventually consistent. A role that GetRole already returns
+    //   can take a few seconds before AWS services and AssumeRole can use it, and
+    //   a trust policy or permissions change can take as long to apply.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const iam = iamClient();
+      try {
+        await iam.createRole(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
 
-  read: async (key) => {
-    let output: GetRoleOutput | undefined;
-    const iam = iamClient();
-    try {
-      output = await iam.getRole(keyRequest(key));
-    } catch (error) {
-      const known = matchError(error, iam.getRole);
-      if (known?.kind !== "not found") {
+    read: async (key) => {
+      let output: GetRoleOutput | undefined;
+      const iam = iamClient();
+      try {
+        output = await iam.getRole(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.getRole);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("IAMRole was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make UpdateRole only when Description, MaxSessionDuration or
+    //   MaxSigninSessionDuration changes; with ResetMaxSigninSessionDuration true
+    //   when MaxSigninSessionDuration is removed.
+    // TODO: after UpdateRole, make UpdateAssumeRolePolicy when
+    //   AssumeRolePolicyDocument changes.
+    // TODO: after UpdateRole, make PutRolePermissionsBoundary when the
+    //   permissions boundary is set or changed.
+    // TODO: after UpdateRole, make DeleteRolePermissionsBoundary when the
+    //   permissions boundary is removed.
+    // TODO: after UpdateRole, make TagRole when tags are added or their values
+    //   change.
+    // TODO: after UpdateRole, make UntagRole when tags are removed.
+    // TODO: the request of UpdateRole leaves out ResetMaxSigninSessionDuration,
+    //   which no field maps. `true` removes the role's
+    //   `MaxSigninSessionDuration`.
+    update: async (key, _patch, params) => {
+      const iam = iamClient();
+      try {
+        await iam.updateRole(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A program first deletes the role's inline policies
+    //   (aws/iam/role-policy), detaches its managed policies
+    //   (aws/iam/role-policy-attachment) and removes it from its instance
+    //   profiles (RemoveRoleFromInstanceProfile), which `DeleteConflictException`
+    //   names. Its tags and permissions boundary don't need to be removed first.
+    delete: async (key) => {
+      const iam = iamClient();
+      try {
+        await iam.deleteRole(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.deleteRole);
+        if (known?.kind === "not found") return;
         throw mapToStandardError(error, { known });
       }
-    }
-    if (!output) {
-      throw new ResourceNotFoundError("IAMRole was not found");
-    }
-    return { ...key, ...readParams(output) };
-  },
-
-  // TODO: make UpdateRole only when Description, MaxSessionDuration or
-  //   MaxSigninSessionDuration changes; with ResetMaxSigninSessionDuration true
-  //   when MaxSigninSessionDuration is removed.
-  // TODO: after UpdateRole, make UpdateAssumeRolePolicy when
-  //   AssumeRolePolicyDocument changes.
-  // TODO: after UpdateRole, make PutRolePermissionsBoundary when the
-  //   permissions boundary is set or changed.
-  // TODO: after UpdateRole, make DeleteRolePermissionsBoundary when the
-  //   permissions boundary is removed.
-  // TODO: after UpdateRole, make TagRole when tags are added or their values
-  //   change.
-  // TODO: after UpdateRole, make UntagRole when tags are removed.
-  // TODO: the request of UpdateRole leaves out ResetMaxSigninSessionDuration,
-  //   which no field maps. `true` removes the role's
-  //   `MaxSigninSessionDuration`.
-  update: async (key, _patch, params) => {
-    const iam = iamClient();
-    try {
-      await iam.updateRole(updateRequest(key, params));
-    } catch (error) {
-      throw mapToStandardError(error);
-    }
-  },
-
-  // TODO: A program first deletes the role's inline policies
-  //   (aws/iam/role-policy), detaches its managed policies
-  //   (aws/iam/role-policy-attachment) and removes it from its instance
-  //   profiles (RemoveRoleFromInstanceProfile), which `DeleteConflictException`
-  //   names. Its tags and permissions boundary don't need to be removed first.
-  delete: async (key) => {
-    const iam = iamClient();
-    try {
-      await iam.deleteRole(keyRequest(key));
-    } catch (error) {
-      const known = matchError(error, iam.deleteRole);
-      if (known?.kind === "not found") return;
-      throw mapToStandardError(error, { known });
-    }
-  },
-});
+    },
+  })
+  .requireDependencies<IAMRoleDependencies>()
+  .deriveParams(async () => ({}));
 
 export type IAMRoleInstance = InstanceType<typeof IAMRole>;

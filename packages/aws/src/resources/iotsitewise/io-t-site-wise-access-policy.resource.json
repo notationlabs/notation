@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/iotsitewise/access-policy",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "accessPolicyIdentity": {
+      "external": true
+    },
+    "accessPolicyResource": {
+      "external": true
+    }
+  }
+}

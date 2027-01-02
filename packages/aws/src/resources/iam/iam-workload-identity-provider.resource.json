@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/iam/workload-identity-provider",
+  "level": "untested",
+  "deletes": "signing keys and issuer",
+  "readCall": "GetWorkloadIdentityProvider",
+  "tags": false
+}

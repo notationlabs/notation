@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-metering-policy",
+  "level": "untested",
+  "waitStates": {
+    "State": ["pending", "modifying", "deleting"]
+  },
+  "waitForDelete": true,
+  "deletes": false,
+  "omitRequests": ["DryRun", "TransitGatewayMeteringPolicyIds"],
+  "deletedStates": {
+    "State": ["deleted"]
+  },
+  "fields": {
+    "TransitGatewayId": {
+      "external": true
+    }
+  }
+}

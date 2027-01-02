@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/sagemaker/model-explainability-job-definition",
+  "level": "untested",
+  "deletes": false,
+  "tags": {
+    "resource": "JobDefinitionArn"
+  },
+  "fields": {
+    "RoleArn": {
+      "external": true
+    },
+    "ModelExplainabilityJobInput": {
+      "external": true
+    },
+    "ModelExplainabilityJobOutputConfig": {
+      "external": true
+    },
+    "NetworkConfig": {
+      "external": true
+    }
+  }
+}

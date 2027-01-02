@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/ec2/vpc-block-public-access-exclusion",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["DryRun", "VpcId", "ExclusionIds"],
+  "fields": {
+    "SubnetId": {
+      "external": true,
+      "required": true
+    }
+  }
+}

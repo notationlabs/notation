@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/lightsail/domain",
+  "level": "untested",
+  "deletes": "DNS records",
+  "tags": false
+}

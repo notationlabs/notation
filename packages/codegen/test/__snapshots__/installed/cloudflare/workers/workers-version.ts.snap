@@ -278,9 +278,6 @@ const workersVersionItems = {
   //   invalid input: A name that another module has, with or without a leading
   //   `./`.
   // TODO: modules[].name: A module without a name is left out of the version.
-  // TODO: GET
-  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
-  //   doesn't return it.
   /**
    * Code, sourcemaps, and other content used at runtime.
    *
@@ -1102,9 +1099,6 @@ const workersVersionItems = {
   // TODO: containers[].name: The OpenAPI model lists only `class_name`. A
   //   container with only `name`, which an export names in `container`, is
   //   accepted, read back as sent, and enables the export's namespace.
-  // TODO: GET
-  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
-  //   doesn't return it.
   /** List of containers attached to a Worker. */
   Containers: {
     propertyType: "param",
@@ -1122,9 +1116,6 @@ const workersVersionItems = {
   // TODO: A deployed version applies its migrations. With `new_tag`, the
   //   version can bind a class that the migration creates, and `migration_tag` is
   //   read back. A migration without `new_tag` is refused (error 10065).
-  // TODO: GET
-  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
-  //   doesn't return it.
   /** Migrations for Durable Objects associated with the version. */
   Migrations: {
     propertyType: "param",
@@ -1272,9 +1263,6 @@ const workersVersionItems = {
       jwt: v.optional(v.string()),
     }),
   },
-  // TODO: GET
-  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
-  //   doesn't return it.
   /** Configuration for [Smart Placement](https://developers.cloudflare.com/workers/configuration/smart-placement). */
   Placement: {
     propertyType: "param",
@@ -1334,9 +1322,6 @@ const workersVersionItems = {
       enabled: v.optional(v.boolean()),
     }),
   },
-  // TODO: GET
-  //   /accounts/{account_id}/workers/workers/{worker_id}/versions/{version_id}
-  //   doesn't return it.
   /** The list of npm packages that were installed and used when this Worker version was built. */
   PackageDependencies: {
     propertyType: "param",
@@ -1430,10 +1415,15 @@ const readParams = (output: GetVersionOutput) => ({
   CompatibilityDate: output.compatibility_date,
   CompatibilityFlags: output.compatibility_flags,
   MainModule: output.main_module,
+  Modules: output.modules,
   Exports: output.exports,
+  Containers: output.containers,
+  Migrations: output.migrations,
   Assets: output.assets,
+  Placement: output.placement,
   Limits: output.limits,
   CacheOptions: output.cache_options,
+  PackageDependencies: output.package_dependencies,
   MigrationTag: output.migration_tag,
   CreatedOn: output.created_on,
   AuthorEmail: output.author_email,

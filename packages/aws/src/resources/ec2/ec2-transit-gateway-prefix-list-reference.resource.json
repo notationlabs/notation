@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-prefix-list-reference",
+  "level": "untested",
+  "waitStates": {
+    "State": ["pending", "modifying", "deleting"]
+  },
+  "waitForDelete": true,
+  "deletes": false,
+  "omitRequests": ["DryRun"],
+  "fields": {
+    "TransitGatewayRouteTableId": {
+      "external": true
+    },
+    "PrefixListId": {
+      "external": true
+    },
+    "TransitGatewayAttachmentId": {
+      "required": true,
+      "writeOnly": true
+    },
+    "Blackhole": {
+      "default": false,
+      "clear": false
+    }
+  }
+}

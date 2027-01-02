@@ -915,8 +915,6 @@ const accessApplicationPolicyItems = {
     presence: "optional",
     value: v.boolean(),
   },
-  // TODO: GET /accounts/{account_id}/access/apps/{app_id}/policies/{policy_id}
-  //   doesn't return it.
   /**
    * Who can approve.
    *
@@ -1119,6 +1117,7 @@ const readParams = (output: GetApplicationPolicyOutput) => ({
   PurposeJustificationRequired: output.purpose_justification_required,
   PurposeJustificationPrompt: output.purpose_justification_prompt,
   ApprovalRequired: output.approval_required,
+  ApprovalGroups: output.approval_groups,
   ConnectionRules: output.connection_rules,
   Reusable: output.reusable,
   Uid: output.uid,

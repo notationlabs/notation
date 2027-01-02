@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/lex-models-v2/resource-policy",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["expectedRevisionId"]
+}

@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/network-firewall/vpc-endpoint-association",
+  "level": "untested",
+  "deletes": false,
+  "waitStates": {},
+  "fields": {
+    "FirewallArn": {
+      "external": true
+    },
+    "VpcId": {
+      "external": true
+    },
+    "SubnetMapping": {
+      "external": true
+    }
+  }
+}

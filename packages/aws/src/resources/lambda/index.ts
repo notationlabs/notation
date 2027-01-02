@@ -6,3 +6,7 @@ export * from "./lambda-role-policy";
 export * from "./lambda-role-policy-attachment";
 export * from "./lambda-role";
 export * from "./lambda";
+export * from "./lambda-alias";
+export * from "./lambda-capacity-provider";
+export * from "./lambda-code-signing-config";
+export * from "./lambda-function-url";

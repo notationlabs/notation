@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/appsync/channel-namespace",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "apiId": {
+      "external": true
+    },
+    "subscribeAuthModes": {
+      "clearByOmission": true
+    },
+    "publishAuthModes": {
+      "clearByOmission": true
+    },
+    "codeHandlers": {
+      "clearByOmission": true
+    },
+    "handlerConfigs": {
+      "external": true,
+      "clearByOmission": true
+    }
+  }
+}

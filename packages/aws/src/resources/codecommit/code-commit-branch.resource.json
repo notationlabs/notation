@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/codecommit/branch",
+  "level": "untested",
+  "deletes": "reference to its latest commit",
+  "deletionRefused": "CodeCommit can't delete the default branch of a repository. Make another branch the default first.",
+  "fields": {
+    "repositoryName": {
+      "external": true
+    },
+    "commitId": {
+      "external": true
+    }
+  }
+}
