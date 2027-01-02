@@ -10,6 +10,9 @@ import { awsError, fakeDeploys, sdkClient } from "./fake-aws-deploy";
 vi.mock("src/resources/utils/wait", async (original) =>
   (await import("./short-waits")).shortWaits(original),
 );
+vi.mock("src/resources/utils/wait-long", async (original) =>
+  (await import("./short-waits")).shortWaits(original),
+);
 
 const arn = "arn:aws:kafka:us-west-2:123456789012:cluster/shop/1";
 
