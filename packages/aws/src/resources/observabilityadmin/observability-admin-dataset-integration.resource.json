@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/observabilityadmin/dataset-integration",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "RoleArn": {
+      "external": true
+    }
+  }
+}

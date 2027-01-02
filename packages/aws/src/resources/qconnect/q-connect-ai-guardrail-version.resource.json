@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/qconnect/ai-guardrail-version",
+  "level": "untested",
+  "name": "QConnectAIGuardrailVersion",
+  "deletes": "snapshot of the AI guardrail",
+  "waitStates": {
+    "status": ["CREATE_IN_PROGRESS"]
+  },
+  "waitForDelete": true,
+  "omitRequests": ["modifiedTime", "clientToken"],
+  "deletedStates": {
+    "status": ["DELETED"]
+  },
+  "fields": {
+    "assistantId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
+    "aiGuardrailId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    }
+  }
+}

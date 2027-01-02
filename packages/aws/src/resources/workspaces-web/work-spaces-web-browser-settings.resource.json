@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/workspaces-web/browser-settings",
+  "level": "untested",
+  "name": "WorkSpacesWebBrowserSettings",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "customerManagedKey": {
+      "external": true
+    },
+    "browserPolicy": {
+      "rejectClear": "AWS doesn't document how to remove this setting from browser settings. Set the value that you want."
+    },
+    "webContentFilteringPolicy": {
+      "rejectClear": "AWS doesn't document how to remove this setting from browser settings. Set the value that you want."
+    }
+  }
+}

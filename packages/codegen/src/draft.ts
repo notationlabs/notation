@@ -749,6 +749,11 @@ export function generate(
   }
   // The service assigns the key, so the read before the create looks for
   // another unique value, such as the name.
+  if (chosenKey && spec.acceptCreateRace?.readByNameEvidence) {
+    unsupported(
+      "Leave out readByNameEvidence, because deploy reads the key before the create",
+    );
+  }
   const lookup =
     spec.acceptCreateRace && !chosenKey
       ? uniqueLookup(context, spec, create.call, read.call, unsupported)
@@ -829,7 +834,16 @@ export function generate(
     unsupported("The client does not expose a typed result");
   }
   if (blueprint.provider !== "Cloudflare" && shape.list !== undefined) {
-    const problem = listProblem(index, identity, read.call, shape, spec);
+    const unseen = spec.keyFields.find(
+      (path) =>
+        !sentFields(index, read.call).includes(path) &&
+        !shape.members.some(
+          (entry) => entry.field === path && !entry.path.includes("["),
+        ),
+    );
+    const problem = unseen
+      ? `${read.call.name} neither takes nor returns ${unseen}, so deploy could take another resource for this one`
+      : listProblem(index, identity, read.call, shape, spec);
     if (problem) unsupported(problem);
   } else if (shape.list !== undefined || read.call.pageParameter) {
     unsupported("Need a direct read by key");
@@ -924,6 +938,9 @@ export function generate(
         missing: { path: path!.slice(`${name}[].`.length), values: values! },
       }),
     }));
+  }
+  if (lookup?.key) {
+    lookup.missing = { deleted: shape.deleted, failures: shape.failures };
   }
   for (const op of [read, ...updates, remove]) {
     if (op === read && shape.list !== undefined) continue;
@@ -1629,6 +1646,25 @@ function generatedParams(
     }
     if (unsent) changes.length = 0;
     const immutable = changes.length === 0;
+    // The blueprint can name the call only for a member, or only in its request.
+    const inside = [path, ...inputsInside(index, path)];
+    const leftOut =
+      spec.updateCalls && immutable && !unsent && !field.createOnly
+        ? updateCalls.find(
+            (call) =>
+              !updates.some((op) => op.call === call) &&
+              inside.some(
+                (member) =>
+                  sentFields(index, call).includes(member) ||
+                  namesCall(index.get(member).updatedBy, call.name),
+              ),
+          )
+        : undefined;
+    if (leftOut && !field.updatedBy?.some(isOwnCall)) {
+      unsupported(
+        `updateCalls leaves out ${leftOut.name}, which can change ${path}, so a change would replace the resource`,
+      );
+    }
     if (
       changes.some((op) => !senders(path).includes(op)) ||
       senders(path).some(
@@ -2926,6 +2962,12 @@ type UniqueLookup = {
 
   /** The fields, with their paths in an entry of the list. */
   fields: { path: string; member: string; required: boolean }[];
+
+  /** The key field whose place in the request takes the unique name instead. */
+  key?: string;
+
+  /** What the answer of the read says about missing resources. */
+  missing?: Pick<ReadShape, "deleted" | "failures">;
 };
 
 function uniqueLookup(
@@ -2996,6 +3038,11 @@ function uniqueLookup(
           : !("required" in entry && entry.required),
       )
     ) {
+      if (spec.acceptCreateRace!.readByNameEvidence) {
+        unsupported(
+          `Leave out readByNameEvidence, because ${call.name} lists the resources with their ${names}`,
+        );
+      }
       return {
         call,
         list: shape.list,
@@ -3003,8 +3050,27 @@ function uniqueLookup(
       };
     }
   }
+  // A call such as `DescribeClusters` takes either the key or the name.
+  const shape = readShape(read, (path) => path);
+  const [key, ...otherKeys] = blueprint.identity.fields;
+  const [path, ...otherPaths] = unique.fields;
+  const member = shape.members.find((entry) => entry.field === path)?.path;
+  const takesName =
+    shape.list !== undefined &&
+    !spec.readList &&
+    !spec.key &&
+    !spec.keyFields.length &&
+    !otherKeys.length &&
+    !otherPaths.length &&
+    member &&
+    !member.includes("[") &&
+    sentFields(index, read).join() === key;
+  if (takesName && spec.acceptCreateRace!.readByNameEvidence) {
+    const fields = [{ path: path!, member, required: true }];
+    return { call: read, list: shape.list!, fields, key };
+  }
   return unsupported(
-    `No call lists the resources with their ${names}, so deploy can't look for an existing one before the create`,
+    `No call lists the resources with their ${names}, so deploy can't look for an existing one before the create${takesName ? `. If ${read.name} also finds a resource by its ${names} in place of ${key}, set acceptCreateRace.readByNameEvidence to the evidence` : ""}`,
   );
 }
 
@@ -3015,7 +3081,7 @@ function uniqueLookup(
  */
 function existingLookup(
   { client, index, name, spec }: CallContext,
-  { call, list, fields: unique }: UniqueLookup,
+  { call, list, fields: unique, key, missing: gone }: UniqueLookup,
   params: Param[],
 ): string {
   // The search looks only in the place that these fields select, such as a
@@ -3027,6 +3093,7 @@ function existingLookup(
   const fields = rest.length ? rest : unique;
   const value = (path: string) => `params.${nameOf(params, path)}`;
   const request = call.sends.filter(isMapped).flatMap((entry) => {
+    if (key) return [[value(fields[0]!.path), entry.path] as [string, string]];
     const field = fields.find(({ path }) => path === entry.field);
     return field?.required || scope.includes(entry.field)
       ? [[value(entry.field), entry.path] as [string, string]]
@@ -3042,7 +3109,7 @@ function existingLookup(
     client,
     call,
     request.length ? literal(request, call.name) : undefined,
-    { list },
+    { list, ...gone },
     found,
     fields.map(({ path }) => value(path)),
   );

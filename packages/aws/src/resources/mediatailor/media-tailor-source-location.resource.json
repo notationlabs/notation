@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/mediatailor/source-location",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "AccessConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes AccessConfiguration. Set the value that you want instead."
+    },
+    "DefaultSegmentDeliveryConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes DefaultSegmentDeliveryConfiguration. Set the value that you want instead."
+    },
+    "SegmentDeliveryConfigurations": {
+      "rejectClear": "AWS doesn't document how an update removes SegmentDeliveryConfigurations. Set the value that you want instead."
+    }
+  },
+  "outputs": ["Arn"]
+}

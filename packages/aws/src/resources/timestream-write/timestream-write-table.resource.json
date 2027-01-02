@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/timestream-write/table",
+  "level": "untested",
+  "deletes": "time-series data",
+  "omitFields": ["Schema"],
+  "fields": {
+    "DatabaseName": {
+      "external": true
+    },
+    "RetentionProperties": {
+      "rejectClear": "AWS does not document how to remove the retention periods. Set it to another value instead."
+    },
+    "MagneticStoreWriteProperties": {
+      "rejectClear": "AWS does not document how to remove the magnetic store write settings. Set it to another value instead.",
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "blueprint": "aws/config-service/connector",
+  "level": "untested",
+  "deletes": false
+}

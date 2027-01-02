@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/ecr-public/premium-repository",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "DescribePremiumRepositories",
+  "laterReadCalls": ["GetPremiumRepositoryCatalogData"],
+  "omitFields": ["catalogData.logoImageBlob"],
+  "updateCalls": [
+    "PutPremiumRepositoryCatalogData",
+    "PutPremiumRepositoryProducts"
+  ],
+  "omitRequests": ["repositoryNames"],
+  "fields": {
+    "registryId": {
+      "external": true
+    },
+    "marketplaceProducts": {
+      "external": true
+    }
+  },
+  "tags": {
+    "resource": "repositoryArn"
+  },
+  "deletionRefused": "Amazon ECR doesn't delete a premium repository that has images. Remove its images first.",
+  "name": "ECRPublicPremiumRepository",
+  "outputs": ["repositoryArn", "repositoryUri"]
+}

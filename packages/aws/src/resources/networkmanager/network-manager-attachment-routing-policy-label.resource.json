@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/networkmanager/attachment-routing-policy-label",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The request names one attachment of one core network, which are the key, and an attachment has one label.",
+    "readEvidence": "The read asks for the same core network and attachment, and each ID has only one form."
+  },
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "CoreNetworkId": {
+      "external": true
+    },
+    "AttachmentId": {
+      "external": true
+    }
+  }
+}

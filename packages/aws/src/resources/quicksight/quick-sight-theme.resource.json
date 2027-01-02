@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/quicksight/theme",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": "versions and aliases",
+  "readCall": "DescribeTheme",
+  "updateCalls": ["UpdateTheme"],
+  "omitRequests": ["VersionNumber", "AliasName"],
+  "fields": {
+    "VersionDescription": {
+      "required": true,
+      "writeOnly": true
+    },
+    "BaseThemeId": {
+      "writeOnly": true
+    },
+    "Configuration": {
+      "writeOnly": true
+    },
+    "Permissions": {
+      "rejectReplace": "Change the permissions in QuickSight instead, and leave them in the code as they are"
+    }
+  }
+}

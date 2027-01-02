@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/securityagent/application",
+  "level": "untested",
+  "deletes": "configuration of the application, including its IAM Identity Center settings",
+  "fields": {
+    "idcInstanceArn": {
+      "external": true
+    },
+    "roleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes roleArn. Set the value that you want instead."
+    },
+    "defaultKmsKeyId": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes defaultKmsKeyId. Set the value that you want instead."
+    }
+  },
+  "tags": false,
+  "outputs": ["domain"]
+}
