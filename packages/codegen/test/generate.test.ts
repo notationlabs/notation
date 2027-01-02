@@ -568,6 +568,71 @@ it("takes an AWS resource in a deleted state for missing", () => {
     succeedsWhen: ["DELETED"],
   };
   expect(generate(b, groupSpec).code).toContain(deleted);
+
+  // A call before the delete can wait for the resource to stop.
+  state.values = ["ACTIVE", "STOPPED"];
+  const { poll } = remove.steps[0]!;
+  poll!.succeedsWhen = ["STOPPED"];
+  expect(() => generate(b, groupSpec)).toThrow(
+    "The state STOPPED might not mean that the resource is gone",
+  );
+  delete remove.steps[0]!.poll;
+  b.calls.push({
+    ...structuredClone(
+      b.calls.find((call) => call.name === "DeleteScheduleGroup")!,
+    ),
+    name: "StopGroup",
+  });
+  remove.steps.unshift({ oneOfCalls: ["StopGroup"], when: "it runs", poll });
+  const stopped = {
+    ...groupSpec,
+    deleteCall: "DeleteScheduleGroup",
+    waitForDelete: true,
+  };
+  expect(generate(b, stopped).code).not.toContain("STOPPED");
+});
+
+it("reads the state inside an object that the read returns whole", () => {
+  const b = structuredClone(scheduleGroup);
+  const state = b.fields.find((field) => field.name === "State")!;
+  const values = ["ACTIVE", "CREATING", "DELETED"];
+  Object.assign(state, {
+    type: "object",
+    values: undefined,
+    fields: [{ ...structuredClone(state), name: "Code", values }],
+  });
+  expect(() => generate(b, groupSpec)).toThrow(
+    "Set deletedStates to the values of State.Code",
+  );
+  const poll = { call: "GetScheduleGroup", field: "State.Code" };
+  const step = (name: string) =>
+    b.operations.find((op) => op.name === name)!.steps[0]!;
+  step("create").poll = { ...poll, succeedsWhen: ["ACTIVE"] } as never;
+  step("delete").poll = { ...poll, succeedsWhen: ["DELETED"] } as never;
+  const { code } = generate(b, groupSpec);
+  expect(code).toContain('["DELETED"].includes(String(output.State?.Code))');
+  expect(code).toMatch(
+    /checkState\([^,]+, output\.State\?\.Code, \{"changing":\["CREATING"\]/,
+  );
+
+  // The state of a part doesn't say whether the resource exists.
+  const part = JSON.parse(
+    JSON.stringify(b).replaceAll('"State.Code"', '"Encryption.State"'),
+  ) as typeof b;
+  delete part.operations.find((op) => op.name === "create")!.steps[0]!.poll;
+  delete part.operations.find((op) => op.name === "delete")!.steps[0]!.poll;
+  const whole = part.fields.find((field) => field.name === "State")!;
+  whole.name = "Encryption";
+  whole.fields![0]!.name = "State";
+  for (const call of part.calls) {
+    for (const entry of call.returns) {
+      if ("field" in entry && entry.field === "State")
+        entry.field = "Encryption";
+    }
+  }
+  expect(
+    generate(part, { ...groupSpec, waitForDelete: true }).code,
+  ).not.toContain("DELETED");
 });
 
 it("sends a new idempotency token if an AWS call requires one", () => {
