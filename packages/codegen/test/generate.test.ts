@@ -1274,6 +1274,48 @@ describe("what an AWS service does without a word", () => {
     ).toThrow("AddZone and RemoveZone can change it");
   });
 
+  it("reads a field with another call if the main read doesn't return it", () => {
+    const b = withField({});
+    const main = called(b, "GetScheduleGroup");
+    main.returns = main.returns.filter((entry) => entry.path !== "Config");
+    const later = {
+      ...structuredClone(main),
+      name: "GetGroupConfig",
+      returns: [{ path: "Settings.Config", field: "Config" }],
+    };
+    b.calls.push(later as never);
+    b.operations
+      .find((op) => op.name === "read")!
+      .steps.push({ oneOfCalls: ["GetGroupConfig"] });
+    const readCall = { ...required, readCall: "GetScheduleGroup" };
+    expect(() => choose(b, readCall)).toThrow(
+      "Read lacks Config. To read more, add GetGroupConfig to laterReadCalls",
+    );
+    const choice = (...laterReadCalls: string[]) => ({
+      ...readCall,
+      laterReadCalls,
+    });
+    const code = choose(b, choice("GetGroupConfig"));
+    expect(code).toContain("Config: output.Settings?.Config");
+    expect(code).toMatch(
+      /return \{ \.\.\.key, \.\.\.readParams\(output\), \.\.\.\(await getGroupConfigRead\(key\)\)/,
+    );
+    // Deploy must not take a resource for missing because of this call.
+    expect(code).toMatch(
+      /getGroupConfigRead = [^]+?catch \(error\) \{\s+const known = [^\n]+\s+throw mapToStandardError\(error, \{ known \}\)/,
+    );
+
+    expect(() => choose(b, choice("UpdateGroup"))).toThrow(
+      "other calls of the read than UpdateGroup",
+    );
+    const both = choice("GetGroupConfig", "GetGroupConfig");
+    expect(() => choose(b, both)).toThrow("Remove GetGroupConfig");
+    later.sends = [];
+    expect(() => choose(b, choice("GetGroupConfig"))).toThrow(
+      "must take the full key",
+    );
+  });
+
   it("repeats a fixed field that the update requires", () => {
     const b = withField({});
     const kind = {

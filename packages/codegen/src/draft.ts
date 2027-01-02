@@ -790,6 +790,47 @@ export function generate(
       !param.tags && (!param.immutable || param.propertyType === "computed"),
   );
   const values = findReadValues(index, shape, compared);
+  operations.laterReads = (spec.laterReadCalls ?? []).map((name) => {
+    if (
+      blueprint.provider !== "AWS" ||
+      name === read.call.name ||
+      !context.operations
+        .get("read")
+        ?.steps.some((step) => step.oneOfCalls.includes(name))
+    ) {
+      unsupported(`laterReadCalls needs other calls of the read than ${name}`);
+    }
+    const call = callOf(name);
+    const sent = sentFields(index, call);
+    const later = readShape(call, (path) => path);
+    if (
+      keys.some((key) => !sent.includes(key)) ||
+      later.list !== undefined ||
+      pageOf(call) !== undefined
+    ) {
+      unsupported(
+        `${name} must take the full key and return a single resource to be in laterReadCalls`,
+      );
+    }
+    const found = findReadValues(
+      index,
+      later,
+      compared.filter((param) => values.missing.has(param.name)),
+    ).at;
+    if (!found.size) {
+      unsupported(
+        `Remove ${name} from laterReadCalls, because it returns no other field that an update changes`,
+      );
+    }
+    for (const param of found.keys()) values.missing.delete(param);
+    return {
+      lifecycle: "read",
+      call,
+      todos: [],
+      shape: later,
+      values: found,
+    };
+  });
   for (const param of params) {
     if (
       spec.fields[param.path]?.writeOnly &&
@@ -802,8 +843,25 @@ export function generate(
     const listed = [...values.missing].filter((name) =>
       values.inEntries.has(name),
     );
+    const others = context.operations
+      .get("read")!
+      .steps.flatMap((step) => step.oneOfCalls)
+      .filter(
+        (name) =>
+          name !== read.call.name &&
+          !spec.laterReadCalls?.includes(name) &&
+          params.some(
+            (param) =>
+              values.missing.has(param.name) &&
+              index
+                .call(name)
+                .returns.some(
+                  (entry) => isMapped(entry) && entry.field === param.path,
+                ),
+          ),
+      );
     unsupported(
-      `Read lacks ${[...values.missing].join(", ")}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
+      `Read lacks ${[...values.missing].join(", ")}${blueprint.provider === "AWS" && others.length ? `. To read more, add ${others.join(" or ")} to laterReadCalls` : ""}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
     );
   }
   if (
@@ -2342,7 +2400,17 @@ export type Operations = {
 
   /** The updates of other fields, which an AWS resource can need. */
   laterUpdates?: DraftOperation[];
+
+  /** The calls that read fields which the main read doesn't return. */
+  laterReads?: LaterRead[];
   delete: DraftOperation;
+};
+
+type LaterRead = DraftOperation & {
+  shape: ReadShape;
+
+  /** Where the response has the value of each param, by the param's name. */
+  values: Map<string, string>;
 };
 
 function updatesOf({ update, laterUpdates = [] }: Operations) {
@@ -2354,6 +2422,7 @@ function inOrder(operations: Operations): DraftOperation[] {
     operations.create,
     ...updatesOf(operations),
     operations.read,
+    ...(operations.laterReads ?? []),
     operations.delete,
   ];
 }
@@ -2959,6 +3028,9 @@ function resourceModule(
     input.readValues,
     shape,
   );
+  const laterReads = (operations.laterReads ?? []).map((later) =>
+    readParams(context, later, params, later.values, later.shape),
+  );
   const lookup = readLookup(
     name,
     operations.read,
@@ -3016,12 +3088,18 @@ function resourceModule(
   const usesValues = schema.usesValues || uses.values;
   const code = [
     resourceImports(context, input, {
-      types: [...requests.types, read.type],
+      types: [
+        ...requests.types,
+        read.type,
+        ...laterReads.map((later) => later.type),
+      ],
       usesValues,
       matchError: body.matchError,
       mappers: body.mappers,
       makesToken: requests.code.some((code) => code.includes("randomUUID()")),
-      leavesOutputs: read.code.includes("withoutOutputs("),
+      leavesOutputs: [read, ...laterReads].some(({ code }) =>
+        code.includes("withoutOutputs("),
+      ),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
       ),
@@ -3041,9 +3119,20 @@ function resourceModule(
       : "",
     `${todoLines([...input.resourceTodos, ...(spec ? [] : schema.todos)], "")}const ${camel(name)} = resource<${name}Schema>({\n${resourceMeta(context, dependencies, input.operations.create.call).join("\n")}\n});`,
     `const ${itemsName} = {\n${schema.items.join("\n")}\n} as const;`,
-    binaryHelpers([...requests.code, read.code].join("\n"), Boolean(spec)),
+    binaryHelpers(
+      [...requests.code, read.code, ...laterReads.map(({ code }) => code)].join(
+        "\n",
+      ),
+      Boolean(spec),
+    ),
     ...requests.code,
     read.code,
+    ...laterReads.map(({ code }, i) =>
+      code.replace(
+        "readParams",
+        `${camel(operations.laterReads![i]!.call.name)}Params`,
+      ),
+    ),
     ...body.helpers,
     `/**\n${summary}\n *\n * Follows the blueprint \`${blueprint.id}\` at version ${blueprint.version}.\n */\nexport const ${name} = ${camel(name)}\n  .defineSchema(${itemsName})\n  .defineOperations({\n${body.code.join("\n\n")}\n  })${derived};`,
     `export type ${name}Instance = InstanceType<typeof ${name}>;`,
@@ -3077,7 +3166,7 @@ function withOmissions(
   operations: Operations,
   omitted: Omission[],
 ): Operations {
-  const add = (operation: DraftOperation): DraftOperation => ({
+  const add = <T extends DraftOperation>(operation: T): T => ({
     ...operation,
     todos: [
       ...operation.todos,
@@ -3098,6 +3187,7 @@ function withOmissions(
     read: add(operations.read),
     update: operations.update && add(operations.update),
     laterUpdates: operations.laterUpdates?.map(add),
+    laterReads: operations.laterReads?.map(add),
     delete: add(operations.delete),
   };
 }
@@ -3953,6 +4043,21 @@ function requestBuilders(
     omitted,
     true,
   );
+  const laterReads = (operations.laterReads ?? []).map(
+    (later) =>
+      `const ${camel(later.call.name)}Request = (key: ${name}Key): ${client.inputType(later.call)} => (${literal(
+        requestEntries(
+          context.index,
+          later,
+          params,
+          fromKey,
+          omitted,
+          true,
+          true,
+        ),
+        later.call.name,
+      )});`,
+  );
   const deleteEntries = requestEntries(
     context.index,
     operations.delete,
@@ -3970,8 +4075,12 @@ function requestBuilders(
 
   const takesOutput = new Set<string>();
   if (withOutput(deleteEntries)) takesOutput.add(operations.delete.call.name);
-  const types = [client.inputType(create.call)];
+  const types = [
+    client.inputType(create.call),
+    ...(operations.laterReads ?? []).map(({ call }) => client.inputType(call)),
+  ];
   const code = [
+    ...laterReads,
     `const createRequest = (\n  params: ${name}CreateParams,\n): ${client.inputType(create.call)} => (${request(create, createEntries)});`,
   ];
   for (const update of updates) {
@@ -4360,6 +4469,23 @@ function operationBodies(
         : []),
     );
   }
+  // The read has found the resource, so this can't be for a missing one. Deploy
+  // would make the resource again if it took the error for that.
+  const laterReads = (operations.laterReads ?? []).map((later) => {
+    const own = camel(later.call.name);
+    helpers.push(
+      `const ${own}Read = async (key: ${context.name}Key) => {\n${tryCall(
+        `return ${own}Params(await ${call(later, `${own}Request(key)`)});`,
+        [
+          `const known = matchError(error, ${client.method(later.call)});`,
+          "throw mapToStandardError(error, { known });",
+        ],
+        "mapToStandardError",
+      )}\n};`,
+    );
+    return `, ...(await ${own}Read(key))`;
+  });
+  const later = laterReads.join("");
   const code = [
     `${todoLines([...create.todos, ...(spec ? [] : createTodos(context, create))], "    ")}    create: async (params) => {${preflight}\n${tryCall(
       created
@@ -4380,8 +4506,8 @@ function operationBodies(
     )}\n    },`,
     `${todoLines(readTodos, "    ")}    read: async (key${waits?.create ? ", context" : ""}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return { ...key, ...readParams(output)${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
-        : `${readOutput}\n      return { ...key, ...readParams(${lookup.value}) };`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return { ...key, ...readParams(output)${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
+        : `${readOutput}\n      return { ...key, ...readParams(${lookup.value})${later} };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),
     `${todoLines(remove.todos, "    ")}    delete: async (key${waits?.delete ? ", _state, context" : ""}) => ${body(waits?.delete)}\n${waits?.delete ? untilGone(waits.delete.failed) : ""}${tryCall(
