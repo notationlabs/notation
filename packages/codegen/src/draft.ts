@@ -455,8 +455,7 @@ export function generate(
     // call that stops the resource before its delete.
     const others = op?.steps.filter((_, i) => i !== Math.max(at ?? 0, 0)) ?? [];
     const canLeaveOut =
-      blueprint.provider === "AWS" &&
-      (lifecycle === "read" || others.every((other) => other.when));
+      lifecycle === "read" || others.every((other) => other.when);
     if (
       !op ||
       !step ||
@@ -474,7 +473,7 @@ export function generate(
             ? required[0]!.oneOfCalls
             : undefined;
       const choose =
-        others.length > 0 && calls && blueprint.provider === "AWS"
+        others.length > 0 && calls
           ? `. If the resource needs only one of its calls, set ${lifecycle}Call to ${calls.join(" or ")}`
           : op?.steps.length === 1 &&
               step &&
@@ -523,7 +522,6 @@ export function generate(
     );
     if (
       spec.updateCall ||
-      blueprint.provider !== "AWS" ||
       order.some((at, i) => at < 0 || (i > 0 && at <= order[i - 1]!))
     ) {
       unsupported(
@@ -1100,7 +1098,7 @@ function generatedParams(
     (changed.length !== 1 || when !== `${changed[0]!.path} changes`)
   ) {
     unsupported(
-      `Conditional update when ${when}${blueprint.provider === "AWS" ? `. If a change of a field that ${update.call.name} changes is the only condition, set updateCalls to ["${update.call.name}"]` : ""}`,
+      `Conditional update when ${when}. If a change of a field that ${update.call.name} changes is the only condition, set updateCalls to ["${update.call.name}"]`,
     );
   }
   return params;
@@ -1325,7 +1323,7 @@ function delayPaths(call: Call): string[] {
 }
 
 /**
- * Returns why an AWS call can't replace the value of a field, if so. A call
+ * Returns why a call can't replace the value of a field, if so. An AWS call
  * such as `AddPrincipals` keeps the entries that the config no longer has.
  */
 function changesPart(
@@ -1334,7 +1332,11 @@ function changesPart(
   create: Call,
   update: Call,
 ): string | undefined {
-  if (index.blueprint.provider !== "AWS") return undefined;
+  if (index.blueprint.provider !== "AWS") {
+    return update !== create && /^(POST|DELETE) /.test(update.name)
+      ? `${update.name} might add to ${path} or remove from it, and not replace it`
+      : undefined;
+  }
   const isCollection = /^(list|map|set)</.test(index.get(path).type);
   const pathsIn = (call: Call) =>
     call.sends

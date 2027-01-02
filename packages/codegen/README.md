@@ -25,7 +25,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `replayToken`                                        | For AWS, the path of the create's idempotency token, such as `ClientToken`, if the create returns an existing resource only for a repeated token. Each create then sends a new token, even if `omitRequests` leaves the path out of other calls. Needs `newKeyEvidence` too               |
 | `acceptCreateRace`                                   | Allows a create that overwrites or returns an existing resource, with evidence in `createEvidence` and `readEvidence`. See [ownership](#ownership-and-changes)                                                                                                                            |
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource                                                                                                      |
-| `updateCalls`                                        | For AWS, the calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                               |
+| `updateCalls`                                        | The calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                                        |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
@@ -67,11 +67,13 @@ An idempotency token that a call requires gets a new random value for each reque
 
 ## Several calls for an operation
 
-The blueprint of an AWS resource can list several calls for an operation. Read what each call does, and then choose the ones that the resource needs:
+A blueprint can list several calls for an operation. Read what each call does, and then choose the ones that the resource needs:
 
 - `updateCalls` lists the update calls. Each is made only when one of the fields that it changes differs. Codegen refuses the list if it leaves out a call that could send a changed field of the config. If the blueprint doesn't say where a call takes the field, the decisions say [what a change does](#decisions) instead.
 - `readCall` chooses one of the read calls. Codegen refuses it if it doesn't return a field that an update can change, unless the decisions say that the field is `writeOnly`.
 - `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource before a delete. The resource then has no field for a value that only the left-out calls can set.
+
+Codegen refuses a Cloudflare update with `POST` or `DELETE`, unless the create makes the same call, because it might add to the value instead of replacing it.
 
 An AWS call can answer without an error and list what it failed for, such as `Unsuccessful` of `DeleteVpcEndpointConnectionNotifications`. The generated resource then throws, with these differences:
 
@@ -153,6 +155,7 @@ The generator stops with the reason if it can't write a resource in Blood. It ca
 - An input that can have any JSON value, outside a list, a map or an object
 - An object with a member that an update can't send or a read doesn't return
 - A reference that isn't text
+- A resource with several update calls
 - A member of an object whose name can't be a name in Blood, such as `600`
 - `writeOnly` for a field that isn't sensitive
 - An update that reads show late
