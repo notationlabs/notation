@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { transferFamilyClient } from "src/resources/transfer/client";
+import type { TransferFamilyServerInstance } from "src/resources/transfer/transfer-family-server";
 import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 const values = (
@@ -73,13 +74,12 @@ export type TransferFamilyUserSchema = {
 
 // TODO: delete the dependencies that the resource doesn't need.
 export type TransferFamilyUserDependencies = {
+  transferServer: TransferFamilyServerInstance;
   iAMRole: IAMRoleInstance;
 };
 
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
-// TODO: depend on aws/transfer/server, which has no resource in the package
-//   yet.
 const transferFamilyUser = resource<TransferFamilyUserSchema>({
   type: "aws/transfer/TransferFamilyUser",
   provider: "@notation/aws/resources/transfer",
@@ -89,7 +89,6 @@ const transferFamilyUser = resource<TransferFamilyUserSchema>({
 
 const transferFamilyUserItems = {
   // TODO: check: 19 characters, matching ^s-([0-9a-f]{17})$.
-  // TODO: derive ServerId, or leave it a param that the user sets.
   /**
    * A system-assigned unique identifier for a server instance.
    *
@@ -403,6 +402,7 @@ export const TransferFamilyUser = transferFamilyUser
   })
   .requireDependencies<TransferFamilyUserDependencies>()
   .deriveParams(async ({ deps }) => ({
+    ServerId: deps.transferServer.output.ServerId,
     Role: deps.iAMRole.output.Arn,
   }));
 
