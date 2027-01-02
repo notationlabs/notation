@@ -1,4 +1,5 @@
 import {
+  MissingSensitiveValue,
   deployLookup,
   onlyReplaceChanges,
   resolveOutputRefs,
@@ -6,6 +7,7 @@ import {
   type BaseResource,
   type OutputReadListener,
   type RecordedOutputs,
+  type ResourceClass,
   type ResourceGroupRef,
 } from "@notation/resource";
 import {
@@ -39,6 +41,11 @@ export type GraphManifest = {
     dependsOn: string[];
     fixedDependencies: string[];
     stateTarget: boolean;
+    /**
+     * The params that are sensitive only in this resource, because they take
+     * a sensitive output. An engine hashes them in state.
+     */
+    protected?: string[];
     /** Only in a session with providers. See `customClasses`. */
     customClass?: CustomClass;
   }[];
@@ -67,7 +74,10 @@ export type ParamsRequest = {
 };
 
 export type ParamsResponse =
-  { params: unknown; config?: unknown; error?: undefined } | { error: string };
+  | { params: unknown; config?: unknown; error?: undefined }
+  /** The params take this output, and `outputs` has only the hash of it. */
+  | { missing: { resource: string; name: string } }
+  | { error: string };
 
 /**
  * Lets an engine that isn't written in TypeScript deploy an app that is. Writes
@@ -137,6 +147,7 @@ export async function graphSession(
       group: resource.group ?? null,
       params: {},
       stateTarget: resource.isStateRefTarget(),
+      ...protectedParams(resource),
       fixedDependencies: resource
         .getFixedDependencies()
         .map(({ id }) => id)
@@ -182,7 +193,10 @@ export async function graphSession(
         resource.create(params, {} as never),
       );
     }
-    const params = await resolveParams(resources, request);
+    const params = await resolveParams(resources, request).catch((error) => {
+      if (!(error instanceof MissingSensitiveValue)) throw error;
+      return { missing: { resource: error.resource.id, name: error.output } };
+    });
     const early = request.evaluation?.unfinished?.find(outputs.hasRead);
     if (early) {
       throw new Error(`${request.id} reads ${early}, which isn't planned yet`);
@@ -191,6 +205,17 @@ export async function graphSession(
   };
   const answer = (request: GraphQuery) => outputs.run(() => respond(request));
   return { manifest, scope, resources, answer };
+}
+
+function protectedParams(resource: BaseResource) {
+  const { schema = {} } = resource.constructor as Partial<
+    ResourceClass<any, any, any>
+  >;
+  resource.protectSensitiveRefs();
+  const names = Object.entries(resource.schema).flatMap(([name, item]) =>
+    item.sensitive && !schema[name]?.sensitive ? [name] : [],
+  );
+  return names.length ? { protected: names } : {};
 }
 
 type CheckRequest = {

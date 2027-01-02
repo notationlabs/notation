@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import type { ReconcilerEvent } from "../../../packages/reconciler/src/events";
 import type { PlanNode } from "../../../packages/reconciler/src/plan";
+import { hideSensitive } from "../../../packages/reconciler/test/helpers/resources";
 import type { createRuntime } from "../../../packages/reconciler/test/helpers/in-memory-runtime";
 import type { defineWorld } from "../../../packages/reconciler/test/helpers/fake-cloud";
 import {
@@ -122,6 +123,12 @@ export function checkTracked(
   }
 }
 
+/** TypeScript gives an unused param that collects values `undefined`. */
+const defined = (values: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(values).filter(([, value]) => value !== undefined),
+  );
+
 export function checkRecords(rows: Records, app: Item[], world: World) {
   assert.equal(rows.length, app.length);
   for (const item of app) {
@@ -155,11 +162,16 @@ export function checkRecords(rows: Records, app: Item[], world: World) {
       row.provider === "test" || row.provider === "@notation/test/resources",
     );
     assert.deepEqual(row.dependsOn, edges(item));
-    assert.deepEqual(row.config, config);
-    assert.deepEqual(row.params, params);
+    const subject = {
+      qualifiedId: item.id,
+      schema: world.registry.get(typeOf(item.type))!.schema,
+    };
+    const hidden = hideSensitive(subject, params);
+    assert.deepEqual(row.config, hideSensitive(subject, config));
+    assert.deepEqual(defined(row.params), hidden);
     const serial = item.id + "@" + live.serial;
-    assert.deepEqual(row.output, {
-      ...params,
+    assert.deepEqual(defined(row.output), {
+      ...hidden,
       name: row.output.name,
       serial,
       revision: serial + "." + live.revision,

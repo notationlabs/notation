@@ -5,6 +5,9 @@ import {
   deployLookup,
   hideSensitive,
   isCredentialMarker,
+  isDerived,
+  isOutputRef,
+  isOwnPhysicalName,
   isSensitiveMarker,
   isUnknownAfterApply,
   mapSensitiveMarkers,
@@ -45,6 +48,10 @@ export function messageScrubber(
     if (value == null || value === "") return;
     if (isCredentialMarker(value) || isUnknownAfterApply(value)) return;
     if (isSensitiveMarker(value)) return;
+    // The config of a resource has refs, which hold no value of the field.
+    // Their own fields, such as the kind "credential", are ordinary words.
+    if (isOutputRef(value) || isOwnPhysicalName(value)) return;
+    if (isDerived(value)) return value["~inputs"].forEach(collect);
     if (typeof value === "object") {
       if (seen.has(value)) return;
       seen.add(value);

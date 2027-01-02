@@ -1,0 +1,264 @@
+namespace notation
+
+// TypeScript: packages/resource/src/sensitive-value.ts. Both engines use the
+// same state, so they must give the same hash for the same value.
+
+/// Where a field has its sensitive values. `*` stands for each member, and
+/// `except` names members of the last level that aren't sensitive.
+@derive(std.Json)
+pub struct SensitivePath {
+    pub path: Vec<str>
+    @std.Json(omit_empty)
+    pub except: Vec<str> = []
+}
+
+/// A value can't be hashed, so nothing may be recorded or printed.
+pub struct HashError {
+    pub message: str
+}
+
+/// The sensitive values that this process has, by their hash. They stay in
+/// memory. State, plans and messages get `{"$sensitive": "scrypt:<hash>"}`.
+pub struct SensitiveValues {
+    priv cost: u8
+    priv hashes: Map<str, str> = Map.new()
+    priv values: Map<str, std.json.Value> = Map.new()
+}
+
+/// A hash takes about 20 ms, because a guess at a short value would otherwise
+/// be cheap to check. TypeScript uses the same cost, the base-2 logarithm of N.
+pub const HASH_COST: u8 = 13
+
+pub fn SensitiveValues.new(cost: u8 = HASH_COST) -> SensitiveValues { SensitiveValues { cost } }
+
+const SENSITIVE_PREFIX: str = "scrypt:"
+
+priv fn hash_of(value: std.json.Value) -> Option<str> {
+    let .Some(mark) = value.get_view("$$sensitive") else { return .None }
+    let .Some(hash) = mark.as_str() else { return .None }
+    if hash.starts_with(SENSITIVE_PREFIX) { .Some(hash) } else { .None }
+}
+
+pub fn is_sensitive_marker(value: std.json.Value) -> bool {
+    hash_of(value).is_some()
+}
+
+/// Whether a value has a marker at any depth.
+pub fn contains_sensitive(value: std.json.Value) -> bool {
+    if is_sensitive_marker(value) { return true }
+    match value {
+        .List { items: values } | .Object { values, .. } => {
+            for i in 0..values.len() {
+                if contains_sensitive(values[i]) { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+/// The tag of a value that plain JSON doesn't have, such as a date.
+priv fn durable_tag(value: std.json.Value) -> str {
+    let .Some(tag) = value.get_view("$$type") else { return "" }
+    tag.as_str() ?? ""
+}
+
+/// What is filled in later, or never holds the value.
+priv fn is_placeholder(value: std.json.Value) -> bool {
+    value.get_view("$$unknown").is_some() || value.get_view("~physicalName").is_some() || is_marker(value)
+}
+
+priv fn keeps_part(value: std.json.Value) -> bool {
+    if is_placeholder(value) || is_sensitive_marker(value) { return true }
+    match value {
+        .List { items: values } | .Object { values, .. } => {
+            for i in 0..values.len() {
+                if keeps_part(values[i]) { return true }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+priv fn is_absent(value: std.json.Value) -> bool {
+    value.is_null() || durable_tag(value) == "undefined"
+}
+
+priv fn longer(salt: Vec<str>, key: str) -> Vec<str> {
+    let out = salt.clone()
+    out.push(key.clone())
+    out
+}
+
+/// The text that `sortedJson` gives in TypeScript.
+priv fn canonical_text(value: std.json.Value, mut out: str) {
+    match value {
+        .List { items } => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                if durable_tag(items[i]) == "undefined" { out.push("null") } else { canonical_text(items[i], mut out) }
+            }
+            out.push("]")
+        },
+        .Object { .. } => {
+            match durable_tag(value) {
+                "object" => canonical_members(at(value, "value"), mut out),
+                "date" => canonical_text(at(value, "value"), mut out),
+                "map" | "set" | "error" => out.push("{}"),
+                _ => canonical_members(value, mut out),
+            }
+        },
+        .Number { .. } => out.push(canonical_number(value).encode()),
+        _ => out.push(value.encode()),
+    }
+}
+
+priv fn canonical_members(value: std.json.Value, mut out: str) {
+    let .Object { keys, .. } = value else { return canonical_text(value, mut out) }
+    let names: Vec<str> = []
+    for i in 0..keys.len() {
+        if value.get_view(keys[i]) is .Some(member) && durable_tag(member) != "undefined" {
+            names.push(keys[i].clone())
+        }
+    }
+    names.sort_by_key { name => key_order(name) }
+    out.push("{")
+    for i in 0..names.len() {
+        if i > 0 { out.push(",") }
+        out.push(std.json.encode(names[i]))
+        out.push(":")
+        canonical_text(value.get(names[i]) ?? .Null, mut out)
+    }
+    out.push("}")
+}
+
+// The salt gives two resources, or two entries of a map, different hashes for
+// the same value.
+priv fn SensitiveValues.hash(
+    mut held: SensitiveValues, salt: Vec<str>, value: std.json.Value,
+) -> std.json.Value fails { HashError } {
+    let text = ""
+    canonical_text(value, mut text)
+    let salted = std.json.encode(salt)
+    let parts: Vec<str> = [salted.clone(), text.clone()]
+    let key = std.json.encode(parts)
+    let marker: Map<str, str> = Map.new()
+    if held.hashes.get_cloned(key) is .Some(hash) {
+        marker.insert("$$sensitive", move hash)
+        return notation.value(marker)
+    }
+    let digest = try {
+        let params = std.crypto.ScryptParams.new(held.cost, 8, 1, 33554432)?
+        std.crypto.scrypt(std.bytes.of_str(text), std.bytes.of_str(salted), params, 16)?
+    } catch {
+        _ => fail HashError { message: "Notation could not hash a sensitive value of ${salt[0]}. Free at least 8 MiB of memory and retry." },
+    }
+    let hash = "$SENSITIVE_PREFIX${std.enc.hex_str(digest)}"
+    held.hashes.insert(move key, hash.clone())
+    held.values.insert(hash.clone(), value.clone())
+    marker.insert("$$sensitive", move hash)
+    notation.value(marker)
+}
+
+/// Hides a value whole if all of it is known, and otherwise each part that is.
+priv fn SensitiveValues.hide_value(
+    mut held: SensitiveValues, salt: Vec<str>, value: std.json.Value,
+) -> std.json.Value fails { HashError } {
+    if is_absent(value) { return value.clone() }
+    // A value that was hidden in parts, before all of it was known, gets the
+    // hash of the whole value.
+    let known = held.reveal(value)
+    if keeps_part(known) { held.hide_parts(salt, known)? } else { held.hash(salt, known)? }
+}
+
+priv fn SensitiveValues.hide_parts(
+    mut held: SensitiveValues, salt: Vec<str>, value: std.json.Value,
+) -> std.json.Value fails { HashError } {
+    if is_absent(value) || is_placeholder(value) || is_sensitive_marker(value) { return value.clone() }
+    if value is .List { .. } {
+        let parts: Vec<std.json.Value> = []
+        for item in items(value) { parts.push(held.hide_parts(longer(salt, "${parts.len()}"), item)?) }
+        return .List { items: parts.items }
+    }
+    let .Some(fields) = object_members(value) else { return held.hash(salt, value)? }
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in fields.keys_view() {
+        out.insert(name.clone(), held.hide_parts(longer(salt, name), fields.get_cloned(name) ?? .Null)?)
+    }
+    object_like(value, out)
+}
+
+/// The members of an object, or `.None` for any other value. The durable codec
+/// wraps an object that has a member named `$type`.
+priv fn object_members(value: std.json.Value) -> Option<Map<str, std.json.Value>> {
+    let .Object { .. } = value else { return .None }
+    match durable_tag(value) {
+        "object" => .Some(members(at(value, "value"))),
+        "date" | "map" | "set" | "error" | "bigint" | "undefined" => .None,
+        _ => .Some(members(value)),
+    }
+}
+
+/// Wraps `fields` if `original` was wrapped.
+priv fn object_like(original: std.json.Value, fields: Map<str, std.json.Value>) -> std.json.Value {
+    if durable_tag(original) != "object" { return notation.value(fields) }
+    let wrapped: Map<str, std.json.Value> = Map.new()
+    wrapped.insert("$$type", notation.value("object"))
+    wrapped.insert("value", notation.value(fields))
+    notation.value(wrapped)
+}
+
+priv fn SensitiveValues.hide_at(
+    mut held: SensitiveValues, rule: SensitivePath, salt: Vec<str>, depth: u64, value: std.json.Value,
+) -> std.json.Value fails { HashError } {
+    if is_absent(value) || value.get_view("$$unknown").is_some() { return value.clone() }
+    let filled_later = value.get_view("$$credential").is_some() || value.get_view("~physicalName").is_some()
+    if depth == rule.path.len() || filled_later || value.get_view("$$sensitive").is_some() {
+        return held.hide_value(salt, value)?
+    }
+    if value is .List { .. } {
+        let parts: Vec<std.json.Value> = []
+        for item in items(value) { parts.push(held.hide_at(rule, longer(salt, "${parts.len()}"), depth + 1, item)?) }
+        return .List { items: parts.items }
+    }
+    let .Some(fields) = object_members(value) else { return held.hide_value(salt, value)? }
+    let last = depth + 1 == rule.path.len()
+    let out: Map<str, std.json.Value> = Map.new()
+    for name in fields.keys_view() {
+        let member = fields.get_cloned(name) ?? .Null
+        let selected = (rule.path[depth] == "*" || rule.path[depth] == name) && !(last && rule.except.contains(name))
+        out.insert(name.clone(), if selected { held.hide_at(rule, longer(salt, name), depth + 1, member)? } else { move member })
+    }
+    object_like(value, out)
+}
+
+/// The field of a resource with a marker in place of each sensitive value.
+/// Hiding it again changes nothing.
+pub fn SensitiveValues.hide(
+    mut held: SensitiveValues, id: str, field: str, rules: Vec<SensitivePath>, value: std.json.Value,
+) -> std.json.Value fails { HashError } {
+    let salt: Vec<str> = [id.clone(), field.clone()]
+    let out = value.clone()
+    for rule in rules { out = held.hide_at(rule, salt, 0, out)? }
+    out
+}
+
+/// Puts back each value that this process has. Any other marker stays.
+pub fn SensitiveValues.reveal(held: SensitiveValues, value: std.json.Value) -> std.json.Value {
+    if hash_of(value) is .Some(hash) { return held.values.get_cloned(hash) ?? value.clone() }
+    if !contains_sensitive(value) { return value.clone() }
+    match value {
+        .List { items } => {
+            let out: Vec<std.json.Value> = [held.reveal(items[i]) for i in 0..items.len()]
+            .List { items: out.items }
+        },
+        .Object { keys, values } => {
+            let out: Map<str, std.json.Value> = Map.new()
+            for i in 0..keys.len() { out.insert(keys[i].clone(), held.reveal(values[i])) }
+            notation.value(out)
+        },
+        _ => value.clone(),
+    }
+}

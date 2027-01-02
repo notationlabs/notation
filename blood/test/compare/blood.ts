@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
+import { containsSensitiveMarker } from "../../../packages/reconciler/test/helpers/resources";
 import { ResourceCreationUnknownError } from "../../../packages/resource/src/resource-operation";
 import type { ReconcilerEvent } from "../../../packages/reconciler/src/events";
 import type { PlanNode } from "../../../packages/reconciler/src/plan";
@@ -16,7 +17,7 @@ function kinds(world: Deployment["world"]) {
     Object.entries(types).map(([name, type]) => [
       typeOf(name),
       {
-        sensitive: { secrets: [] },
+        sensitive: { secrets: [], password: [] },
         schemaFields: Object.keys(world.registry.get(typeOf(name))!.schema),
         primary: "name",
         createFirst: type.assigned === "opaque",
@@ -25,7 +26,14 @@ function kinds(world: Deployment["world"]) {
         finds: type.assigned === "searchable",
         changing: ["revision"],
         required: ["serial", "revision"],
-        updatable: ["rid", "value", "links", "outputLinks", "secrets"],
+        updatable: [
+          "rid",
+          "value",
+          "password",
+          "links",
+          "outputLinks",
+          "secrets",
+        ],
         names: type.createFirst ? [{ param: "name", max: 64 }] : [],
         blocks: type.blocks.map(typeOf),
       },
@@ -77,7 +85,15 @@ async function answer(
   }
   const { id, type, params, outputs } = message.instance;
   const Class = world.registry.get(type as `test/apply-graph/${string}`)!;
-  const provider = new Class(id, { config: params });
+  // A lookup, read or delete can lack a value that is no longer in the code.
+  // A create or update with its hash has to fail.
+  const known = Object.entries(params).filter(
+    ([, value]) => !containsSensitiveMarker(value),
+  );
+  const writes = message.op === "create" || message.op === "update";
+  const provider = new Class(id, {
+    config: writes ? params : Object.fromEntries(known),
+  });
   const key = { name: params.name ?? outputs.name };
   try {
     switch (message.op) {

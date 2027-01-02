@@ -44,7 +44,7 @@ The hash is `scrypt`, salted with the resource ID, the field and the path. So tw
 
 **Records from before v0.46.0** hold the values. `DurableStateBackend` hides them as it reads them (`recordHider`), and marks the record as `unhidden`. A deploy that has nothing else to change then writes the record again. A record whose class can't be loaded stays as it is.
 
-**The Blood engine** keeps the values in state, and passes them to TypeScript providers. `packages/core/src/orchestrator/serve-providers.ts` hides both sides before it compares them, so Blood can work with a record that has markers.
+**The Blood engine** writes the same markers, so either engine can continue the other's deployment. It sends values to a TypeScript provider, and a marker where it has no value. `packages/core/src/orchestrator/serve-providers.ts` hides both sides before it compares them. `packages/resource/test/blood-agreement.property.test.ts` writes values and their markers to `blood/packages/notation/agreement.jsonl`, and a Blood test checks that Blood gives the same ones. See [the Blood internals](../../blood/docs/internals/secrets-engine.md#sensitive-values).
 
 ## In-Memory Credential Tracking
 

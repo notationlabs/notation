@@ -48,6 +48,17 @@ pub shareable service Cloud {
     /// Who the AWS credentials belong to. Later calls to AWS refuse credentials
     /// of another account.
     fn aws_identity() -> notation.aws.Identity fails { notation.Fault } { fail .Refused("There is no AWS client") }
+    /// Replaces the sensitive values in the config, params or outputs of a
+    /// resource with their hashes, if this run hides them.
+    fn hide(_id: str, _kind: str, fields: Map<str, std.json.Value>) -> Map<str, std.json.Value> fails { EngineError } { fields.clone() }
+    /// The record with hashes, or nothing if its type has no sensitive field.
+    fn hide_record(_record: Record) -> Option<Record> fails { EngineError } { .None }
+    /// The cost of a hash. Only a simulation, whose values aren't secret, lowers it.
+    fn hash_cost() -> u8 { notation.HASH_COST }
+    /// Puts back each value that this run has. Any other hash stays.
+    fn reveal(value: std.json.Value) -> std.json.Value { value.clone() }
+    /// The params of a resource that take a sensitive output of another one.
+    fn protected(_id: str, _kind: str) -> Vec<str> { [] }
     /// An output that other resources refer to.
     fn output(i: notation.Instance, name: str) -> Option<std.json.Value>
 }
