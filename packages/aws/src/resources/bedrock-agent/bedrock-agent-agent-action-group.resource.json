@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/bedrock-agent/agent-action-group",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns actionGroupId, and that the client token identifies retries of the same request. The resource never repeats a token, and the blueprint lists ConflictException with status 409 for CreateAgentActionGroup as a refusal.",
+  "omitRequests": ["clientToken", "skipResourceInUseCheck"],
+  "fields": {
+    "agentId": {
+      "external": true
+    },
+    "agentVersion": {
+      "external": true
+    },
+    "actionGroupExecutor": {
+      "external": true
+    },
+    "apiSchema": {
+      "external": true
+    }
+  }
+}

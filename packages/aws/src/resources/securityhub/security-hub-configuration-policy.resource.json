@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/securityhub/configuration-policy",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records that CreateConfigurationPolicy returns the UUID and the ARN of the created policy. It records no lookup by name and no idempotency token, and lists ResourceConflictException with status 409 as a refusal.",
+  "tags": {
+    "resource": "Arn"
+  },
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "ConfigurationPolicy": {
+      "external": true
+    }
+  },
+  "omitRequests": ["UpdatedReason"]
+}

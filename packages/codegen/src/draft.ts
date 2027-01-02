@@ -6510,10 +6510,23 @@ function requestBuilders(
   // An AWS client's type is a union if the call needs one of several fields, such
   // as `MetricName` or `Metrics`. The params don't say which, and the service
   // refuses a request without any.
+  // It also requires the new name of a rename, such as `NewClusterIdentifier`,
+  // because the blueprint maps it to the key. The service doesn't.
+  const leavesOutNewName = (call: Call) => {
+    const names = context.blueprint.calls
+      .find((entry) => entry.name === call.name)!
+      .sends.filter(isMapped)
+      .filter((entry) => context.keys.includes(entry.field));
+    return names.some(
+      ({ path, field }) =>
+        names.some((other) => other.field === field && other.path !== path) &&
+        !call.sends.some((sent) => sent.path === path),
+    );
+  };
   const asInput = ({ call }: DraftOperation) =>
     context.spec &&
     context.blueprint.provider === "AWS" &&
-    (call.requiresAtLeastOneOf || call.inputChoices)
+    (call.requiresAtLeastOneOf || call.inputChoices || leavesOutNewName(call))
       ? ` as ${client.inputType(call)}`
       : "";
 

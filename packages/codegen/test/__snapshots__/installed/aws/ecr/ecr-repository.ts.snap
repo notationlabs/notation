@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { ecrClient } from "src/resources/ecr/client";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 
 const values = (
   await optionalPackage(
@@ -61,9 +62,13 @@ export type ECRRepositorySchema = {
   ReadResult: ECRRepositoryReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type ECRRepositoryDependencies = {
+  kMSKey: KMSKeyInstance;
+};
+
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 const ecrRepository = resource<ECRRepositorySchema>({
   type: "aws/ecr/ECRRepository",
   provider: "@notation/aws/resources/ecr",
@@ -337,6 +342,8 @@ export const ECRRepository = ecrRepository
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<ECRRepositoryDependencies>()
+  .deriveParams(async () => ({}));
 
 export type ECRRepositoryInstance = InstanceType<typeof ECRRepository>;

@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/ec2/windows-fast-launch",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that the configuration belongs to the AMI in the request, and that EnableFastLaunch changes the settings of that AMI.",
+    "readEvidence": "DescribeFastLaunchImages takes the same ImageId as EnableFastLaunch and returns it."
+  },
+  "omitRequests": ["DryRun", "Force"],
+  "fields": {
+    "ImageId": {
+      "external": true
+    },
+    "LaunchTemplate": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove LaunchTemplate."
+    },
+    "ResourceType": {
+      "required": true
+    },
+    "SnapshotConfiguration": {
+      "required": true
+    },
+    "MaxParallelLaunches": {
+      "required": true
+    }
+  }
+}

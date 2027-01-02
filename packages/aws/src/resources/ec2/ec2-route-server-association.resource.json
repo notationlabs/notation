@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/ec2/route-server-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The request has only RouteServerId and VpcId, which are the whole key in the blueprint's identity. GetRouteServerAssociations returns a list for one route server, so an association doesn't take the place of another.",
+    "readEvidence": "GetRouteServerAssociations takes the same RouteServerId as the create and returns all associations of the route server. EC2 accepts a VPC only by its ID, which the result has too."
+  },
+  "omitRequests": ["DryRun"],
+  "fields": {
+    "RouteServerId": {
+      "external": true
+    }
+  },
+  "waitStates": {
+    "State": ["associating", "disassociating"]
+  },
+  "waitForDelete": true
+}

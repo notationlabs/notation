@@ -1,0 +1,1670 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDBClusterInput,
+  ModifyDBClusterInput,
+  DescribeDBClustersOutput,
+} from "@notation/blueprints-aws-rds";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { rdsClient } from "src/resources/rds/client";
+import type { RDSDBSubnetGroupInstance } from "src/resources/rds/rdsdb-subnet-group";
+import type { RDSDBClusterParameterGroupInstance } from "src/resources/rds/rdsdb-cluster-parameter-group";
+import type { RDSOptionGroupInstance } from "src/resources/rds/rds-option-group";
+import type { RDSGlobalClusterInstance } from "src/resources/rds/rds-global-cluster";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { RDSDBClusterEndpointInstance } from "src/resources/rds/rdsdb-cluster-endpoint";
+import type { RDSDBInstanceInstance } from "src/resources/rds/rdsdb-instance";
+
+const values = (
+  await optionalPackage(
+    "rds",
+    () => import("@notation/blueprints-aws-rds/db-cluster"),
+  )
+).values;
+
+export type RDSDBClusterKey = {
+  DBClusterIdentifier: string;
+};
+
+export type RDSDBClusterCreateParams = {
+  DBClusterIdentifier: string;
+  Engine: (typeof values)["Engine"][number];
+  EngineVersion?: string;
+  EngineMode?: (typeof values)["EngineMode"][number];
+  EngineLifecycleSupport?: (typeof values)["EngineLifecycleSupport"][number];
+  MasterUsername?: string;
+  MasterUserPassword?: string;
+  ManageMasterUserPassword?: boolean;
+  MasterUserSecretKmsKeyId?: string;
+  MasterUserAuthenticationType?: (typeof values)["MasterUserAuthenticationType"][number];
+  DatabaseName?: string;
+  CharacterSetName?: string;
+  EnableIAMDatabaseAuthentication?: boolean;
+  Port?: number;
+  DBSubnetGroupName?: string;
+  VpcSecurityGroupIds?: Array<string>;
+  AvailabilityZones?: Array<string>;
+  PubliclyAccessible?: boolean;
+  NetworkType?: (typeof values)["NetworkType"][number];
+  EnableVPCNetworking?: boolean;
+  EnableInternetAccessGateway?: boolean;
+  DBClusterParameterGroupName?: string;
+  OptionGroupName?: string;
+  StorageEncrypted?: boolean;
+  KmsKeyId?: string;
+  StorageType?: (typeof values)["StorageType"][number];
+  AllocatedStorage?: number;
+  Iops?: number;
+  DBClusterInstanceClass?: string;
+  BackupRetentionPeriod?: number;
+  PreferredBackupWindow?: string;
+  PreferredMaintenanceWindow?: string;
+  AutoMinorVersionUpgrade?: boolean;
+  DeletionProtection?: boolean;
+  CopyTagsToSnapshot?: boolean;
+  BacktrackWindow?: number;
+  EnableCloudwatchLogsExports?: Array<string>;
+  MonitoringInterval?: number;
+  MonitoringRoleArn?: string;
+  DatabaseInsightsMode?: (typeof values)["DatabaseInsightsMode"][number];
+  EnablePerformanceInsights?: boolean;
+  PerformanceInsightsKMSKeyId?: string;
+  PerformanceInsightsRetentionPeriod?: number;
+  ServerlessV2ScalingConfiguration?: v.InferOutput<
+    (typeof rdsdbClusterItems)["ServerlessV2ScalingConfiguration"]["value"]
+  >;
+  ScalingConfiguration?: v.InferOutput<
+    (typeof rdsdbClusterItems)["ScalingConfiguration"]["value"]
+  >;
+  EnableHttpEndpoint?: boolean;
+  Domain?: string;
+  DomainIAMRoleName?: string;
+  ReplicationSourceIdentifier?: string;
+  GlobalClusterIdentifier?: string;
+  EnableGlobalWriteForwarding?: boolean;
+  EnableLocalWriteForwarding?: boolean;
+  AssociatedRoles?: v.InferOutput<
+    (typeof rdsdbClusterItems)["AssociatedRoles"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof rdsdbClusterItems)["Tags"]["value"]>;
+  ClusterScalabilityType?: (typeof values)["ClusterScalabilityType"][number];
+  CACertificateIdentifier?: string;
+  RdsCustomClusterConfiguration?: v.InferOutput<
+    (typeof rdsdbClusterItems)["RdsCustomClusterConfiguration"]["value"]
+  >;
+};
+
+export type RDSDBClusterUpdateParams = {
+  EngineVersion?: string;
+  EngineMode?: (typeof values)["EngineMode"][number];
+  EngineLifecycleSupport?: (typeof values)["EngineLifecycleSupport"][number];
+  MasterUserPassword?: string;
+  ManageMasterUserPassword?: boolean;
+  MasterUserSecretKmsKeyId?: string;
+  MasterUserAuthenticationType?: (typeof values)["MasterUserAuthenticationType"][number];
+  EnableIAMDatabaseAuthentication?: boolean;
+  Port?: number;
+  DBSubnetGroupName?: string;
+  VpcSecurityGroupIds?: Array<string>;
+  NetworkType?: (typeof values)["NetworkType"][number];
+  EnableVPCNetworking?: boolean;
+  EnableInternetAccessGateway?: boolean;
+  DBClusterParameterGroupName?: string;
+  OptionGroupName?: string;
+  StorageType?: (typeof values)["StorageType"][number];
+  AllocatedStorage?: number;
+  Iops?: number;
+  DBClusterInstanceClass?: string;
+  BackupRetentionPeriod?: number;
+  PreferredBackupWindow?: string;
+  PreferredMaintenanceWindow?: string;
+  AutoMinorVersionUpgrade?: boolean;
+  DeletionProtection?: boolean;
+  CopyTagsToSnapshot?: boolean;
+  BacktrackWindow?: number;
+  EnableCloudwatchLogsExports?: Array<string>;
+  MonitoringInterval?: number;
+  MonitoringRoleArn?: string;
+  DatabaseInsightsMode?: (typeof values)["DatabaseInsightsMode"][number];
+  EnablePerformanceInsights?: boolean;
+  PerformanceInsightsKMSKeyId?: string;
+  PerformanceInsightsRetentionPeriod?: number;
+  ServerlessV2ScalingConfiguration?: v.InferOutput<
+    (typeof rdsdbClusterItems)["ServerlessV2ScalingConfiguration"]["value"]
+  >;
+  ScalingConfiguration?: v.InferOutput<
+    (typeof rdsdbClusterItems)["ScalingConfiguration"]["value"]
+  >;
+  EnableHttpEndpoint?: boolean;
+  Domain?: string;
+  DomainIAMRoleName?: string;
+  EnableGlobalWriteForwarding?: boolean;
+  EnableLocalWriteForwarding?: boolean;
+  CACertificateIdentifier?: string;
+};
+
+export type RDSDBClusterReadResult = {
+  DBClusterArn?: string;
+  DbClusterResourceId?: string;
+  MasterUserSecret?: v.InferOutput<
+    (typeof rdsdbClusterItems)["MasterUserSecret"]["value"]
+  >;
+  VpcSecurityGroups?: v.InferOutput<
+    (typeof rdsdbClusterItems)["VpcSecurityGroups"]["value"]
+  >;
+  DBClusterOptionGroupMemberships?: v.InferOutput<
+    (typeof rdsdbClusterItems)["DBClusterOptionGroupMemberships"]["value"]
+  >;
+  StorageEncryptionType?: (typeof values)["StorageEncryptionType"][number];
+  IOOptimizedNextAllowedModificationTime?: string;
+  StorageThroughput?: number;
+  ServerlessV2PlatformVersion?: string;
+  Capacity?: number;
+  DomainMemberships?: v.InferOutput<
+    (typeof rdsdbClusterItems)["DomainMemberships"]["value"]
+  >;
+  ReadReplicaIdentifiers?: Array<string>;
+  GlobalWriteForwardingStatus?: (typeof values)["GlobalWriteForwardingStatus"][number];
+  LocalWriteForwardingStatus?: (typeof values)["LocalWriteForwardingStatus"][number];
+  CertificateDetails?: v.InferOutput<
+    (typeof rdsdbClusterItems)["CertificateDetails"]["value"]
+  >;
+  Status?: string;
+  Endpoint?: string;
+  ReaderEndpoint?: string;
+  CustomEndpoints?: Array<string>;
+  HostedZoneId?: string;
+  DBClusterMembers?: v.InferOutput<
+    (typeof rdsdbClusterItems)["DBClusterMembers"]["value"]
+  >;
+  MultiAZ?: boolean;
+  PercentProgress?: string;
+  EarliestRestorableTime?: string;
+  LatestRestorableTime?: string;
+  EarliestBacktrackTime?: string;
+  BacktrackConsumedChangeRecords?: number;
+  ClusterCreateTime?: string;
+  CloneGroupId?: string;
+  CrossAccountClone?: boolean;
+  AutomaticRestartTime?: string;
+  StatusInfos?: v.InferOutput<
+    (typeof rdsdbClusterItems)["StatusInfos"]["value"]
+  >;
+  PendingModifiedValues?: v.InferOutput<
+    (typeof rdsdbClusterItems)["PendingModifiedValues"]["value"]
+  >;
+  UpgradeRolloutOrder?: (typeof values)["UpgradeRolloutOrder"][number];
+  ActivityStreamMode?: (typeof values)["ActivityStreamMode"][number];
+  ActivityStreamStatus?: (typeof values)["ActivityStreamStatus"][number];
+  ActivityStreamKmsKeyId?: string;
+  ActivityStreamKinesisStreamName?: string;
+  LimitlessDatabase?: v.InferOutput<
+    (typeof rdsdbClusterItems)["LimitlessDatabase"]["value"]
+  >;
+  DBSystemId?: string;
+  AwsBackupRecoveryPointArn?: string;
+  DBClusterGroupIdentifier?: string;
+  DBClusterGroupUpgradeWave?: number;
+  CustomDataGroupPresent?: boolean;
+  DataGroupDomainIdentifier?: string;
+};
+
+export type RDSDBClusterSchema = {
+  Key: RDSDBClusterKey;
+  CreateParams: RDSDBClusterCreateParams;
+  UpdateParams: RDSDBClusterUpdateParams;
+  ReadResult: RDSDBClusterReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type RDSDBClusterDependencies = {
+  dBSubnetGroup: RDSDBSubnetGroupInstance;
+  dBClusterParameterGroup: RDSDBClusterParameterGroupInstance;
+  optionGroup: RDSOptionGroupInstance;
+  globalCluster: RDSGlobalClusterInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  role: IAMRoleInstance;
+  dBClusterEndpoint: RDSDBClusterEndpointInstance;
+  dBInstance: RDSDBInstanceInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Amazon RDS delivers its events to Amazon EventBridge on a best-effort
+//   basis.
+// TODO: Aurora Auto Scaling, through Application Auto Scaling, creates and
+//   deletes reader instances of a cluster, with identifiers that start with
+//   application-autoscaling. These calls are made outside this blueprint.
+// TODO: AWS Backup continuous backups of a cluster count as automated backups
+//   in Amazon RDS, and its periodic snapshots count as manual snapshots.
+// TODO: depend on aws/kms/key, which has no resource in the package yet.
+// TODO: depend on aws/rds/certificate, which has no resource in the package
+//   yet.
+// TODO: depend on aws/secretsmanager/secret, which has no resource in the
+//   package yet.
+const rdsdbCluster = resource<RDSDBClusterSchema>({
+  type: "aws/rds/RDSDBCluster",
+  provider: "@notation/aws/resources/rds",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const rdsdbClusterItems = {
+  // TODO: check: Letters, numbers and hyphens, starting with a letter, without
+  //   a trailing hyphen or two consecutive hyphens. 1 to 63 characters for an
+  //   Aurora cluster and 1 to 52 for a Multi-AZ cluster on create. Stored in
+  //   lowercase.
+  // TODO: Renaming a cluster changes its endpoints. For a Multi-AZ cluster the
+  //   instance names and endpoints change too.
+  // TODO: A cluster that has been shared with other AWS accounts can't be
+  //   renamed.
+  // TODO: SwitchoverBlueGreenDeployment renames the blue cluster by adding -old
+  //   and a number, and gives its earlier name to the green cluster.
+  /**
+   * The name of the DB cluster. It is unique for the account in a Region.
+   *
+   * Constraint: Letters, numbers and hyphens, starting with a letter, without a trailing hyphen or two consecutive hyphens. 1 to 63 characters for an Aurora cluster and 1 to 52 for a Multi-AZ cluster on create. Stored in lowercase.
+   */
+  DBClusterIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The ARN of the DB cluster. */
+  DBClusterArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** An identifier of the cluster that is unique in the Region and never changes. */
+  DbClusterResourceId: {
+    propertyType: "computed",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: A point-in-time restore takes no Engine. The restored cluster uses
+  //   the engine of the source.
+  /** The database engine. */
+  Engine: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.Engine),
+  },
+  // TODO: Aurora applies a minor version upgrade even with automatic upgrades
+  //   off when there is a critical security issue or the version reaches end of
+  //   support. It can also upgrade the patch level within a minor version for
+  //   critical fixes.
+  // TODO: Aurora upgrades a cluster to a newer minor version automatically only
+  //   when every DB instance in the cluster has automatic minor version upgrades
+  //   on.
+  // TODO: RDS doesn't upgrade the read replicas of a Multi-AZ cluster by
+  //   itself. For a minor version upgrade, the read replicas must be upgraded
+  //   before the cluster.
+  // TODO: A clone created with a different deployment configuration from its
+  //   source uses the latest minor version of the source's engine.
+  // TODO: ModifyGlobalCluster changes the engine version of the member clusters
+  //   of a global database.
+  // TODO: A major version upgrade of a Multi-AZ cluster ends the replication of
+  //   its read replicas. Delete and recreate them after the upgrade.
+  /** The version of the database engine. */
+  EngineVersion: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether an Aurora cluster is provisioned or uses Aurora Serverless v1. */
+  EngineMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.EngineMode),
+  },
+  /**
+   * Whether the cluster is enrolled in RDS Extended Support.
+   *
+   * Default: `open-source-rds-extended-support`.
+   */
+  EngineLifecycleSupport: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.EngineLifecycleSupport),
+  },
+  // TODO: check: Letters or numbers, starting with a letter, and not a word
+  //   that the engine reserves. 1 to 16 characters. The Aurora guide allows 63
+  //   for Aurora PostgreSQL.
+  /**
+   * The name of the master database user.
+   *
+   * Constraint: Letters or numbers, starting with a letter, and not a word that the engine reserves. 1 to 16 characters. The Aurora guide allows 63 for Aurora PostgreSQL.
+   */
+  MasterUsername: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: At least 8 printable ASCII characters without /, " or @.
+  //   Aurora also refuses ' and a space. The maximum depends on the engine.
+  // TODO: A cluster that uses the internet access gateway supports IAM
+  //   authentication only, so it has no master password.
+  /**
+   * The password of the master database user.
+   *
+   * Constraint: At least 8 printable ASCII characters without /, " or @. Aurora also refuses ' and a space. The maximum depends on the engine.
+   */
+  MasterUserPassword: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: Aurora doesn't support a managed password for blue/green deployments,
+  //   global database members, cross-Region read replicas or external binary log
+  //   replication.
+  // TODO: If the managed secret is replicated to other Regions, turning
+  //   management off appears to succeed but the cluster keeps using the secret
+  //   until the replication is removed.
+  // TODO: With ManageMasterUserPassword the caller also needs kms:DescribeKey,
+  //   secretsmanager:CreateSecret and secretsmanager:TagResource, and with a
+  //   customer managed key kms:Decrypt, kms:GenerateDataKey and kms:CreateGrant.
+  // TODO: DescribeDBClusters doesn't return it.
+  /** Whether RDS manages the master password in AWS Secrets Manager. */
+  ManageMasterUserPassword: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The KMS key that encrypts the managed master password secret. */
+  MasterUserSecretKmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The secret that stores a managed master password. */
+  MasterUserSecret: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The ARN of the secret. */
+      SecretArn: v.optional(v.string()),
+      /** creating, active, rotating or impaired. */
+      SecretStatus: v.optional(v.string()),
+    }),
+  },
+  // TODO: After a restore to a cluster with the internet access gateway from a
+  //   cluster that used password authentication, MasterUserAuthenticationType
+  //   must be modified to iam-db-auth.
+  // TODO: DescribeDBClusters doesn't return it.
+  /** How the master user signs in. */
+  MasterUserAuthenticationType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.MasterUserAuthenticationType),
+  },
+  /** The name of a database that RDS creates in the cluster. */
+  DatabaseName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The character set of an Aurora cluster. */
+  CharacterSetName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Sources disagree about IAM authentication on a Multi-AZ cluster. The
+  //   create settings offer it and the modify settings say that only password
+  //   authentication is supported.
+  /**
+   * Whether database users can sign in with IAM.
+   *
+   * Default: `false`.
+   */
+  EnableIAMDatabaseAuthentication: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 1150 to 65535.
+  /**
+   * The port that the instances accept connections on.
+   *
+   * Constraint: 1150 to 65535.
+   */
+  Port: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: required when Engine is mysql or postgres, which the schema may not
+  //   check.
+  // TODO: A move without VpcSecurityGroupIds gives the cluster the default
+  //   security group of the VPC, and a move without NetworkType sets IPV4.
+  /** The DB subnet group that sets the VPC and subnets of the cluster. */
+  DBSubnetGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeDBClusters doesn't return it.
+  /** The VPC security groups of the cluster. */
+  VpcSecurityGroupIds: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: At most 3.
+  /**
+   * The Availability Zones that DB instances of an Aurora cluster can be created in.
+   *
+   * Constraint: At most 3.
+   */
+  AvailabilityZones: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  /** Whether a Multi-AZ cluster has a public address. */
+  PubliclyAccessible: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: Multi-AZ clusters don't support IPv6.
+  /** The IP protocols that the cluster supports. */
+  NetworkType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.NetworkType),
+  },
+  // TODO: ModifyDBCluster moves a cluster into or out of a VPC without changing
+  //   its endpoint. Both fields are sent in the same request. If the move fails,
+  //   RDS keeps or returns the cluster to its earlier networking and publishes an
+  //   event.
+  // TODO: After a create with express configuration into a VPC, the cluster can
+  //   be available while it is still on the internet access gateway. Check that
+  //   VPCNetworkingEnabled is true and InternetAccessGatewayEnabled is false
+  //   before treating it as private.
+  // TODO: A cluster created without VPC networking needs
+  //   EnableInternetAccessGateway and IAM database authentication turned on, with
+  //   MasterUserAuthenticationType iam-db-auth.
+  /** Whether the cluster uses VPC networking. */
+  EnableVPCNetworking: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Whether clients connect through the internet access gateway. */
+  EnableInternetAccessGateway: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The security groups and their state. */
+  VpcSecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The security group. */
+        VpcSecurityGroupId: v.optional(v.string()),
+        /** The state of the membership. */
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The DB cluster parameter group. */
+  DBClusterParameterGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeDBClusters returns it in the entries of a list.
+  /** The option group of the cluster. */
+  OptionGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The option groups and their state. */
+  DBClusterOptionGroupMemberships: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The option group. */
+        DBClusterOptionGroupName: v.optional(v.string()),
+        /** The state of the membership. */
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: Clones, snapshot copies and Aurora replicas of an unencrypted source
+  //   aren't encrypted by default. They keep the encryption state of their
+  //   source.
+  /** Whether the cluster's storage is encrypted with a KMS key that the caller can see. */
+  StorageEncrypted: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: Disabling the key makes the cluster go to
+  //   inaccessible-encryption-credentials-recoverable. It is recoverable for
+  //   seven days by enabling the key and calling StartDBCluster, and after that
+  //   only a restore from a backup is possible. Clusters that can't be stopped
+  //   don't get the recoverable state.
+  // TODO: RDS checks the caller's access to the key when the cluster is
+  //   created. Revoking the caller's access afterwards doesn't affect the
+  //   cluster.
+  /** The KMS key that encrypts the cluster's storage. */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** How the storage is encrypted. */
+  StorageEncryptionType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.StorageEncryptionType),
+  },
+  // TODO: required when Engine is mysql or postgres, which the schema may not
+  //   check.
+  /**
+   * The storage configuration of the cluster.
+   *
+   * Default: the read leaves it out.
+   */
+  StorageType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.StorageType),
+  },
+  /** When the cluster can next switch to Aurora I/O-Optimized storage. */
+  IOOptimizedNextAllowedModificationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: required when Engine is mysql or postgres, which the schema may not
+  //   check.
+  /** The storage in GiB of each instance of a Multi-AZ cluster. */
+  AllocatedStorage: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: For a Multi-AZ cluster, between 0.5 and 50 times the allocated
+  //   storage.
+  // TODO: required when Engine is mysql or postgres, which the schema may not
+  //   check.
+  /**
+   * The provisioned IOPS of each instance of a Multi-AZ cluster.
+   *
+   * Constraint: For a Multi-AZ cluster, between 0.5 and 50 times the allocated storage.
+   */
+  Iops: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The storage throughput of a Multi-AZ cluster in MiBps. */
+  StorageThroughput: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: required when Engine is mysql or postgres, which the schema may not
+  //   check.
+  /** The instance class of each instance of a Multi-AZ cluster, such as db.m6gd.xlarge. */
+  DBClusterInstanceClass: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 35.
+  // TODO: Automated backups of an Aurora cluster can't be turned off.
+  // TODO: While an AWS Backup continuous backup rule covers the cluster, AWS
+  //   Backup controls the retention period and backup window, and RDS calls can't
+  //   change them.
+  // TODO: Removing AWS Backup continuous backup makes AWS Backup call
+  //   ModifyDBCluster with immediate application, which also applies any other
+  //   pending change.
+  /**
+   * The days that automated backups are kept.
+   *
+   * Constraint: 1 to 35.
+   */
+  BackupRetentionPeriod: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: check: hh24:mi-hh24:mi, at least 30 minutes, not overlapping the
+  //   maintenance window.
+  /**
+   * The daily time range of automated backups, in UTC.
+   *
+   * Constraint: hh24:mi-hh24:mi, at least 30 minutes, not overlapping the maintenance window.
+   */
+  PreferredBackupWindow: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: ddd:hh24:mi-ddd:hh24:mi, at least 30 minutes.
+  // TODO: Changing the maintenance window to include the current time applies
+  //   pending changes at once.
+  // TODO: The maintenance window is paused while the cluster is stopped.
+  /**
+   * The weekly time range for maintenance, in UTC.
+   *
+   * Constraint: ddd:hh24:mi-ddd:hh24:mi, at least 30 minutes.
+   */
+  PreferredMaintenanceWindow: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether RDS applies minor engine upgrades in the maintenance window. */
+  AutoMinorVersionUpgrade: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: Deletion protection blocks deleting the cluster, but not deleting its
+  //   last DB instance.
+  /**
+   * Whether DeleteDBCluster is refused.
+   *
+   * Default: `false`.
+   */
+  DeletionProtection: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /**
+   * Whether snapshots get the tags of the cluster.
+   *
+   * Default: `false`.
+   */
+  CopyTagsToSnapshot: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 0 to 259200.
+  /**
+   * How many seconds an Aurora MySQL cluster can be backtracked. 0 turns backtracking off.
+   *
+   * Constraint: 0 to 259200.
+   */
+  BacktrackWindow: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The log types that the cluster sends to CloudWatch Logs. */
+  EnableCloudwatchLogsExports: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0, 1, 5, 10, 15, 30 or 60.
+  /**
+   * The seconds between Enhanced Monitoring samples. 0 turns it off.
+   *
+   * Constraint: 0, 1, 5, 10, 15, 30 or 60.
+   */
+  MonitoringInterval: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The IAM role that RDS uses to send Enhanced Monitoring metrics. */
+  MonitoringRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The mode of Database Insights. */
+  DatabaseInsightsMode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.DatabaseInsightsMode),
+  },
+  /** Whether Performance Insights is on. */
+  EnablePerformanceInsights: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The KMS key of the Performance Insights data. */
+  PerformanceInsightsKMSKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 7, a month number from 1 to 23 times 31, or 731.
+  /**
+   * The days that Performance Insights data is kept.
+   *
+   * Constraint: 7, a month number from 1 to 23 times 31, or 731.
+   */
+  PerformanceInsightsRetentionPeriod: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: The capacity range stays on the cluster when its last db.serverless
+  //   instance is removed.
+  // TODO: Changing the maximum capacity changes parameters such as
+  //   max_connections, which take effect only after the instances are rebooted.
+  // TODO: SecondsUntilAutoPause is removed from the configuration when
+  //   MinCapacity is not 0.
+  // TODO: Instances don't pause in secondary clusters of a global database or
+  //   with RDS Proxy. In the primary cluster of a global database, and with
+  //   engine replication or a zero-ETL integration, the writer and the readers in
+  //   promotion tiers 0 and 1 don't pause, but other readers can. Choosing a
+  //   minimum of 0 on such a cluster gives no error.
+  /** The capacity range of the Aurora Serverless v2 instances of the cluster. */
+  ServerlessV2ScalingConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The lowest capacity in ACUs. */
+      MinCapacity: v.optional(v.number()),
+      /** The highest capacity in ACUs, above 0.5. */
+      MaxCapacity: v.optional(v.number()),
+      /** The idle seconds before an instance pauses. */
+      SecondsUntilAutoPause: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** The platform version of the serverless instances. */
+  ServerlessV2PlatformVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The scaling settings of an Aurora Serverless v1 cluster. */
+  ScalingConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The lowest capacity in ACUs. */
+      MinCapacity: v.optional(v.pipe(v.number(), v.integer())),
+      /** The highest capacity in ACUs. */
+      MaxCapacity: v.optional(v.pipe(v.number(), v.integer())),
+      /** Whether the cluster pauses when idle. */
+      AutoPause: v.optional(v.boolean()),
+      /** The idle seconds before the cluster pauses. */
+      SecondsUntilAutoPause: v.optional(v.pipe(v.number(), v.integer())),
+      /** What happens when no scaling point is found in time. */
+      TimeoutAction: v.optional(
+        v.picklist(values["ScalingConfiguration.TimeoutAction"]),
+      ),
+      /** The seconds to look for a scaling point. */
+      SecondsBeforeTimeout: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** The current capacity in ACUs of an Aurora Serverless v1 cluster. */
+  Capacity: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Data API queries go to the writer instance, so a secondary cluster of
+  //   a global database, which has no writer, can't use it. T instance classes
+  //   aren't supported.
+  /** Whether the RDS Data API endpoint is on. */
+  EnableHttpEndpoint: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: DescribeDBClusters returns it in the entries of a list.
+  /** The Active Directory domain of the cluster. */
+  Domain: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeDBClusters returns it in the entries of a list.
+  /** The IAM role used for Directory Service calls. */
+  DomainIAMRoleName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The state of the domain membership. */
+  DomainMemberships: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The domain. */
+        Domain: v.optional(v.string()),
+        /** The IAM role. */
+        IAMRoleName: v.optional(v.string()),
+        /** The state of the membership. */
+        Status: v.optional(v.string()),
+        /** The domain's full name. */
+        FQDN: v.optional(v.string()),
+        /** The organizational unit. */
+        OU: v.optional(v.string()),
+        /** The secret for a self-managed domain. */
+        AuthSecretArn: v.optional(v.string()),
+        /** DNS addresses of a self-managed domain. */
+        DnsIps: v.optional(v.array(v.string())),
+      }),
+    ),
+  },
+  // TODO: A source cluster can have up to five cross-Region read replica
+  //   clusters. A replica of an encrypted source must be encrypted. A
+  //   cross-Region Aurora MySQL replica needs binary logging turned on at the
+  //   source.
+  // TODO: Sources disagree about Multi-AZ replica clusters. The API reference
+  //   lets ReplicationSourceIdentifier be used for them and the create settings
+  //   list it as not available for Multi-AZ clusters.
+  /** The ARN of the source when the cluster is a read replica. */
+  ReplicationSourceIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The read replica clusters and instances of the cluster. */
+  ReadReplicaIdentifiers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: CreateGlobalCluster with SourceDBClusterIdentifier makes an existing
+  //   cluster the primary of a global database, and RemoveFromGlobalCluster
+  //   detaches a cluster. A switchover or failover changes which member cluster
+  //   takes writes.
+  /** The global database cluster that the cluster is a member of. */
+  GlobalClusterIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Whether a global database member forwards writes to the primary. */
+  EnableGlobalWriteForwarding: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The state of global write forwarding. */
+  GlobalWriteForwardingStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.GlobalWriteForwardingStatus),
+  },
+  // TODO: DescribeDBClusters doesn't return it.
+  /** Whether reader instances forward writes to the writer. */
+  EnableLocalWriteForwarding: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The state of local write forwarding. */
+  LocalWriteForwardingStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.LocalWriteForwardingStatus),
+  },
+  // TODO: immutable, since it is changed by AddRoleToDBCluster,
+  //   RemoveRoleFromDBCluster, which the update doesn't make.
+  // TODO: check: At most 15 in a create request.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: AssociatedRoles[].Status: an output inside an input value, left out.
+  /**
+   * The IAM roles that the cluster can use to reach other AWS services.
+   *
+   * Constraint: At most 15 in a create request.
+   */
+  AssociatedRoles: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The ARN of the IAM role. */
+        RoleArn: v.string(),
+        /** The feature that the role is used for. */
+        FeatureName: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of aws/rds/tags,
+  //   RemoveTagsFromResource of aws/rds/tags, which the update doesn't make.
+  // TODO: A point-in-time restore without Tags copies the tags of the source
+  //   cluster when the source is active in the same Region.
+  /** The tags of the cluster. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The tag key. */
+        Key: v.optional(v.string()),
+        /** The tag value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Whether the cluster is a standard or an Aurora Limitless Database cluster. */
+  ClusterScalabilityType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.ClusterScalabilityType),
+  },
+  /** The CA certificate of a Multi-AZ cluster's server certificates. */
+  CACertificateIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The server certificate of the cluster. */
+  CertificateDetails: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** When the server certificate expires. */
+      ValidTill: v.optional(v.string()),
+    }),
+  },
+  // TODO: DescribeDBClusters doesn't return it.
+  /** Reserved for future use. */
+  RdsCustomClusterConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** Reserved for future use. */
+      InterconnectSubnetId: v.optional(v.string()),
+      /** Reserved for future use. */
+      TransitGatewayMulticastDomainId: v.optional(v.string()),
+      /** Reserved for future use. */
+      ReplicaMode: v.optional(
+        v.picklist(values["RdsCustomClusterConfiguration.ReplicaMode"]),
+      ),
+    }),
+  },
+  // TODO: while stopped, blocks ModifyDBCluster, DeleteDBCluster.
+  /** The state of the cluster, such as creating, available, modifying, stopped or deleting. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The DNS name of the writer endpoint. */
+  Endpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The DNS name of the reader endpoint. */
+  ReaderEndpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The custom endpoints of the cluster. */
+  CustomEndpoints: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The Route 53 hosted zone of the endpoints. */
+  HostedZoneId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The DB instances of the cluster. */
+  DBClusterMembers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The instance. */
+        DBInstanceIdentifier: v.optional(v.string()),
+        /** Whether it is the writer. */
+        IsClusterWriter: v.optional(v.boolean()),
+        /** The state of the cluster parameter group on it. */
+        DBClusterParameterGroupStatus: v.optional(v.string()),
+        /** Its failover priority. */
+        PromotionTier: v.optional(v.pipe(v.number(), v.integer())),
+      }),
+    ),
+  },
+  /** Whether the cluster has instances in several Availability Zones. */
+  MultiAZ: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The progress of the current operation. */
+  PercentProgress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The earliest time that a point-in-time restore can use. */
+  EarliestRestorableTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The latest time that a point-in-time restore can use. */
+  LatestRestorableTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The earliest time that the cluster can be backtracked to. */
+  EarliestBacktrackTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The change records stored for backtracking. */
+  BacktrackConsumedChangeRecords: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** When the cluster was created. */
+  ClusterCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** An identifier shared by a cluster and its clones. */
+  CloneGroupId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Whether the cluster is a clone owned by another account. */
+  CrossAccountClone: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** When a stopped cluster starts again. */
+  AutomaticRestartTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The state of a read replica. */
+  StatusInfos: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The kind of status. */
+        StatusType: v.optional(v.string()),
+        /** Whether it is normal. */
+        Normal: v.optional(v.boolean()),
+        /** The status. */
+        Status: v.optional(v.string()),
+        /** Details of an error. */
+        Message: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: ModifyDBCluster waits for the maintenance window for most changes
+  //   unless ApplyImmediately is true.
+  // TODO: Stopping a cluster removes pending actions, except those of cluster
+  //   and instance parameter groups.
+  // TODO: A pending move into a VPC shows the two networking settings but not
+  //   the subnet group or security groups.
+  /** Changes that are waiting to be applied. */
+  PendingModifiedValues: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** A pending value. */
+      DBClusterIdentifier: v.optional(v.string()),
+      /** A pending value. */
+      MasterUserPassword: v.optional(v.string()),
+      /** A pending value. */
+      IAMDatabaseAuthenticationEnabled: v.optional(v.boolean()),
+      /** A pending value. */
+      EngineVersion: v.optional(v.string()),
+      /** A pending value. */
+      BackupRetentionPeriod: v.optional(v.pipe(v.number(), v.integer())),
+      /** A pending value. */
+      StorageType: v.optional(v.string()),
+      /** A pending value. */
+      AllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+      /** A pending value. */
+      Iops: v.optional(v.pipe(v.number(), v.integer())),
+      /** A pending value. */
+      VPCNetworkingEnabled: v.optional(v.boolean()),
+      /** A pending value. */
+      InternetAccessGatewayEnabled: v.optional(v.boolean()),
+      /** The server certificate that is pending. */
+      CertificateDetails: v.optional(
+        v.object({
+          /** The identifier of the CA certificate. */
+          CAIdentifier: v.optional(v.string()),
+          /** When the server certificate expires. */
+          ValidTill: v.optional(v.string()),
+        }),
+      ),
+      /** The log export changes that are pending. */
+      PendingCloudwatchLogsExports: v.optional(
+        v.object({
+          /** Log types being turned on. */
+          LogTypesToEnable: v.optional(v.array(v.string())),
+          /** Log types being turned off. */
+          LogTypesToDisable: v.optional(v.array(v.string())),
+        }),
+      ),
+    }),
+  },
+  /** When automatic upgrades reach the cluster. */
+  UpgradeRolloutOrder: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.UpgradeRolloutOrder),
+  },
+  /** The mode of the database activity stream. */
+  ActivityStreamMode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ActivityStreamMode),
+  },
+  /** The state of the database activity stream. */
+  ActivityStreamStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.ActivityStreamStatus),
+  },
+  /** The KMS key of the activity stream. */
+  ActivityStreamKmsKeyId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Kinesis stream of the activity stream. */
+  ActivityStreamKinesisStreamName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The state of Aurora Limitless Database. */
+  LimitlessDatabase: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The status. */
+      Status: v.optional(v.picklist(values["LimitlessDatabase.Status"])),
+      /** The capacity that the shard groups need. */
+      MinRequiredACU: v.optional(v.number()),
+    }),
+  },
+  /** Reserved for future use. */
+  DBSystemId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The AWS Backup recovery point of the cluster. */
+  AwsBackupRecoveryPointArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The DB cluster group of the cluster. */
+  DBClusterGroupIdentifier: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The upgrade wave of the cluster in its group. */
+  DBClusterGroupUpgradeWave: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Whether the cluster has a custom data group. */
+  CustomDataGroupPresent: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The data group domain of the cluster. */
+  DataGroupDomainIdentifier: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: RDSDBClusterCreateParams,
+): CreateDBClusterInput => ({
+  DBClusterIdentifier: params.DBClusterIdentifier,
+  Engine: params.Engine,
+  EngineVersion: params.EngineVersion,
+  EngineMode: params.EngineMode,
+  EngineLifecycleSupport: params.EngineLifecycleSupport,
+  MasterUsername: params.MasterUsername,
+  MasterUserPassword: params.MasterUserPassword,
+  ManageMasterUserPassword: params.ManageMasterUserPassword,
+  MasterUserSecretKmsKeyId: params.MasterUserSecretKmsKeyId,
+  MasterUserAuthenticationType: params.MasterUserAuthenticationType,
+  DatabaseName: params.DatabaseName,
+  CharacterSetName: params.CharacterSetName,
+  EnableIAMDatabaseAuthentication: params.EnableIAMDatabaseAuthentication,
+  Port: params.Port,
+  DBSubnetGroupName: params.DBSubnetGroupName,
+  VpcSecurityGroupIds: params.VpcSecurityGroupIds,
+  AvailabilityZones: params.AvailabilityZones,
+  PubliclyAccessible: params.PubliclyAccessible,
+  NetworkType: params.NetworkType,
+  EnableVPCNetworking: params.EnableVPCNetworking,
+  EnableInternetAccessGateway: params.EnableInternetAccessGateway,
+  DBClusterParameterGroupName: params.DBClusterParameterGroupName,
+  OptionGroupName: params.OptionGroupName,
+  StorageEncrypted: params.StorageEncrypted,
+  KmsKeyId: params.KmsKeyId,
+  StorageType: params.StorageType,
+  AllocatedStorage: params.AllocatedStorage,
+  Iops: params.Iops,
+  DBClusterInstanceClass: params.DBClusterInstanceClass,
+  BackupRetentionPeriod: params.BackupRetentionPeriod,
+  PreferredBackupWindow: params.PreferredBackupWindow,
+  PreferredMaintenanceWindow: params.PreferredMaintenanceWindow,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  DeletionProtection: params.DeletionProtection,
+  CopyTagsToSnapshot: params.CopyTagsToSnapshot,
+  BacktrackWindow: params.BacktrackWindow,
+  EnableCloudwatchLogsExports: params.EnableCloudwatchLogsExports,
+  MonitoringInterval: params.MonitoringInterval,
+  MonitoringRoleArn: params.MonitoringRoleArn,
+  DatabaseInsightsMode: params.DatabaseInsightsMode,
+  EnablePerformanceInsights: params.EnablePerformanceInsights,
+  PerformanceInsightsKMSKeyId: params.PerformanceInsightsKMSKeyId,
+  PerformanceInsightsRetentionPeriod: params.PerformanceInsightsRetentionPeriod,
+  ServerlessV2ScalingConfiguration: params.ServerlessV2ScalingConfiguration,
+  ScalingConfiguration: params.ScalingConfiguration,
+  EnableHttpEndpoint: params.EnableHttpEndpoint,
+  Domain: params.Domain,
+  DomainIAMRoleName: params.DomainIAMRoleName,
+  ReplicationSourceIdentifier: params.ReplicationSourceIdentifier,
+  GlobalClusterIdentifier: params.GlobalClusterIdentifier,
+  EnableGlobalWriteForwarding: params.EnableGlobalWriteForwarding,
+  EnableLocalWriteForwarding: params.EnableLocalWriteForwarding,
+  AssociatedRoles: params.AssociatedRoles,
+  Tags: params.Tags,
+  ClusterScalabilityType: params.ClusterScalabilityType,
+  CACertificateIdentifier: params.CACertificateIdentifier,
+  RdsCustomClusterConfiguration: params.RdsCustomClusterConfiguration,
+});
+
+const updateRequest = (
+  key: RDSDBClusterKey,
+  params: RDSDBClusterUpdateParams,
+): ModifyDBClusterInput => ({
+  DBClusterIdentifier: key.DBClusterIdentifier,
+  EngineVersion: params.EngineVersion,
+  EngineMode: params.EngineMode,
+  EngineLifecycleSupport: params.EngineLifecycleSupport,
+  MasterUserPassword: params.MasterUserPassword,
+  ManageMasterUserPassword: params.ManageMasterUserPassword,
+  MasterUserSecretKmsKeyId: params.MasterUserSecretKmsKeyId,
+  MasterUserAuthenticationType: params.MasterUserAuthenticationType,
+  EnableIAMDatabaseAuthentication: params.EnableIAMDatabaseAuthentication,
+  Port: params.Port,
+  DBSubnetGroupName: params.DBSubnetGroupName,
+  VpcSecurityGroupIds: params.VpcSecurityGroupIds,
+  NetworkType: params.NetworkType,
+  EnableVPCNetworking: params.EnableVPCNetworking,
+  EnableInternetAccessGateway: params.EnableInternetAccessGateway,
+  DBClusterParameterGroupName: params.DBClusterParameterGroupName,
+  OptionGroupName: params.OptionGroupName,
+  StorageType: params.StorageType,
+  AllocatedStorage: params.AllocatedStorage,
+  Iops: params.Iops,
+  DBClusterInstanceClass: params.DBClusterInstanceClass,
+  BackupRetentionPeriod: params.BackupRetentionPeriod,
+  PreferredBackupWindow: params.PreferredBackupWindow,
+  PreferredMaintenanceWindow: params.PreferredMaintenanceWindow,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  DeletionProtection: params.DeletionProtection,
+  CopyTagsToSnapshot: params.CopyTagsToSnapshot,
+  BacktrackWindow: params.BacktrackWindow,
+  MonitoringInterval: params.MonitoringInterval,
+  MonitoringRoleArn: params.MonitoringRoleArn,
+  DatabaseInsightsMode: params.DatabaseInsightsMode,
+  EnablePerformanceInsights: params.EnablePerformanceInsights,
+  PerformanceInsightsKMSKeyId: params.PerformanceInsightsKMSKeyId,
+  PerformanceInsightsRetentionPeriod: params.PerformanceInsightsRetentionPeriod,
+  ServerlessV2ScalingConfiguration: params.ServerlessV2ScalingConfiguration,
+  ScalingConfiguration: params.ScalingConfiguration,
+  EnableHttpEndpoint: params.EnableHttpEndpoint,
+  Domain: params.Domain ?? "none",
+  DomainIAMRoleName: params.DomainIAMRoleName,
+  EnableGlobalWriteForwarding: params.EnableGlobalWriteForwarding,
+  EnableLocalWriteForwarding: params.EnableLocalWriteForwarding,
+  CACertificateIdentifier: params.CACertificateIdentifier,
+});
+
+const keyRequest = (key: RDSDBClusterKey) => ({
+  DBClusterIdentifier: key.DBClusterIdentifier,
+});
+
+const readParams = (
+  output: NonNullable<DescribeDBClustersOutput["DBClusters"]>[number],
+) => ({
+  DBClusterArn: output.DBClusterArn,
+  DbClusterResourceId: output.DbClusterResourceId,
+  Engine: output.Engine,
+  EngineVersion: output.EngineVersion,
+  EngineMode: output.EngineMode,
+  EngineLifecycleSupport: output.EngineLifecycleSupport,
+  MasterUsername: output.MasterUsername,
+  MasterUserSecretKmsKeyId: output.MasterUserSecret?.KmsKeyId,
+  MasterUserSecret: output.MasterUserSecret,
+  DatabaseName: output.DatabaseName,
+  CharacterSetName: output.CharacterSetName,
+  EnableIAMDatabaseAuthentication: output.IAMDatabaseAuthenticationEnabled,
+  Port: output.Port,
+  DBSubnetGroupName: output.DBSubnetGroup,
+  AvailabilityZones: output.AvailabilityZones,
+  PubliclyAccessible: output.PubliclyAccessible,
+  NetworkType: output.NetworkType,
+  EnableVPCNetworking: output.VPCNetworkingEnabled,
+  EnableInternetAccessGateway: output.InternetAccessGatewayEnabled,
+  VpcSecurityGroups: output.VpcSecurityGroups,
+  DBClusterParameterGroupName: output.DBClusterParameterGroup,
+  DBClusterOptionGroupMemberships: output.DBClusterOptionGroupMemberships,
+  StorageEncrypted: output.StorageEncrypted,
+  KmsKeyId: output.KmsKeyId,
+  StorageEncryptionType: output.StorageEncryptionType,
+  StorageType: output.StorageType,
+  IOOptimizedNextAllowedModificationTime:
+    output.IOOptimizedNextAllowedModificationTime,
+  AllocatedStorage: output.AllocatedStorage,
+  Iops: output.Iops,
+  StorageThroughput: output.StorageThroughput,
+  DBClusterInstanceClass: output.DBClusterInstanceClass,
+  BackupRetentionPeriod: output.BackupRetentionPeriod,
+  PreferredBackupWindow: output.PreferredBackupWindow,
+  PreferredMaintenanceWindow: output.PreferredMaintenanceWindow,
+  AutoMinorVersionUpgrade: output.AutoMinorVersionUpgrade,
+  DeletionProtection: output.DeletionProtection,
+  CopyTagsToSnapshot: output.CopyTagsToSnapshot,
+  BacktrackWindow: output.BacktrackWindow,
+  EnableCloudwatchLogsExports: output.EnabledCloudwatchLogsExports,
+  MonitoringInterval: output.MonitoringInterval,
+  MonitoringRoleArn: output.MonitoringRoleArn,
+  DatabaseInsightsMode: output.DatabaseInsightsMode,
+  EnablePerformanceInsights: output.PerformanceInsightsEnabled,
+  PerformanceInsightsKMSKeyId: output.PerformanceInsightsKMSKeyId,
+  PerformanceInsightsRetentionPeriod: output.PerformanceInsightsRetentionPeriod,
+  ServerlessV2ScalingConfiguration: output.ServerlessV2ScalingConfiguration,
+  ServerlessV2PlatformVersion: output.ServerlessV2PlatformVersion,
+  ScalingConfiguration: output.ScalingConfigurationInfo,
+  Capacity: output.Capacity,
+  EnableHttpEndpoint: output.HttpEndpointEnabled,
+  DomainMemberships: output.DomainMemberships,
+  ReplicationSourceIdentifier: output.ReplicationSourceIdentifier,
+  ReadReplicaIdentifiers: output.ReadReplicaIdentifiers,
+  GlobalClusterIdentifier: output.GlobalClusterIdentifier,
+  EnableGlobalWriteForwarding: output.GlobalWriteForwardingRequested,
+  GlobalWriteForwardingStatus: output.GlobalWriteForwardingStatus,
+  LocalWriteForwardingStatus: output.LocalWriteForwardingStatus,
+  AssociatedRoles: output.AssociatedRoles,
+  Tags: output.TagList,
+  ClusterScalabilityType: output.ClusterScalabilityType,
+  CACertificateIdentifier: output.CertificateDetails?.CAIdentifier,
+  CertificateDetails: output.CertificateDetails,
+  Status: output.Status,
+  Endpoint: output.Endpoint,
+  ReaderEndpoint: output.ReaderEndpoint,
+  CustomEndpoints: output.CustomEndpoints,
+  HostedZoneId: output.HostedZoneId,
+  DBClusterMembers: output.DBClusterMembers,
+  MultiAZ: output.MultiAZ,
+  PercentProgress: output.PercentProgress,
+  EarliestRestorableTime: output.EarliestRestorableTime,
+  LatestRestorableTime: output.LatestRestorableTime,
+  EarliestBacktrackTime: output.EarliestBacktrackTime,
+  BacktrackConsumedChangeRecords: output.BacktrackConsumedChangeRecords,
+  ClusterCreateTime: output.ClusterCreateTime,
+  CloneGroupId: output.CloneGroupId,
+  CrossAccountClone: output.CrossAccountClone,
+  AutomaticRestartTime: output.AutomaticRestartTime,
+  StatusInfos: output.StatusInfos,
+  PendingModifiedValues: output.PendingModifiedValues,
+  UpgradeRolloutOrder: output.UpgradeRolloutOrder,
+  ActivityStreamMode: output.ActivityStreamMode,
+  ActivityStreamStatus: output.ActivityStreamStatus,
+  ActivityStreamKmsKeyId: output.ActivityStreamKmsKeyId,
+  ActivityStreamKinesisStreamName: output.ActivityStreamKinesisStreamName,
+  LimitlessDatabase: output.LimitlessDatabase,
+  DBSystemId: output.DBSystemId,
+  AwsBackupRecoveryPointArn: output.AwsBackupRecoveryPointArn,
+  DBClusterGroupIdentifier: output.DBClusterGroupIdentifier,
+  DBClusterGroupUpgradeWave: output.DBClusterGroupUpgradeWave,
+  CustomDataGroupPresent: output.CustomDataGroupPresent,
+  DataGroupDomainIdentifier: output.DataGroupDomainIdentifier,
+});
+
+/**
+ * An Aurora DB cluster or an RDS Multi-AZ DB cluster, which DB instances belong
+ * to.
+ *
+ * Follows the blueprint `aws/rds/db-cluster` at version 1.2.0.
+ */
+export const RDSDBCluster = rdsdbCluster
+  .defineSchema(rdsdbClusterItems)
+  .defineOperations({
+    // TODO: RestoreDBClusterFromSnapshot or RestoreDBClusterToPointInTime or
+    //   RestoreDBClusterFromS3 can make the step instead of CreateDBCluster.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   DBClusterAlreadyExistsFault already exists.
+    // TODO: An Aurora cluster has no DB instances after CreateDBCluster or a
+    //   restore. Instances are created with CreateDBInstance. A Multi-AZ cluster
+    //   gets its writer and two readers from the cluster call.
+    // TODO: A snapshot restore uses the default parameter, subnet and security
+    //   groups. The retention period comes from the source snapshot.
+    // TODO: the request of CreateDBCluster leaves out PreSignedUrl, which no
+    //   field maps. A pre-signed URL for a cross-Region replica of an encrypted
+    //   source in AWS GovCloud.
+    // TODO: the request of CreateDBCluster leaves out EnableLimitlessDatabase,
+    //   which no field maps. No longer used.
+    // TODO: the request of CreateDBCluster leaves out DBSystemId, which no
+    //   field maps. Reserved for future use.
+    // TODO: the request of CreateDBCluster leaves out WithExpressConfiguration,
+    //   which no field maps. Creates an Aurora PostgreSQL cluster and its writer
+    //   instance with preset settings.
+    // TODO: the request of CreateDBCluster leaves out TagSpecifications, which
+    //   no field maps. Tags for resources that the call creates.
+    // TODO: the request of CreateDBCluster leaves out
+    //   TagSpecifications[].ResourceType, which no field maps.
+    // TODO: the request of CreateDBCluster leaves out TagSpecifications[].Tags,
+    //   which no field maps.
+    // TODO: the request of CreateDBCluster leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps.
+    // TODO: the request of CreateDBCluster leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const rds = rdsClient();
+      try {
+        await rds.createDBCluster(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeDBClusters leaves out Filters, which no
+    //   field maps. Filters clone-group-id, db-cluster-id,
+    //   db-cluster-resource-id, domain and engine.
+    // TODO: the request of DescribeDBClusters leaves out Filters[].Name, which
+    //   no field maps, though DescribeDBClusters requires it.
+    // TODO: the request of DescribeDBClusters leaves out Filters[].Values,
+    //   which no field maps, though DescribeDBClusters requires it.
+    // TODO: the request of DescribeDBClusters leaves out MaxRecords, which no
+    //   field maps. 20 to 100, default 100.
+    // TODO: the request of DescribeDBClusters leaves out Marker, which no field
+    //   maps.
+    // TODO: the request of DescribeDBClusters leaves out IncludeShared, which
+    //   no field maps. Include clusters shared from other accounts.
+    // TODO: DescribeDBClusters returns its result in pages, and the draft reads
+    //   only the first page.
+    read: async (key) => {
+      let output: DescribeDBClustersOutput | undefined;
+      const rds = rdsClient();
+      try {
+        output = await rds.describeDBClusters(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.describeDBClusters);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.DBClusters?.find(
+        (entry) => entry.DBClusterIdentifier === key.DBClusterIdentifier,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("RDSDBCluster was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: make ModifyDBCluster only when settings other than tags, roles and
+    //   the Data API change.
+    // TODO: after ModifyDBCluster, make EnableHttpEndpoint when the Data API is
+    //   turned on for a provisioned or Serverless v2 cluster.
+    // TODO: after ModifyDBCluster, make DisableHttpEndpoint when the Data API
+    //   is turned off for a provisioned or Serverless v2 cluster.
+    // TODO: after ModifyDBCluster, make AddRoleToDBCluster when roles are
+    //   added.
+    // TODO: after ModifyDBCluster, make RemoveRoleFromDBCluster when roles are
+    //   removed.
+    // TODO: after ModifyDBCluster, make ModifyCurrentDBClusterCapacity when the
+    //   current capacity of a Serverless v1 cluster is set.
+    // TODO: after ModifyDBCluster, make PromoteReadReplicaDBCluster when a read
+    //   replica cluster is made standalone.
+    // TODO: after ModifyDBCluster, make StopDBCluster when the cluster is to be
+    //   stopped.
+    // TODO: after ModifyDBCluster, make StartDBCluster when a stopped cluster
+    //   is to be started.
+    // TODO: after ModifyDBCluster, make FailoverDBCluster when another instance
+    //   is to become the writer.
+    // TODO: after ModifyDBCluster, make RebootDBCluster when a Multi-AZ cluster
+    //   is to be rebooted.
+    // TODO: A change that waits for the maintenance window leaves the cluster
+    //   available, and reads show the old value with the new one in
+    //   PendingModifiedValues.
+    // TODO: A promotion or a failover can read as available before it starts.
+    //   After a promotion, check that ReplicationSourceIdentifier is empty. After
+    //   a failover, check which member of DBClusterMembers has IsClusterWriter.
+    // TODO: AWS doesn't say whether RemoveRoleFromDBCluster finishes before it
+    //   returns, or what the role's status is in the meantime.
+    // TODO: the request of ModifyDBCluster leaves out ApplyImmediately, which
+    //   no field maps. Apply now rather than in the maintenance window. Default
+    //   false.
+    // TODO: the request of ModifyDBCluster leaves out AllowMajorVersionUpgrade,
+    //   which no field maps.
+    // TODO: the request of ModifyDBCluster leaves out
+    //   DBInstanceParameterGroupName, which no field maps. The parameter group of
+    //   the instances, only with a major version upgrade. Applied immediately
+    //   without a reboot.
+    // TODO: the request of ModifyDBCluster leaves out
+    //   CloudwatchLogsExportConfiguration, which no field maps.
+    // TODO: the request of ModifyDBCluster leaves out
+    //   CloudwatchLogsExportConfiguration.EnableLogTypes, which no field maps.
+    // TODO: the request of ModifyDBCluster leaves out
+    //   CloudwatchLogsExportConfiguration.DisableLogTypes, which no field maps.
+    // TODO: the request of ModifyDBCluster leaves out RotateMasterUserPassword,
+    //   which no field maps. Needs a managed password and ApplyImmediately.
+    // TODO: the request of ModifyDBCluster leaves out AllowEngineModeChange,
+    //   which no field maps.
+    // TODO: the request of ModifyDBCluster leaves out
+    //   AwsBackupRecoveryPointArn, which no field maps.
+    // TODO: the request of ModifyDBCluster leaves out EnableLimitlessDatabase,
+    //   which no field maps. No longer used.
+    // TODO: the request of ModifyDBCluster leaves out
+    //   DBClusterGroupUpgradeWave, which no field maps.
+    // TODO: the request of ModifyDBCluster leaves out NewDBClusterIdentifier,
+    //   which no field maps. The new identifier. It renames the cluster.
+    update: async (key, _patch, params) => {
+      const rds = rdsClient();
+      try {
+        await rds.modifyDBCluster(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A cluster with a DB shard group can't be deleted until the shard
+    //   group is deleted.
+    // TODO: Remove a cluster from its global database before deleting it. AWS
+    //   states this for a delete with DeleteDBInstances, and doesn't say whether
+    //   a delete without it is refused.
+    // TODO: the request of DeleteDBCluster leaves out SkipFinalSnapshot, which
+    //   no field maps. Default false.
+    // TODO: the request of DeleteDBCluster leaves out
+    //   FinalDBSnapshotIdentifier, which no field maps. Required unless
+    //   SkipFinalSnapshot is true. 1 to 255 characters.
+    // TODO: the request of DeleteDBCluster leaves out DeleteAutomatedBackups,
+    //   which no field maps. Default true.
+    // TODO: the request of DeleteDBCluster leaves out DeleteDBInstances, which
+    //   no field maps. Aurora only. Delete the DB instances with the cluster.
+    delete: async (key) => {
+      const rds = rdsClient();
+      try {
+        await rds.deleteDBCluster(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, rds.deleteDBCluster);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<RDSDBClusterDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DBSubnetGroupName: deps.dBSubnetGroup.output.DBSubnetGroupName,
+    DBClusterParameterGroupName:
+      deps.dBClusterParameterGroup.output.DBClusterParameterGroupName,
+    OptionGroupName: deps.optionGroup.output.OptionGroupName,
+    GlobalClusterIdentifier: deps.globalCluster.output.GlobalClusterIdentifier,
+    VpcSecurityGroupIds: deps.securityGroup.output.GroupId,
+    MonitoringRoleArn: deps.role.output.Arn,
+  }));
+
+export type RDSDBClusterInstance = InstanceType<typeof RDSDBCluster>;

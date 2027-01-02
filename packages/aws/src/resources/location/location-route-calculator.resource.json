@@ -1,0 +1,12 @@
+{
+  "name": "LocationRouteCalculator",
+  "blueprint": "aws/location/route-calculator",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "Description": {
+      "clear": ""
+    }
+  },
+  "outputs": ["CalculatorArn"]
+}

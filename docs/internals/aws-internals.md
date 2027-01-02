@@ -332,6 +332,18 @@ Because `SetQueueAttributesCommand` cannot unset attributes, `Queue.update` maps
 - **Ownership** – `create` refuses a bucket that has a policy. `update` and `delete` compare the live policy with the recorded one and refuse any other. `update` returns early if the live policy already equals the config, which finishes an interrupted update. `read` throws on any other policy, because deploy records what a read returns, and the record says which policy is Notation's.
 - **Comparison** – S3 rewrites a document, for example an account ID to an ARN. `samePolicy` (`s3-policy-document.ts`) compares a canonical form. After a role is deleted, S3 returns the role's unique ID, so `isRecordedPolicy` lets an unknown ID stand for a recorded role or user that the live policy lacks.
 
+## ECS internals
+
+### Values of containers
+
+`ECSTaskDefinition` and `ECSDaemonTaskDefinition` are written by hand, because the generator can't protect a secret inside an object. They started as generated modules. When a blueprint changes, edit the schema and the calls by hand.
+
+`sensitive` in a schema only hides a value in plans and events, and state keeps the config and the params of a resource as they are. So `hideContainerValues` (`packages/aws/src/resources/ecs/container-values.ts`) changes the config in the constructor, before the engine can read it. It replaces the value of each environment variable and log option with an scrypt hash, salted with the resource ID and the name. For a ref it adds a `map`, so the hash replaces the value once deploy knows it.
+
+The process keeps the value of each hash in memory. `create` calls `revealContainerValues`, which puts the values back for the request and removes them from its error. If the process doesn't know a hash, `create` fails before the call. This happens when a deploy continues in a new process with params that it recorded earlier, and a value has changed since.
+
+`VISIBLE_OPTIONS` lists the log options that stay as they are. **Add an option only if it can never contain a secret.** A read returns no containers, so the values that ECS returns never reach the engine.
+
 ## EventBridge internals
 
 ### Retry policy defaults

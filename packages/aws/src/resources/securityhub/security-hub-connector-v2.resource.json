@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/securityhub/connector-v2",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that the create returns the UUID of the connector. Its only documented link to an earlier request is ClientToken, which the resource never repeats, and the blueprint lists ConflictException with status 409 as a refusal.",
+  "omitRequests": ["ClientToken"],
+  "createCall": "CreateConnectorV2",
+  "tags": {
+    "resource": "ConnectorArn"
+  },
+  "omitFields": ["Provider.ServiceNow", "Provider.Azure", "Provider.GCP"],
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "KmsKeyArn": {
+      "external": true
+    },
+    "Provider": {
+      "writeOnly": true
+    }
+  },
+  "waitForDelete": true
+}

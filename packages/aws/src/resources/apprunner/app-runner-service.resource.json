@@ -1,0 +1,49 @@
+{
+  "name": "AppRunnerService",
+  "blueprint": "aws/apprunner/service",
+  "level": "untested",
+  "deletes": "stored data and domain",
+  "acceptCreateRace": {
+    "createEvidence": "CreateService names only the new service. App Runner assigns its ARN, and the blueprint records that a service name is unique in the account and Region. It doesn't say what a create with a name that is taken does.",
+    "readEvidence": "ListServices returns the services of the account and Region with their names, and the name of a service can't change."
+  },
+  "secrets": {
+    "SourceConfiguration.CodeRepository.CodeConfiguration.CodeConfigurationValues.RuntimeEnvironmentVariables": true,
+    "SourceConfiguration.ImageRepository.ImageConfiguration.RuntimeEnvironmentVariables": true
+  },
+  "omitFields": [
+    "SourceConfiguration.CodeRepository.CodeConfiguration.CodeConfigurationValues.BuildCommand",
+    "SourceConfiguration.CodeRepository.CodeConfiguration.CodeConfigurationValues.StartCommand",
+    "SourceConfiguration.CodeRepository.CodeConfiguration.CodeConfigurationValues.RuntimeEnvironmentVariables",
+    "SourceConfiguration.ImageRepository.ImageConfiguration.StartCommand",
+    "SourceConfiguration.ImageRepository.ImageConfiguration.RuntimeEnvironmentVariables"
+  ],
+  "fields": {
+    "SourceConfiguration": {
+      "external": true
+    },
+    "InstanceConfiguration": {
+      "external": true,
+      "rejectClear": "It isn't known what AWS does when an update leaves out the instance settings. Set another value instead."
+    },
+    "EncryptionConfiguration": {
+      "external": true
+    },
+    "AutoScalingConfigurationArn": {
+      "external": true,
+      "rejectClear": "It isn't known what AWS does when an update leaves out the scaling configuration. Set another value instead.",
+      "writeOnly": true
+    },
+    "NetworkConfiguration": {
+      "external": true,
+      "rejectClear": "It isn't known what AWS does when an update leaves out the network settings. Set another value instead."
+    },
+    "ObservabilityConfiguration": {
+      "external": true,
+      "rejectClear": "It isn't known what AWS does when an update leaves out the observability settings. Set another value instead."
+    },
+    "HealthCheckConfiguration": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the health check. Set another value instead."
+    }
+  }
+}
