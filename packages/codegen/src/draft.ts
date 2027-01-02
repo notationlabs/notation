@@ -628,12 +628,10 @@ export function generate(
     upserts &&
     !chosenKey &&
     !/^(PUT |PATCH |(Put|Update|Modify|Set)[A-Z])/.test(create.call.name) &&
-    ![...updates, remove].some((op) => op.call === create.call);
-  if (mayBeNew && !spec.newKeyEvidence) {
-    unsupported(
-      `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
-    );
-  }
+    create.call !== remove.call &&
+    !context.operations
+      .get("update")
+      ?.steps?.some((step) => step.oneOfCalls.includes(create.call.name));
   const disputed = Boolean(
     blueprint.identity.conflicts?.length || existing?.conflicts?.length,
   );
@@ -647,6 +645,11 @@ export function generate(
         : raceAdvice(chosenKey);
     unsupported(
       `Create can adopt or change an existing resource${disputed ? "" : advice}`,
+    );
+  }
+  if (mayBeNew && !spec.newKeyEvidence) {
+    unsupported(
+      `${create.call.name} might return or change an existing resource. Set newKeyEvidence to the evidence that it always makes a new resource and changes no other one`,
     );
   }
   if (
