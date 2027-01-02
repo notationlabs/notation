@@ -4,24 +4,19 @@ import {
   resource,
   ResourceDeletionRefusedError,
   ResourceNotFoundError,
-  ResourceOperationPendingError,
 } from "@notation/resource";
 import * as v from "valibot";
 import { tagsValue } from "src/resources/tags";
-import { change, orMissing, readOrMissing } from "src/resources/utils/calls";
+import { orMissing, readOrMissing } from "src/resources/utils/calls";
 import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { optionalPackage } from "src/resources/utils/optional-package";
-import {
-  replaceTags,
-  tagList,
-  tagsOfList,
-  type Tags,
-} from "src/resources/utils/tags";
+import { tagList, type Tags } from "src/resources/utils/tags";
 import { waiting } from "src/resources/utils/wait";
 import { cloudFrontClient } from "./client";
+import { changedSince, readTags, setTags } from "./shared";
 
 const values = (
   await optionalPackage(
@@ -189,7 +184,7 @@ export const CloudFrontKeyValueStore = cloudFrontKeyValueStore
       return {
         ...key,
         ...(params?.Comment !== undefined && { Comment: live.Comment ?? "" }),
-        Tags: await readTags(live.ARN),
+        Tags: await readTags(NAME, live.ARN),
         ARN: live.ARN,
       };
     },
@@ -204,10 +199,13 @@ export const CloudFrontKeyValueStore = cloudFrontKeyValueStore
             IfMatch: ETag,
           });
         } catch (error) {
-          throw changedSince(error, key) ?? mapToStandardError(error);
+          throw (
+            changedSince(error, `store ${key.Name}`) ??
+            mapToStandardError(error)
+          );
         }
       }
-      if ("Tags" in patch) await setTags(live.ARN, params.Tags ?? {});
+      if ("Tags" in patch) await setTags(NAME, live.ARN, params.Tags ?? {});
     },
 
     delete: async (key) => {
@@ -228,7 +226,10 @@ export const CloudFrontKeyValueStore = cloudFrontKeyValueStore
             { cause: error },
           );
         }
-        throw changedSince(error, key) ?? mapToStandardError(error, { known });
+        throw (
+          changedSince(error, `store ${key.Name}`) ??
+          mapToStandardError(error, { known })
+        );
       }
     },
 
@@ -257,36 +258,4 @@ async function describeStore({ Name, Id }: CloudFrontKeyValueStoreKey) {
     );
   }
   return output;
-}
-
-/** The ETag also changes when CloudFront has provisioned the store. */
-const changedSince = (error: unknown, { Name }: CloudFrontKeyValueStoreKey) =>
-  errorMetadata(error)?.code === "PreconditionFailed"
-    ? new ResourceOperationPendingError(
-        `The store ${Name} changed after deploy read it`,
-        { retryAfterMs: 2_000, cause: error },
-      )
-    : undefined;
-
-async function readTags(Resource: string): Promise<Tags> {
-  const { Tags } = await readOrMissing(NAME, () =>
-    cloudFrontClient().listTagsForResource({ Resource }),
-  );
-  return tagsOfList(Tags?.Items, "Key", "Value");
-}
-
-async function setTags(Resource: string, wanted: Tags): Promise<void> {
-  const cloudFront = cloudFrontClient();
-  const current = await readTags(Resource);
-  await change(() =>
-    replaceTags(current, wanted, {
-      untag: (Items) =>
-        cloudFront.untagResource({ Resource, TagKeys: { Items } }),
-      tag: (tags) =>
-        cloudFront.tagResource({
-          Resource,
-          Tags: { Items: tagList(tags, "Key", "Value") ?? [] },
-        }),
-    }),
-  );
 }

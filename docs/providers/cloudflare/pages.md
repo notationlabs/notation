@@ -80,8 +80,6 @@ If a deploy stops while it creates a project, the next deploy can fail because t
 
 ## Add a custom domain
 
-> `PagesDomain` is **Untested**. It only follows Cloudflare's documentation. Try it on a hostname without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a domain, even with `--override-loss-protection`. You can still destroy it.
-
 Declare a domain with `pages.PagesDomain` from `@notation/cloudflare/resources`. This one attaches `www.example.com` to the project `shop-site` from above:
 
 ```ts [infra/site.ts]
@@ -97,11 +95,16 @@ Cloudflare then checks the domain and issues a certificate. **Deploy doesn't wai
 
 ### Change or delete a domain
 
-Cloudflare can't change a domain, so deploy refuses a new `ProjectName` or `DomainName`. Remove the domain and deploy, then declare it again with the new values. The website isn't available at the domain in between.
+Cloudflare can't change a domain, so a new `ProjectName` or `DomainName` needs a [replacement](../../core/reconciliation.md#replacement). **Deploy refuses to replace a domain**, because it would detach the old one first. The website isn't available at the domain until Cloudflare has checked the new one and issued a certificate.
+
+- To use another hostname, declare it as a second `PagesDomain` and deploy. Remove the first one when the second one works.
+- To move the hostname to another project, pass [`--override-loss-protection`](../../cli/deploy.md) when the website can be unavailable for a while.
 
 Deploy deletes a domain without asking when you remove it from your code. The website stays available at its other addresses. Remove the `CNAME` record too.
 
 Deploy never takes over an existing domain. If a deploy stops while it attaches one, the next deploy can't tell who attached it and refuses too. Check the domain in Cloudflare, and remove it there only if it is yours.
+
+The live test attaches a domain without a DNS record, checks that deploy refuses to replace it, and deletes it. It doesn't cover the certificate, or requests to the domain.
 
 ## Reference
 

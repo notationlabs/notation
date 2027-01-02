@@ -69,8 +69,6 @@ Names don't have to be unique, so deploy doesn't look for an existing webhook. I
 
 ## Notification policy
 
-> **This resource is Untested.** Notation hasn't run it against Cloudflare, so it only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
-
 A policy connects a kind of alert to the places that it goes to. This one tells the webhook above and a mailbox about an expiring certificate:
 
 ```ts [infra/alerts.ts]
@@ -92,9 +90,13 @@ export const certificates = new notifications.NotificationPolicy(
 
 Which alerts exist depends on your plan. Some need `Filters`, such as the zones of an attack alert. Cloudflare checks this during the deploy.
 
-Deploy changes everything in place, and replaces `Filters` and `Mechanisms` as a whole. It refuses to remove `Filters` or `AlertInterval` once they are set, because Cloudflare doesn't document what its update then does. **If your code leaves one of them out, and someone sets it in the dashboard, an update might remove it.** Deploy doesn't notice such a value.
+Deploy changes everything in place, and replaces `Filters` and `Mechanisms` as a whole. It refuses to remove `Filters` or `AlertInterval` once they are set, because Cloudflare doesn't document what its update then does. If your code leaves one of them out, and someone sets it in the dashboard, deploy doesn't notice it, and an update keeps it. An update that changes `AlertType` removes it, because both depend on the type.
+
+A policy belongs to the account that created it, so deploy refuses to move it to another `CLOUDFLARE_ACCOUNT_ID`. Nothing else replaces a policy, unless you pass [`--replace`](../../cli/deploy.md). Deploy then deletes the policy first, so **you miss the alerts that Cloudflare sends before the new policy exists**.
 
 **A deleted policy sends no more alerts**, and deploy deletes it without asking. Deploy never searches for an existing policy to take over. If a deploy stops while it creates one, the next deploy creates it again and prints a warning. Delete the one that Notation doesn't know about in Cloudflare. See [Unfinished creates](../../core/recovery.md#unfinished-creates).
+
+The live test covers a policy that is off, with `Filters`, an email address and a webhook. It doesn't cover `AlertInterval`, PagerDuty, or whether an alert arrives.
 
 ## Reference
 
@@ -114,7 +116,7 @@ The output `WebhookType` is the service that Cloudflare recognizes from the URL,
 
 Cloudflare allows 100 webhooks in an account without a paid zone.
 
-`notifications.NotificationPolicy` (`cloudflare/notifications/NotificationPolicy`) is **Untested**. It derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`, outputs `PolicyId`, and accepts these config parameters:
+`notifications.NotificationPolicy` (`cloudflare/notifications/NotificationPolicy`) derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`, outputs `PolicyId`, and accepts these config parameters:
 
 | Parameter | Description |
 | :--- | :--- |
