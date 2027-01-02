@@ -24,6 +24,11 @@ const field = z.strictObject({
   urlEncoded: z.union([z.literal(false), text]).optional(),
   reformatted: text.optional(),
   filledIn: text.optional(),
+  storedAs: z
+    .strictObject({ form: z.enum(["html", "lowercase"]), evidence: text })
+    .optional(),
+  addedMembers: z.record(text, text).optional(),
+  resetByUpdate: text.optional(),
 });
 
 // Keys are blueprint field paths. Both writers can derive keys, mutability,

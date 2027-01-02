@@ -11,6 +11,7 @@ import { values } from "@notation/blueprints-cloudflare/firewall/account-access-
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { firewall } from "src/api/firewall";
+import { withOwnForm } from "src/resources/utils/own-form";
 
 export type FirewallAccountAccessRuleKey = {
   AccountId: string;
@@ -128,6 +129,26 @@ const readParams = (output: NonNullable<GetAccountAccessRuleOutput>) => ({
   Notes: output.notes,
 });
 
+const readOutput = async (key: FirewallAccountAccessRuleKey) => {
+  let output: GetAccountAccessRuleOutput | undefined;
+  try {
+    output = await firewall.getAccountAccessRule(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, firewall.getAccountAccessRule) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("FirewallAccountAccessRule was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Allows, blocks or challenges requests to
  * every zone of an account by IP address, IP range, ASN or country.
@@ -155,26 +176,11 @@ export const FirewallAccountAccessRule = firewallAccountAccessRule
       }
     },
 
-    read: async (key) => {
-      let output: GetAccountAccessRuleOutput | undefined;
-      try {
-        output = await firewall.getAccountAccessRule(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, firewall.getAccountAccessRule) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "FirewallAccountAccessRule was not found",
-        );
-      }
-      return { ...key, ...readParams(output) };
+    read: async (key, _context, params) => {
+      const output = await readOutput(key);
+      return withOwnForm({ ...key, ...readParams(output) }, params, {
+        Notes: "html",
+      });
     },
 
     update: async (key, _patch, params) => {

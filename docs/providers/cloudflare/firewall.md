@@ -2,14 +2,14 @@
 
 Cloudflare can check a request before it reaches your application. Notation manages rules that block visitors by their address or their browser, the rules that limit which scripts a page can load, and where Cloudflare finds the passwords in a login request.
 
-> **All resources except `FirewallZoneAccessRule` are Untested.** Notation hasn't run them against Cloudflare, so they only follow Cloudflare's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
+> **Some of these resources are Untested.** They mostly follow Cloudflare's documentation, so try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still change them in place or destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`firewall.FirewallAccountAccessRule`](#access-rules) | An IP, ASN or country rule for every zone of the account | **Untested** |
 | [`firewall.FirewallUserAccessRule`](#access-rules) | The same for every zone of your Cloudflare user | **Untested** |
 | [`firewall.FirewallZoneAccessRule`](#rule-for-one-zone) | The same for one zone | Tested |
-| [`firewall.FirewallUserAgentRule`](#user-agent-rule) | A rule for an exact `User-Agent` header | **Untested** |
+| [`firewall.FirewallUserAgentRule`](#user-agent-rule) | A rule for an exact `User-Agent` header | Tested |
 | [`firewall.FirewallZoneLockdown`](#zone-lockdown) | URLs that only some addresses can open | **Untested** |
 | [`pageShield.PageShieldPolicy`](#page-shield-policy) | Which scripts and other resources a page can load | **Untested** |
 | [`wafDetections.LeakedCredentialDetection`](#leaked-credentials) | Where a login request has its username and password | **Untested** |
@@ -99,6 +99,10 @@ Cloudflare compares the whole header, so `*` doesn't work as a wildcard. Always 
 
 Deploy changes the rule in place. Set `Paused: true` to turn it off. If someone pauses the rule in the dashboard, the next deploy turns it on again.
 
+**Deploy refuses a new `ZoneId`**, because the requests that the rule blocks could then reach the old zone. Declare a rule for the other zone as another resource. If you remove a rule from your code, or [replace](../../core/reconciliation.md#replacement) it with `--replace`, the requests that it blocked can reach the zone again.
+
+The live test creates, changes and deletes a rule for a header that no browser sends. It doesn't send requests to see whether the rule blocks them.
+
 ## Zone Lockdown
 
 Zone Lockdown protects URLs, so that only the addresses in the list can open them. This rule protects the admin pages of a shop:
@@ -117,11 +121,19 @@ export const admin = new firewall.FirewallZoneLockdown("lockdown:admin", {
 });
 ```
 
-Cloudflare refuses every other address, **including yours if it isn't in the list**. A health check of the URL fails too. Zone Lockdown needs a Pro plan or higher.
+Cloudflare refuses every other address, **including yours if it isn't in the list**. A health check of the URL fails too. Zone Lockdown needs a Pro plan or higher. `FirewallZoneLockdown` is **Untested**, because the test zone has the Free plan, which only allows a rule that is paused.
 
 Deploy changes `Urls` and `Configurations` in place. `Description`, `Paused` and `Priority` can't change, so deploy refuses a new value and doesn't notice if they differ from your code.
 
-> **Check `Paused` and `Priority` in the dashboard after you change `Urls` or `Configurations`.** Cloudflare's update doesn't take these parameters, and its documentation doesn't say whether the rule keeps them. To be sure of them, declare a second rule, deploy, and then remove the first one.
+Cloudflare resets a parameter that an update leaves out, and Notation can't send these three. So a change of `Urls` or `Configurations` has limits:
+
+| Rule | What deploy does |
+| :--- | :--- |
+| `Paused: true` in your code, or paused in the dashboard | **Refuses the change**, because Cloudflare would turn the rule on and block visitors |
+| `Priority` in your code | Refuses the change, because another rule could then apply first |
+| `Description` | Changes the rule, but **Cloudflare removes the description** |
+
+If deploy refuses a change, declare a second rule with the new values, deploy, and then remove the first one. Deploy doesn't notice a priority that someone set in the dashboard, and an update removes it.
 
 ## Page Shield policy
 

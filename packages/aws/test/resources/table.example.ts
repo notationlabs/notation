@@ -89,11 +89,10 @@ export const example = (prefix: string) => {
       Tags: { run: prefix, stage: "one" },
     },
     changed,
+    // A setting that this leaves out would be turned off. DynamoDB limits how
+    // often the expiry and the table class can change.
     drift: {
-      ...keys,
-      AttributeDefinitions: changed.AttributeDefinitions,
-      LocalSecondaryIndexes,
-      GlobalSecondaryIndexes: changed.GlobalSecondaryIndexes,
+      ...changed,
       StreamSpecification: { StreamEnabled: false as const },
       Tags: { run: prefix, added: "outside" },
     },

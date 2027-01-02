@@ -10,6 +10,7 @@ import type {
 import { values } from "@notation/blueprints-cloudflare/firewall/zone-lockdown";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { firewall } from "src/api/firewall";
+import { refuseResets } from "src/resources/utils/resets";
 
 export type FirewallZoneLockdownKey = {
   ZoneId: string;
@@ -147,6 +148,26 @@ const readParams = (output: NonNullable<GetZoneLockdownOutput>) => ({
   Urls: output.urls,
 });
 
+const readOutput = async (key: FirewallZoneLockdownKey) => {
+  let output: GetZoneLockdownOutput | undefined;
+  try {
+    output = await firewall.getZoneLockdown(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, firewall.getZoneLockdown) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("FirewallZoneLockdown was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Limits access to URLs of a zone to a list
  * of IP addresses and ranges.
@@ -173,26 +194,16 @@ export const FirewallZoneLockdown = firewallZoneLockdown
     },
 
     read: async (key) => {
-      let output: GetZoneLockdownOutput | undefined;
-      try {
-        output = await firewall.getZoneLockdown(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, firewall.getZoneLockdown) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("FirewallZoneLockdown was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
     update: async (key, _patch, params) => {
+      const current = await readOutput(key);
+      refuseResets("FirewallZoneLockdown", {
+        Paused: [params.Paused, current.paused],
+        Priority: [params.Priority],
+      });
       try {
         await firewall.updateZoneLockdown(updateRequest(key, params));
       } catch (error) {

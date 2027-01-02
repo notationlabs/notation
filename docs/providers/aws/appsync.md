@@ -2,22 +2,22 @@
 
 AWS AppSync hosts two kinds of API: GraphQL APIs, and Event APIs that send messages to subscribers over WebSockets. These resources manage the APIs, what they do with a request, and the domain names that they're reached at.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+| Class | Manages |
+| :--- | :--- |
+| [`AppSyncGraphqlApi`](#graphql-api) | A GraphQL API, without its schema |
+| [`AppSyncGraphqlSchema`](#graphql-schema) | The schema of a GraphQL API |
+| [`AppSyncSourceApiAssociation`](#source-api-association) (**Untested**) | A source API of a merged API |
+| [`AppSyncApi`](#event-api) | An Event API |
+| [`AppSyncAccessKey`](#access-key) | A key that clients send to an API |
+| [`AppSyncDataSource`](#data-source) | A backend that an API reads from or writes to |
+| [`AppSyncResolver`](#resolver) | The code that answers a field of a GraphQL schema |
+| [`AppSyncFunction`](#function) | A step that several resolvers can share |
+| [`AppSyncApiCache`](#api-cache) (**Untested**) | A cache for the responses of a GraphQL API |
+| [`AppSyncChannelNamespace`](#channel-namespace) | Who can use a group of channels of an Event API |
+| [`AppSyncDomainName`](#domain-name) (**Untested**) | A domain name of your own for an API |
+| [`AppSyncDomainNameApiAssociation`](#connect-a-domain-name) (**Untested**) | The API that answers at a domain name |
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`AppSyncGraphqlApi`](#graphql-api) | A GraphQL API, without its schema | **Untested** |
-| [`AppSyncGraphqlSchema`](#graphql-schema) | The schema of a GraphQL API | **Untested** |
-| [`AppSyncSourceApiAssociation`](#source-api-association) | A source API of a merged API | **Untested** |
-| [`AppSyncApi`](#event-api) | An Event API | **Untested** |
-| [`AppSyncAccessKey`](#access-key) | A key that clients send to an API | **Untested** |
-| [`AppSyncDataSource`](#data-source) | A backend that an API reads from or writes to | **Untested** |
-| [`AppSyncResolver`](#resolver) | The code that answers a field of a GraphQL schema | **Untested** |
-| [`AppSyncFunction`](#function) | A step that several resolvers can share | **Untested** |
-| [`AppSyncApiCache`](#api-cache) | A cache for the responses of a GraphQL API | **Untested** |
-| [`AppSyncChannelNamespace`](#channel-namespace) | Who can use a group of channels of an Event API | **Untested** |
-| [`AppSyncDomainName`](#domain-name) | A domain name of your own for an API | **Untested** |
-| [`AppSyncDomainNameApiAssociation`](#connect-a-domain-name) | The API that answers at a domain name | **Untested** |
+> **Untested resources only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 AppSync is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -29,10 +29,40 @@ AppSync is an [optional service](./overview.md#optional-services), so install it
 
 Import the classes from the path of the service, `@notation/aws/resources/appsync`.
 
-- **`ApiId` is fixed**, and so are the names of data sources, resolvers, channel namespaces and domains. Deploy refuses a change of them, and fails if the resource already exists.
+- **`ApiId` is fixed**, and so are the names of data sources, resolvers, channel namespaces and domains. Deploy fails if the resource already exists.
 - **Names of APIs and functions aren't unique.** If a create is interrupted, look in AppSync for an API or function that it left behind before you deploy again.
-- **Some settings are required**, such as `Description` and `MetricsConfig`. AWS doesn't document whether an update that leaves out a setting also clears it.
-- **Check AWS after you remove an optional setting.** Deploy leaves it out of the update. If each later deploy plans the same change, AWS has kept the old value.
+- **You can remove an optional setting.** For the tested resources, deploy then sets it back to the default of AppSync. The only exception is `MergedApiExecutionRoleArn`, which a merged API always needs.
+- **Deploy only compares the members of an object that your code sets** in `LogConfig`, `OpenIDConnectConfig`, `LambdaAuthorizerConfig`, `AdditionalAuthenticationProviders`, `EventConfig` and `DynamodbConfig`. AppSync fills in others, such as the lifetime of a token. Deploy doesn't notice if someone changes a member that your code leaves out.
+
+## Replacement
+
+Plan and deploy refuse to replace these resources, because that would cut off clients:
+
+| Class | What a replacement would do |
+| :--- | :--- |
+| `AppSyncGraphqlApi`, `AppSyncApi` | Delete everything in the API, and give it another address |
+| `AppSyncDataSource` | Stop the resolvers, functions and channel namespaces that use it. AppSync also refuses to delete it while they do |
+| `AppSyncFunction` | Stop the resolvers that use it. AppSync also refuses to delete it while they do |
+| `AppSyncResolver` | Leave its field without an answer |
+| `AppSyncChannelNamespace` | Cut off the clients of its channels |
+| `AppSyncAccessKey` | Lock out every client that uses the key |
+
+To change a fixed setting, declare a second resource with its own ID. Move the clients, or what else uses the first one, to it. Then remove the first one.
+
+An `AppSyncGraphqlSchema` can move to another `ApiId`. The old API keeps its schema, so its clients notice no change.
+
+**If someone deletes an API outside Notation, the next deploy creates a new API and its schema, and then fails.** What was in the old API is gone, but deploy sees only the new `ApiId` and refuses to replace the rest. Nothing is left to lose then, so [override the protection](../../core/reconciliation.md#loss-protection) for each resource that the error names. Deploy creates them in the new API, which has another address and other keys.
+
+## What the live tests cover
+
+The tests create each tested resource on AWS, deploy it again without a change, update it, repair a change from outside, and destroy it. The exception is the schema, because deploy can't see a change to it. They also check that a replacement is refused, that deploy never takes over a data source, resolver or channel namespace that exists, and that an API with everything in it can be made again after someone deletes it.
+
+They don't cover:
+
+- Requests. The tests send no query and publish no event, so they don't show that a resolver or a handler gives the right answer.
+- Merged and private APIs, and Lambda authorizers.
+- Data sources other than `HTTP`, `AMAZON_DYNAMODB` and `NONE`.
+- `CachingConfig`, `SyncConfig` and `MaxBatchSize` of resolvers and functions. A cache costs money for each hour.
 
 ## GraphQL API
 
@@ -98,14 +128,12 @@ export const schema = new AppSyncGraphqlSchema("graphql:schema", {
 
 **Pass `schema.outputRef("ApiId")` to the resolvers**, in place of the ID from the API. Deploy then waits for the schema before it creates them.
 
-`ApiId` is fixed. `Definition` is the whole schema, up to 1 MB. Each change replaces the schema of the API. Deploy waits until AppSync has checked the new schema, and fails with its message if it has an error.
+`ApiId` is fixed. `Definition` is the whole schema, up to 1 MB. Each change replaces the schema of the API. Deploy waits until AppSync has checked the new schema. If the schema has an error, deploy fails with the message of AppSync, and the API keeps its old schema.
 
-- **A change can break clients and resolvers**, for example if you remove a field. Deploy doesn't compare the schemas.
+- **A change can break clients**, for example if you remove a field. AppSync then also deletes the resolver of the field. Deploy doesn't compare the schemas.
 - **Deploy doesn't notice if someone changes the schema outside Notation**, because AppSync returns it in another form. The next change in your code overwrites it.
 - **Create refuses an API that already has a schema.** To replace that schema, set `OverwriteExisting` to `true`.
 - **Destroy leaves the schema in the API**, because AppSync can't delete one. It goes with the API.
-
-AWS doesn't document whether the API keeps its old schema after it refuses a new one. Try a large change on another stage first.
 
 A merged API takes its schema from its [source APIs](#source-api-association), so don't declare one for it.
 
@@ -165,7 +193,7 @@ export const events = new AppSyncApi("events", {
 
 `ApiName` and `EventConfig` are required. `OwnerContact` and `Tags` are optional. All of them can change. The output `Dns` has the addresses of the API, and `ApiArn` is its ARN. Declare its channels with a [channel namespace](#channel-namespace).
 
-**Destroying the API deletes its channel namespaces and API keys.**
+**Destroying the API deletes its channel namespaces, data sources and API keys.**
 
 ## Access key
 
@@ -191,7 +219,7 @@ The class isn't called `AppSyncApiKey`, because that name is already a type for 
 | :--- | :--- |
 | `ApiId` | Required, fixed. A GraphQL API or an Event API |
 | `Expires` | Required. When the key expires, in seconds since 1970 and at a full hour. At most 365 days after the deploy that sets it |
-| `Description` | Deploy can change it, but refuses to remove it. Don't put the key in it |
+| `Description` | Don't put the key in it |
 
 **Set a later `Expires` and deploy before the key expires.** An expired key works again if you deploy a later `Expires` within 60 days. After that, AppSync deletes it, and deploy makes another key.
 
@@ -214,12 +242,13 @@ export const orders = new AppSyncDataSource("graphql:orders", {
     Type: "AMAZON_DYNAMODB",
     DynamodbConfig: { tableName: "shop-orders", awsRegion: "eu-west-1" },
     ServiceRoleArn: "arn:aws:iam::123456789012:role/appsync-orders",
-    MetricsConfig: "DISABLED",
   },
 });
 ```
 
-`ServiceRoleArn` is a role that AppSync can assume to use the backend. Deploy doesn't check its permissions.
+`ServiceRoleArn` is a role that AppSync can assume to use the backend. Neither deploy nor AppSync checks that the role has the permissions, or that the table exists.
+
+`MetricsConfig` can be `"ENABLED"` for a data source of a GraphQL API. An Event API refuses any value. `Type` can change in place, together with its settings.
 
 | `Type` | Settings |
 | :--- | :--- |
@@ -254,14 +283,13 @@ export const getOrder = new AppSyncResolver("graphql:get-order", {
       });
       export const response = (ctx) => ctx.result;
     `,
-    MetricsConfig: "DISABLED",
   },
 });
 ```
 
-`Code` and `Runtime` go together. Older resolvers use `RequestMappingTemplate` and `ResponseMappingTemplate` instead.
+`Code` and `Runtime` go together. Older resolvers use `RequestMappingTemplate` and `ResponseMappingTemplate` instead. Deploy can move a resolver from one form to the other.
 
-`Kind` is `"UNIT"` by default, which uses a single data source. Set it to `"PIPELINE"` to run up to 10 functions in order, with their IDs in `PipelineConfig.functions`. The other settings are `CachingConfig`, `MaxBatchSize` and `SyncConfig`.
+`Kind` is `"UNIT"` by default, which uses a single data source. Set it to `"PIPELINE"` to run up to 10 functions in order, with their IDs in `PipelineConfig.functions`. The other settings are `CachingConfig`, `MaxBatchSize`, `SyncConfig` and `MetricsConfig`.
 
 The field has no resolver after a delete.
 
@@ -290,7 +318,9 @@ export const loadOrder = new AppSyncFunction("graphql:load-order", {
 });
 ```
 
-Give the output `FunctionId` to a resolver in `PipelineConfig.functions`. Everything except `ApiId` can change. Like a resolver, a function takes either `Code` with `Runtime`, or the two mapping templates.
+Give the output `FunctionId` to a resolver in `PipelineConfig.functions`. Everything except `ApiId` can change. Like a resolver, a function takes either `Code` with `Runtime`, or the two mapping templates with `FunctionVersion: "2018-05-29"`.
+
+**Changing a function changes every resolver that uses it.** AppSync refuses to delete a function that a resolver still uses.
 
 ## API cache
 
@@ -334,7 +364,7 @@ export const deliveries = new AppSyncChannelNamespace("events:deliveries", {
 
 It applies to channels such as `/deliveries/42`. Set up each `authType` on the Event API first. Without `PublishAuthModes` or `SubscribeAuthModes`, the defaults of the API apply.
 
-Set `CodeHandlers` to filter or change events with code. Set `HandlerConfigs` to send them to a data source.
+Set `CodeHandlers` to filter or change events with code. Set `HandlerConfigs` to send them to a [data source](#data-source) of the same API.
 
 ## Domain name
 

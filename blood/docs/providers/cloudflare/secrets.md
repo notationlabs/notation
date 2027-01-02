@@ -111,18 +111,28 @@ Keep these operational behaviors in mind when managing account tokens:
 
 - **In-place updates** – Changing policies, IP conditions, or timestamps updates the token in place without changing its `TokenId` or secret value. Omitting `request_ip`, `expires_on`, or `not_before` clears those fields in Cloudflare.
 - **Fixed timestamps** – Always pass fixed UTC timestamps instead of calling the current clock, or every deploy updates the token. Creating a token with an `expires_on` in the past fails before calling Cloudflare.
-- **Automatic rotation** – Cloudflare returns a token's value only when creating or rotating it. If a new deploy needs the value for a new consumer or after a crash, Deploy rotates the token and updates every consumer together. **The previous token value stops working immediately**, including any copies outside Deploy.
+- **Automatic rotation** – Cloudflare returns a token's value only when creating or rotating it. If a new deploy needs the value for a new consumer or after a crash, Deploy rotates the token and updates every consumer together. **The previous token value stops working immediately**, including any copies outside Deploy. [Replacing the token](#replace-a-token-instead-of-renewing-it) is safer.
 - **Unknown create outcome** – Cloudflare allows duplicate token names, so Deploy never guesses ownership after a lost create response. If a create fails with an unknown outcome, check the Cloudflare dashboard for an unused token with the generated name and delete it before retrying if it is not the tracked `TokenId`.
 - **No manual `--credential`** – `notation deploy --credential` rejects account tokens because they rotate automatically.
 
-To force a brand-new `TokenId` and generated name, preview and apply a replacement:
+### Replace a token instead of renewing it
+
+When `notation plan --live` shows `new value for Value` for a token, deploy will renew it. The old value then stops working at once, before deploy has given the new one to every resource. If a resource fails to update or delete, it has no access until a later deploy succeeds.
+
+Until deploy does this by itself, it is safer to replace the token in that deploy:
 
 ```sh [Terminal]
 notation plan --live --replace kv-reader
 notation deploy --live --replace kv-reader@<instanceHash>
 ```
 
-Replacement creates the new token, updates all consumers, and deletes the old token at the end of the deploy.
+Deploy creates a new token, gives its value to the resources that use it, and deletes the old token at the end. The old value works until then. If the deploy fails before the end, the old token stays, and a later deploy deletes it.
+
+Check these before you replace a token:
+
+- **The token's ID and generated name change.** R2's S3 access keys use the token's ID, so update them if you copied them somewhere else. Copies of the value outside the deployment stop working when deploy deletes the old token.
+- **A new token can take up to a minute to work.**
+- **Settings made in the dashboard aren't copied.** The new token has only the limits that are in your code.
 
 ## Initialize a stateless Worker
 

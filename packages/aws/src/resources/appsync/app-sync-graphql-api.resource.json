@@ -1,33 +1,28 @@
 {
   "blueprint": "aws/appsync/graphql-api",
-  "level": "untested",
+  "level": "standard",
   "createCall": "CreateGraphqlApi",
   "readCall": "GetGraphqlApi",
-  "updateCalls": [
-    "UpdateGraphqlApi"
-  ],
+  "updateCalls": ["UpdateGraphqlApi"],
   "deletes": "schema, resolvers, data sources and API keys",
   "newKeyEvidence": "The blueprint says that AppSync assigns the API ID at creation. It records no unique name, and no token that links a request to an earlier one.",
-  "outputs": [
-    "arn",
-    "uris",
-    "dns"
-  ],
+  "outputs": ["arn", "uris", "dns"],
   "tags": {
     "resource": "arn"
   },
   "fields": {
     "ownerContact": {
-      "rejectClear": "AWS doesn't say how to remove ownerContact. Set it to another value instead."
+      "clearByOmission": true
     },
     "xrayEnabled": {
-      "rejectClear": "AWS doesn't say how to remove xrayEnabled. Set it to another value instead."
+      "clearByOmission": true
     },
     "enhancedMetricsConfig": {
-      "rejectClear": "AWS doesn't say how to remove enhancedMetricsConfig. Set it to another value instead."
+      "clearByOmission": true
     },
     "openIDConnectConfig": {
-      "rejectClear": "AWS doesn't say how to remove openIDConnectConfig. Set it to another value instead."
+      "clearByOmission": true,
+      "filledIn": "The live test shows that GetGraphqlApi returns an iatTTL and authTTL of 0 for an API that was created without them."
     },
     "introspectionConfig": {
       "clear": "ENABLED"
@@ -40,23 +35,27 @@
     },
     "logConfig": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove logConfig. Set it to another value instead."
+      "clearByOmission": true,
+      "filledIn": "The live test shows that GetGraphqlApi returns an excludeVerboseContent of false for an API that was created without it."
     },
     "userPoolConfig": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove userPoolConfig. Set it to another value instead."
+      "clearByOmission": true
     },
     "additionalAuthenticationProviders": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove additionalAuthenticationProviders. Set it to another value instead."
+      "clearByOmission": true,
+      "filledIn": "The live test shows that GetGraphqlApi returns an iatTTL and authTTL of 0 for a provider that was sent without them."
     },
     "lambdaAuthorizerConfig": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove lambdaAuthorizerConfig. Set it to another value instead."
+      "clearByOmission": true,
+      "filledIn": "AppSync returned an authorizerResultTtlInSeconds of 0 for an API that was updated without it."
     },
     "mergedApiExecutionRoleArn": {
       "external": true,
-      "rejectClear": "AWS doesn't say how to remove mergedApiExecutionRoleArn. Set it to another value instead."
+      "rejectClear": "A merged API needs an execution role, and AppSync keeps the old one. Set MergedApiExecutionRoleArn to another role instead."
     }
-  }
+  },
+  "rejectReplacement": "Replacing this AppSyncGraphqlApi would delete its schema, resolvers, data sources and API keys, and clients would need the new address. Declare another one with its own ID, move the clients to it, then remove this one."
 }

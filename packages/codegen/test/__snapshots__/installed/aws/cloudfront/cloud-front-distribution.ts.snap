@@ -20,6 +20,7 @@ import type { CloudFrontKeyGroupInstance } from "src/resources/cloudfront/cloud-
 import type { CloudFrontContinuousDeploymentPolicyInstance } from "src/resources/cloudfront/cloud-front-continuous-deployment-policy";
 import type { CloudFrontVpcOriginInstance } from "src/resources/cloudfront/cloud-front-vpc-origin";
 import type { CloudFrontTrustStoreInstance } from "src/resources/cloudfront/cloud-front-trust-store";
+import type { CloudFrontFunctionInstance } from "src/resources/cloudfront/cloud-front-function";
 
 const values = (
   await optionalPackage(
@@ -124,6 +125,7 @@ export type CloudFrontDistributionDependencies = {
   continuousDeploymentPolicy: CloudFrontContinuousDeploymentPolicyInstance;
   vpcOrigin: CloudFrontVpcOriginInstance;
   trustStore: CloudFrontTrustStoreInstance;
+  function: CloudFrontFunctionInstance;
 };
 
 // TODO: write the update. The draft has none, since no step of the blueprint's
@@ -143,8 +145,6 @@ export type CloudFrontDistributionDependencies = {
 //   the package yet.
 // TODO: depend on aws/cloudfront/origin-access-identity, which has no resource
 //   in the package yet.
-// TODO: depend on aws/cloudfront/function, which has no resource in the package
-//   yet.
 // TODO: DefaultCacheBehavior.ForwardedValues: optional, since the validator
 //   can't check that it is required when DefaultCacheBehavior.CachePolicyId is
 //   unset.

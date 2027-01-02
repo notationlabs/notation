@@ -62,8 +62,6 @@ pub struct FirewallUserAgentRule {
     pub id: notation.Id
 }
 
-/// Untested. Replacement is disabled.
-///
 /// Blocks or challenges requests to a zone that have an exact User-Agent header.
 pub fn firewall_user_agent_rule(options: FirewallUserAgentRuleOptions) -> FirewallUserAgentRule needs { Infra } {
     let id = notation.resource_id("cloudflare.firewall_user_agent_rule", options.id)

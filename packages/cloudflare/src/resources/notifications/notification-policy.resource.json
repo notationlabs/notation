@@ -1,6 +1,6 @@
 {
   "blueprint": "cloudflare/notifications/policy",
-  "level": "untested",
+  "level": "standard",
   "name": "NotificationPolicy",
   "deletes": false,
   "fields": {
@@ -20,7 +20,12 @@
       "clear": ""
     },
     "mechanisms": {
-      "external": true
+      "external": true,
+      "addedMembers": {
+        "webhooks[].name": "The live API returns the name of each webhook next to its ID, also after a create that sent only the ID."
+      }
     }
-  }
+  },
+  "readLagsCreate": true,
+  "readLagSeconds": 10
 }

@@ -1,7 +1,8 @@
 {
   "blueprint": "aws/s3/replication-configuration",
-  "level": "untested",
+  "level": "standard",
   "deletes": false,
+  "rejectReplacement": "Replacing this BucketReplicationConfiguration would stop the replication, and S3 doesn't copy the objects that are written before it starts again. For another bucket, declare another one with its own ID.",
   "name": "BucketReplicationConfiguration",
   "acceptCreateRace": {
     "createEvidence": "PutBucketReplication identifies the configuration by its bucket alone, and a bucket has one. The blueprint's identity has only Bucket.",

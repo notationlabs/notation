@@ -50,7 +50,11 @@ const lambdaAlias = resource<LambdaAliasSchema>({
   provider: "@notation/aws/resources",
   deletes: "permission statements and function URL",
   requireCreateResult: true,
-  untested: true,
+  blocksDeleteOf: [
+    // DeleteFunction deletes the aliases of the function, as the blueprint
+    // aws/lambda/alias tested, and a new function with the same name has none.
+    "aws/lambda/LambdaFunction",
+  ],
 });
 
 const lambdaAliasItems = {
@@ -147,8 +151,8 @@ const readParams = (output: NonNullable<GetAliasOutput>) => ({
 });
 
 /**
- * Untested. Replacement is disabled. A named pointer to a version of a
- * function, with an optional second version that takes part of the traffic.
+ * A named pointer to a version of a function, with an optional second version
+ * that takes part of the traffic.
  *
  * Follows the blueprint `aws/lambda/alias` at version 1.0.0.
  */
@@ -214,7 +218,7 @@ export const LambdaAlias = lambdaAlias
 
     rejectChange: (_previous, _desired, { replace }) =>
       replace
-        ? "Replacing this LambdaAlias would delete its permission statements and function URL."
+        ? "Replacing this LambdaAlias would cut off its callers, and delete its permission statements and function URL. Declare another LambdaAlias with its own ID and Name, move the callers to it, then remove this one."
         : undefined,
   });
 

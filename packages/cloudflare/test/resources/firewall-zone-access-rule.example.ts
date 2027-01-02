@@ -8,7 +8,8 @@ export function example(prefix: string) {
       value: `198.51.100.${(parseInt(prefix.slice(-2), 16) % 254) + 1}`,
     },
     Mode: "challenge" as const,
-    Notes: prefix,
+    // Cloudflare stores some of these characters as HTML.
+    Notes: `${prefix}: don't let "price" & "stock" bots in`,
   };
   return {
     config,
