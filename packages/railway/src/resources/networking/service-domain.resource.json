@@ -30,5 +30,6 @@
   "newKeyEvidence": "Railway's API schema describes serviceDomainCreate as \"Creates a new service domain.\"",
   "updateCalls": [],
   "outputs": ["domain"],
-  "waitForDelete": true
+  "waitForDelete": true,
+  "rejectReplacement": "A replacement would get another address. Add a ServiceDomain with another ID, and remove this one when nothing uses it."
 }

@@ -227,6 +227,11 @@ export const ServiceDomain = serviceDomain
           deleting: true,
         });
       }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "A replacement would get another address. Add a ServiceDomain with another ID, and remove this one when nothing uses it."
+        : undefined,
   });
 
 export type ServiceDomainInstance = InstanceType<typeof ServiceDomain>;

@@ -204,6 +204,11 @@ export const TcpProxy = tcpProxy.defineSchema(tcpProxyItems).defineOperations({
         deleting: true,
       });
     }),
+
+  rejectChange: (_previous, _desired, { replace }) =>
+    replace
+      ? "A replacement would get another address. Add a TcpProxy with another ID, and remove this one when nothing uses it."
+      : undefined,
 });
 
 export type TcpProxyInstance = InstanceType<typeof TcpProxy>;

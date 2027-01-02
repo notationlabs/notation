@@ -22,5 +22,6 @@
   },
   "completeList": "Railway's API schema describes the answer as \"All TCP proxies for a service instance\". The call takes no paging parameter.",
   "waitForDelete": true,
-  "outputs": ["domain", "proxyPort"]
+  "outputs": ["domain", "proxyPort"],
+  "rejectReplacement": "A replacement would get another address. Add a TcpProxy with another ID, and remove this one when nothing uses it."
 }
