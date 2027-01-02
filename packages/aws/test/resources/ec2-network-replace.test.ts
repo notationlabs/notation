@@ -7,7 +7,10 @@ vi.mock("src/resources/utils/wait", async (original) =>
 );
 
 let deploys: ReturnType<typeof fakeDeploys>;
+/** What someone changed in the console. */
+let outside: object;
 beforeEach(() => {
+  outside = {};
   let vpcs = 0;
   let subnets = 0;
   const off = { Value: false };
@@ -17,7 +20,7 @@ beforeEach(() => {
     {
       CreateVpc: () => ({ Vpc: { VpcId: `vpc-${++vpcs}` } }),
       DescribeVpcs: ({ VpcIds: [VpcId] }) => ({
-        Vpcs: [{ VpcId, State: "available", Tags: [] }],
+        Vpcs: [{ VpcId, State: "available", Tags: [], ...outside }],
       }),
       DescribeVpcAttribute: ({ VpcId }) => ({
         VpcId,
@@ -42,6 +45,7 @@ beforeEach(() => {
               EnableResourceNameDnsAAAARecord: false,
             },
             Tags: [],
+            ...outside,
           },
         ],
       }),
@@ -99,9 +103,40 @@ it.each([
   expect(replaced()).toEqual(first);
 });
 
+it.each([
+  ["EC2Vpc", EC2Vpc],
+  ["EC2Subnet", EC2Subnet],
+])("says what a delete of an %s loses", (_name, Resource) => {
+  // A VPC and its subnet are replaced together, so the deploys above ask if
+  // only the subnet says so.
+  expect(Resource.deletes).toMatch(/that other resources use$/);
+});
+
+it("replaces a subnet with its VPC and a new IPv6 range only when asked to", async () => {
+  await deploys.deploy(network({}, {}));
+  const changed = () =>
+    network({ CidrBlock: "10.1.0.0/16" }, { Ipv6CidrBlock: "2001:db8::/64" });
+  await expect(deploys.deploy(changed())).rejects.toThrow(
+    "together with a resource that it depends on, pass --replace",
+  );
+  expect(replaced()).toEqual(first);
+});
+
 it("changes the tags in place", async () => {
   await deploys.deploy(network({}, {}));
   const Tags = { Team: "web" };
   await deploys.deploy(network({ Tags }, { Tags }));
   expect(replaced()).toEqual([...first, "CreateTags", "CreateTags"]);
+});
+
+it("keeps the network when someone changes a fixed setting in the console", async () => {
+  await deploys.deploy(network({ InstanceTenancy: "dedicated" }, {}));
+  const block = { Ipv6CidrBlock: "2001:db8::/56" };
+  outside = {
+    InstanceTenancy: "default",
+    Ipv6CidrBlockAssociationSet: [block],
+    ...block,
+  };
+  await deploys.deployWithDrift(network({ InstanceTenancy: "dedicated" }, {}));
+  expect(replaced()).toEqual(first);
 });

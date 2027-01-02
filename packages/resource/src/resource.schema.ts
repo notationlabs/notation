@@ -65,7 +65,8 @@ export type SchemaItem<T = any> = {
       secondaryKey?: true;
       /**
        * If set, plan and deploy fail when a change to the param would replace
-       * the resource. The function returns the error message.
+       * the resource, also a change that someone made outside deploy. The
+       * function returns the error message.
        */
       rejectReplace?: (previous: T, desired: T) => string;
       /**

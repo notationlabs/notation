@@ -548,6 +548,8 @@ function assertReplaceAllowed(
   previous: Record<string, unknown>,
   desired: Record<string, unknown>,
   replaceFields: ParamReplaceField[],
+  /** Set when someone changed the params outside deploy, and not the code. */
+  { outside = false } = {},
 ): void {
   for (const { name, known } of replaceFields) {
     const item = resource.schema[name];
@@ -559,7 +561,8 @@ function assertReplaceAllowed(
       revealForCheck(desired[name]),
     );
     const scrub = messageScrubber(resource.schema, previous, desired);
-    throw new Error(`${resource.id}: ${scrub(message)}`);
+    const reason = outside ? `${name} was changed outside deploy. ` : "";
+    throw new Error(`${resource.id}: ${reason}${scrub(message)}`);
   }
 }
 
@@ -673,6 +676,9 @@ export function decideDriftAction(opts: {
     if (resource.untested) {
       throw new Error(`${resource.id}: Cannot replace an untested resource.`);
     }
+    assertReplaceAllowed(resource, remote, desired, replaceFields, {
+      outside: true,
+    });
     return {
       decision: "drift-replace",
       patch,

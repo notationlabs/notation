@@ -291,7 +291,9 @@ export const createdId = (context: ResourceOperationContext | undefined) =>
 /**
  * The reason not to replace a network only because its IPv6 inputs changed. EC2
  * can change them in place, which deploy can't do yet. `others` are the other
- * inputs that force a replace, such as the VPC of a subnet.
+ * inputs that force a replace, such as the zone of a subnet. Deploy checks this
+ * before it replaces the VPC of a subnet, when `VpcId` is still the old one, so
+ * the subnet needs its own `--replace` then.
  */
 export function ipv6ReplaceReason<Params extends object>(
   kind: string,
@@ -304,5 +306,5 @@ export function ipv6ReplaceReason<Params extends object>(
   const isChanged = (name: keyof Params) => previous[name] !== desired[name];
   const changed = inputs.ipv6.filter(isChanged);
   if (!changed.length || inputs.others.some(isChanged)) return undefined;
-  return `Deploy can't change ${changed.join(" and ")} of a ${kind} in place, and a replace would delete the ${kind}. Set it back to the old value in your code. To replace the ${kind} anyway, pass --replace with its ID.`;
+  return `Deploy can't change ${changed.join(" and ")} of a ${kind} in place, and a replace would delete the ${kind}. Set it back to the old value in your code. To replace the ${kind} anyway, or together with a resource that it depends on, pass --replace with its ID.`;
 }

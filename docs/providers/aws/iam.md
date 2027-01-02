@@ -2,31 +2,31 @@
 
 IAM decides who can do what in your AWS account. Use these classes for permissions that several users or roles share, and for the identity providers that they sign in with.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`IAMPolicy`](#policy) | A policy that you can attach to users, groups and roles | Tested |
-| [`IAMPolicyVersion`](#policy-version) | Another version of a policy | Tested |
-| [`IAMRole`](#role) | An identity that AWS services, users and workloads can assume | Tested |
-| [`IAMGroup`](#group) | A group of users | Tested |
-| [`IAMGroupPolicy`](#group-policy) | A policy that is part of a group | Tested |
-| [`IAMUser`](#user) | A user, without a password or keys | Tested |
-| [`IAMUserPolicy`](#user-policy) | A policy that is part of a user | Tested |
-| [`IAMAccessKey`](#access-key) | A long-term access key of a user | Tested |
-| [`IAMSSHPublicKey`](#ssh-public-key) | An SSH key of a user for CodeCommit | Tested |
-| [`IAMSigningCertificate`](#signing-certificate) | A certificate with which a user signs requests | **Untested** |
-| [`IAMGroupMembership`](#group-membership) | A user in a group | Tested |
-| [`IAMUserPolicyAttachment`](#attach-a-policy) | A managed policy of a user | Tested |
-| [`IAMGroupPolicyAttachment`](#attach-a-policy) | A managed policy of a group | Tested |
-| [`IAMServiceLinkedRole`](#service-linked-role) | A role that an AWS service uses | Tested |
-| [`IAMRolePolicy`](#role-policy) | A policy that is part of a role | Tested |
-| [`IAMInstanceProfile`](#instance-profile) | The role that EC2 instances get | Tested |
-| [`IAMOpenIdConnectProvider`](#openid-connect-provider) | An OpenID Connect provider, such as GitHub Actions | Tested |
-| [`IAMSamlProvider`](#saml-provider) | A SAML 2.0 provider | Tested |
-| [`IAMWorkloadIdentityProvider`](#workload-identity-provider) | An issuer of workload identities | **Untested** |
-| [`IAMServerCertificate`](#server-certificate) | A TLS certificate that you upload | **Untested** |
-| [`IAMAccountAlias`](#account-alias) | The name in the sign-in address of the AWS account | **Untested** |
-| [`IAMAccountPasswordPolicy`](#password-policy) | The rules for the passwords of IAM users | **Untested** |
-| [`IAMOutboundWebIdentityFederation`](#outbound-identity-federation) | Tokens with which your apps sign in to other services | **Untested** |
+| Class                                                               | Manages                                                       | Status       |
+| :------------------------------------------------------------------ | :------------------------------------------------------------ | :----------- |
+| [`IAMPolicy`](#policy)                                              | A policy that you can attach to users, groups and roles       | Tested       |
+| [`IAMPolicyVersion`](#policy-version)                               | Another version of a policy                                   | Tested       |
+| [`IAMRole`](#role)                                                  | An identity that AWS services, users and workloads can assume | Tested       |
+| [`IAMGroup`](#group)                                                | A group of users                                              | Tested       |
+| [`IAMGroupPolicy`](#group-policy)                                   | A policy that is part of a group                              | Tested       |
+| [`IAMUser`](#user)                                                  | A user, without a password or keys                            | Tested       |
+| [`IAMUserPolicy`](#user-policy)                                     | A policy that is part of a user                               | Tested       |
+| [`IAMAccessKey`](#access-key)                                       | A long-term access key of a user                              | Tested       |
+| [`IAMSSHPublicKey`](#ssh-public-key)                                | An SSH key of a user for CodeCommit                           | Tested       |
+| [`IAMSigningCertificate`](#signing-certificate)                     | A certificate with which a user signs requests                | **Untested** |
+| [`IAMGroupMembership`](#group-membership)                           | A user in a group                                             | Tested       |
+| [`IAMUserPolicyAttachment`](#attach-a-policy)                       | A managed policy of a user                                    | Tested       |
+| [`IAMGroupPolicyAttachment`](#attach-a-policy)                      | A managed policy of a group                                   | Tested       |
+| [`IAMServiceLinkedRole`](#service-linked-role)                      | A role that an AWS service uses                               | Tested       |
+| [`IAMRolePolicy`](#role-policy)                                     | A policy that is part of a role                               | Tested       |
+| [`IAMInstanceProfile`](#instance-profile)                           | The role that EC2 instances get                               | Tested       |
+| [`IAMOpenIdConnectProvider`](#openid-connect-provider)              | An OpenID Connect provider, such as GitHub Actions            | Tested       |
+| [`IAMSamlProvider`](#saml-provider)                                 | A SAML 2.0 provider                                           | Tested       |
+| [`IAMWorkloadIdentityProvider`](#workload-identity-provider)        | An issuer of workload identities                              | **Untested** |
+| [`IAMServerCertificate`](#server-certificate)                       | A TLS certificate that you upload                             | **Untested** |
+| [`IAMAccountAlias`](#account-alias)                                 | The name in the sign-in address of the AWS account            | **Untested** |
+| [`IAMAccountPasswordPolicy`](#password-policy)                      | The rules for the passwords of IAM users                      | **Untested** |
+| [`IAMOutboundWebIdentityFederation`](#outbound-identity-federation) | Tokens with which your apps sign in to other services         | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -64,20 +64,20 @@ export const readFiles = new iam.IAMPolicy("read-files", {
 
 These changes are different:
 
-| Change | What happens |
-| :--- | :--- |
-| `PolicyName` | Deploy creates a new policy, then deletes the old one. IAM refuses the delete while the old policy is attached |
-| `Path` or `Description` | Deploy refuses it, because IAM can't change them. Declare a policy with another ID and name |
+| Change                  | What happens                                                                                                   |
+| :---------------------- | :------------------------------------------------------------------------------------------------------------- |
+| `PolicyName`            | Deploy creates a new policy, then deletes the old one. IAM refuses the delete while the old policy is attached |
+| `Path` or `Description` | Deploy refuses it, because IAM can't change them. Declare a policy with another ID and name                    |
 
 Before you delete a policy, detach it everywhere and delete its other versions. IAM refuses the delete otherwise.
 
-| Parameter | Description |
-| :--- | :--- |
-| `PolicyName` | Required. 1 to 128 letters, digits and `_+=,.@-`. It must be unique in the account, whatever its letter case |
+| Parameter        | Description                                                                                                       |
+| :--------------- | :---------------------------------------------------------------------------------------------------------------- |
+| `PolicyName`     | Required. 1 to 128 letters, digits and `_+=,.@-`. It must be unique in the account, whatever its letter case      |
 | `PolicyDocument` | Required. The policy as an object, with up to 6,144 characters. `Resource` can contain outputs of other resources |
-| `Path` | Starts and ends with a slash, such as `/shop/`. Defaults to `/` |
-| `Description` | Up to 1,000 characters |
-| `Tags` | Up to 50 tags as an object. A key can't start with `aws:` |
+| `Path`           | Starts and ends with a slash, such as `/shop/`. Defaults to `/`                                                   |
+| `Description`    | Up to 1,000 characters                                                                                            |
+| `Tags`           | Up to 50 tags as an object. A key can't start with `aws:`                                                         |
 
 The outputs are `Arn`, `PolicyId` and `DefaultVersionId`.
 
@@ -140,23 +140,23 @@ export const server = new iam.IAMRole("server", {
 
 Deploy changes the trust policy, the description, the session limits, the boundary and the tags in place. AWS services can take a few seconds to see a change or a new role.
 
-**A new `RoleName` or `Path` replaces the role.** Deploy deletes the old role before it creates the new one:
+**Deploy refuses a new `RoleName` or `Path`, because only a new role can have it.** To replace the role anyway, pass both `--replace` and `--override-loss-protection` with its ID, and approve the loss. Deploy then deletes the old role before it creates the new one:
 
 - Deploy also deletes and creates again each `IAMRolePolicy` that takes its `RoleName` from the role. IAM refuses to delete a role that has any other policy or is in an instance profile. Deploy then fails and the old role stays. To move to a new name without a gap, declare a second role with another ID and name, move everything to it, and then remove the first one.
 - A role that is created again with the same name gets a new `RoleId`. Policies of other resources that name the old role stop matching, so save them again.
 
 The same applies when you remove the role from your code. If you remove such an `IAMRolePolicy` too, deploy deletes it before the role. Remove the other policies and take it out of its instance profiles first.
 
-| Parameter | Description |
-| :--- | :--- |
-| `RoleName` | Required. 1 to 64 letters, digits and `_+=,.@-`. It must be unique in the account, whatever its letter case |
-| `AssumeRolePolicyDocument` | Required. The trust policy as a JSON string, with up to 2,048 characters by default. White space outside strings doesn't count |
-| `Path` | Starts and ends with a slash, such as `/shop/`. Defaults to `/` |
-| `Description` | Up to 1,000 characters |
-| `MaxSessionDuration` | The longest session in seconds, from 3,600 to 43,200. Defaults to 3,600 |
+| Parameter                  | Description                                                                                                                                                                                                      |
+| :------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RoleName`                 | Required. 1 to 64 letters, digits and `_+=,.@-`. It must be unique in the account, whatever its letter case                                                                                                      |
+| `AssumeRolePolicyDocument` | Required. The trust policy as a JSON string, with up to 2,048 characters by default. White space outside strings doesn't count                                                                                   |
+| `Path`                     | Starts and ends with a slash, such as `/shop/`. Defaults to `/`                                                                                                                                                  |
+| `Description`              | Up to 1,000 characters                                                                                                                                                                                           |
+| `MaxSessionDuration`       | The longest session in seconds, from 3,600 to 43,200. Defaults to 3,600                                                                                                                                          |
 | `MaxSigninSessionDuration` | The longest session of `aws login` in seconds, from 3,600 to 7,776,000. Without it, IAM uses `MaxSessionDuration`. Deploy can't remove it once it is set, so set it to the value of `MaxSessionDuration` instead |
-| `PermissionsBoundary` | An object with the `PermissionsBoundaryArn` of a managed policy |
-| `Tags` | Up to 50 tags as an object. Keys that differ only in letter case count as the same key |
+| `PermissionsBoundary`      | An object with the `PermissionsBoundaryArn` of a managed policy                                                                                                                                                  |
+| `Tags`                     | Up to 50 tags as an object. Keys that differ only in letter case count as the same key                                                                                                                           |
 
 The outputs are `Arn` and `RoleId`.
 
@@ -174,10 +174,10 @@ export const support = new iam.IAMGroup("support", {
 
 Deploy refuses a new `GroupName`, because the new group would have no users. Declare a group with another ID and name, and move the users to it. A new `Path` changes the group in place, and also its `Arn`. **Policies that name the old ARN stop matching the group.**
 
-| Parameter | Description |
-| :--- | :--- |
+| Parameter   | Description                                      |
+| :---------- | :----------------------------------------------- |
 | `GroupName` | Required. 1 to 128 letters, digits and `_+=,.@-` |
-| `Path` | Starts and ends with a slash. Defaults to `/` |
+| `Path`      | Starts and ends with a slash. Defaults to `/`    |
 
 The outputs are `Arn` and `GroupId`.
 
@@ -206,10 +206,10 @@ export const readLogs = new iam.IAMGroupPolicy("support:read-logs", {
 
 Deploy changes the document in place. A new `PolicyName` or `GroupName` creates the new policy before it deletes the old one.
 
-| Parameter | Description |
-| :--- | :--- |
-| `GroupName` | Required. The name of the group |
-| `PolicyName` | Required. 1 to 128 letters, digits and `_+=,.@-` |
+| Parameter        | Description                                                                                   |
+| :--------------- | :-------------------------------------------------------------------------------------------- |
+| `GroupName`      | Required. The name of the group                                                               |
+| `PolicyName`     | Required. 1 to 128 letters, digits and `_+=,.@-`                                              |
 | `PolicyDocument` | Required. The policy as an object. All policies of a group together can have 5,120 characters |
 
 ## User
@@ -232,12 +232,12 @@ Deploy refuses a new `UserName`, because the new user would have none of the old
 
 IAM refuses to delete a user that still has a password, keys, MFA devices, groups or policies. Deploy deletes the policies, attachments, memberships and access keys of the user that are in your code first. Remove everything else with another tool.
 
-| Parameter | Description |
-| :--- | :--- |
-| `UserName` | Required. 1 to 64 letters, digits and `_+=,.@-`. It must be unique in the account, whatever its letter case |
-| `Path` | Starts and ends with a slash. Defaults to `/` |
+| Parameter             | Description                                                                                                   |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------ |
+| `UserName`            | Required. 1 to 64 letters, digits and `_+=,.@-`. It must be unique in the account, whatever its letter case   |
+| `Path`                | Starts and ends with a slash. Defaults to `/`                                                                 |
 | `PermissionsBoundary` | The ARN of the managed policy that limits what the user can do. Without it, or with `null`, the user has none |
-| `Tags` | Up to 50 tags as an object. A key can't start with `aws:` |
+| `Tags`                | Up to 50 tags as an object. A key can't start with `aws:`                                                     |
 
 The outputs are `Arn` and `UserId`.
 
@@ -268,10 +268,10 @@ Deploy changes the document in place. A new `PolicyName` or `UserName` creates t
 
 Deploy fails if the user already has a policy with the name. IAM can't check this itself, so **don't let another tool write a policy with the same name during a deploy**. Deploy could overwrite it.
 
-| Parameter | Description |
-| :--- | :--- |
-| `UserName` | Required. The name of the user |
-| `PolicyName` | Required. 1 to 128 letters, digits and `_+=,.@-` |
+| Parameter        | Description                                                                                  |
+| :--------------- | :------------------------------------------------------------------------------------------- |
+| `UserName`       | Required. The name of the user                                                               |
+| `PolicyName`     | Required. 1 to 128 letters, digits and `_+=,.@-`                                             |
 | `PolicyDocument` | Required. The policy as an object. All policies of a user together can have 2,048 characters |
 
 ## Access key
@@ -306,10 +306,10 @@ To rotate the key, or to replace one whose secret you lost:
 
 If a deploy can't tell whether IAM created a key, it fails and says so. The next deploy creates another key. Check the user's keys, and delete one that nothing uses.
 
-| Parameter | Description |
-| :--- | :--- |
-| `UserName` | Required. The name of the user. Can't change |
-| `Status` | `"Active"` or `"Inactive"`. Without it, deploy leaves the status as it is |
+| Parameter  | Description                                                               |
+| :--------- | :------------------------------------------------------------------------ |
+| `UserName` | Required. The name of the user. Can't change                              |
+| `Status`   | `"Active"` or `"Inactive"`. Without it, deploy leaves the status as it is |
 
 To turn a key off without deleting it, set `Status: "Inactive"`. You can't create a key as inactive. Deploy doesn't change the status of a key that IAM reports as expired.
 
@@ -334,11 +334,11 @@ export const laptop = new iam.IAMSSHPublicKey("ana:laptop", {
 
 The output `SSHPublicKeyId` is the user name that the Git client needs. `Fingerprint` is the MD5 digest of the key.
 
-| Parameter | Description |
-| :--- | :--- |
-| `UserName` | Required and fixed. The name of the user |
+| Parameter          | Description                                                                      |
+| :----------------- | :------------------------------------------------------------------------------- |
+| `UserName`         | Required and fixed. The name of the user                                         |
 | `SSHPublicKeyBody` | Required and fixed. The public key as `ssh-rsa` or PEM, with at least 2,048 bits |
-| `Status` | `"Active"` or `"Inactive"`. Without it, deploy leaves the status as it is |
+| `Status`           | `"Active"` or `"Inactive"`. Without it, deploy leaves the status as it is        |
 
 - **Use only the public key.** Deploy refuses a private one, because the state holds this value as plain text.
 - **Deploy refuses to replace a key**, because a deleted key never gets its ID back. To use another key or user, declare another key with a new ID, move the Git clients to it, and then remove the old one. A user can have 5 keys.
@@ -379,10 +379,10 @@ export const backupInSupport = new iam.IAMGroupMembership("support:backup", {
 
 The user gets all permissions of the group, and loses them when you remove the resource. The resource covers one user in one group. Deploy leaves other users of the group, and other groups of the user, as they are. A user can be in 10 groups.
 
-| Parameter | Description |
-| :--- | :--- |
+| Parameter   | Description                                                                  |
+| :---------- | :--------------------------------------------------------------------------- |
 | `GroupName` | Required and fixed. The name of the group, in the same letter case as in IAM |
-| `UserName` | Required and fixed. The name of the user |
+| `UserName`  | Required and fixed. The name of the user                                     |
 
 **Deploy refuses to replace a membership**, because the user would lose the permissions of the group. To move a user to another group, add a membership with a new ID, deploy, and then remove the old one.
 
@@ -395,12 +395,15 @@ Live tests on AWS cover the create, a user that someone removed from the group, 
 `IAMUserPolicyAttachment` gives a managed policy to a user, and `IAMGroupPolicyAttachment` gives one to all users of a group:
 
 ```ts [infra/access.ts]
-export const supportReadsFiles = new iam.IAMGroupPolicyAttachment("support:read-files", {
-  config: {
-    GroupName: support.outputRef("GroupName"),
-    PolicyArn: readFiles.outputRef("Arn"),
+export const supportReadsFiles = new iam.IAMGroupPolicyAttachment(
+  "support:read-files",
+  {
+    config: {
+      GroupName: support.outputRef("GroupName"),
+      PolicyArn: readFiles.outputRef("Arn"),
+    },
   },
-});
+);
 
 export const backupReads = new iam.IAMUserPolicyAttachment("backup:read-only", {
   config: {
@@ -410,10 +413,10 @@ export const backupReads = new iam.IAMUserPolicyAttachment("backup:read-only", {
 });
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `UserName` or `GroupName` | Required and fixed. The name, not the ARN |
-| `PolicyArn` | Required and fixed. The whole ARN of a policy from your code or from AWS |
+| Parameter                 | Description                                                              |
+| :------------------------ | :----------------------------------------------------------------------- |
+| `UserName` or `GroupName` | Required and fixed. The name, not the ARN                                |
+| `PolicyArn`               | Required and fixed. The whole ARN of a policy from your code or from AWS |
 
 Deploy leaves the other policies of the user or the group attached. A user can have 10 managed policies by default, and so can a group.
 
@@ -437,11 +440,11 @@ export const autoScalingRole = new iam.IAMServiceLinkedRole("auto-scaling", {
 });
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `AWSServiceName` | Required and fixed. The service that uses the role |
-| `CustomSuffix` | Fixed. The end of the role's name, for a second role of the same service. 1 to 64 letters, digits and `_+=,.@-`. Only some services accept it |
-| `Description` | Up to 1,000 Latin characters. Without it, deploy leaves the description as it is. Once set, it can't be removed, but it can be `""` |
+| Parameter        | Description                                                                                                                                   |
+| :--------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AWSServiceName` | Required and fixed. The service that uses the role                                                                                            |
+| `CustomSuffix`   | Fixed. The end of the role's name, for a second role of the same service. 1 to 64 letters, digits and `_+=,.@-`. Only some services accept it |
+| `Description`    | Up to 1,000 Latin characters. Without it, deploy leaves the description as it is. Once set, it can't be removed, but it can be `""`           |
 
 The outputs are `RoleName` and `Arn`.
 
@@ -480,10 +483,10 @@ To give permissions to a Lambda function in your code, use its [`policy`](./lamb
 
 It changes and fails in the same way as a [user policy](#user-policy).
 
-| Parameter | Description |
-| :--- | :--- |
-| `RoleName` | Required. The name of the role, such as `server.outputRef("RoleName")` of an [`IAMRole`](#role) |
-| `PolicyName` | Required. 1 to 128 letters, digits and `_+=,.@-` |
+| Parameter        | Description                                                                                          |
+| :--------------- | :--------------------------------------------------------------------------------------------------- |
+| `RoleName`       | Required. The name of the role, such as `server.outputRef("RoleName")` of an [`IAMRole`](#role)      |
+| `PolicyName`     | Required. 1 to 128 letters, digits and `_+=,.@-`                                                     |
 | `PolicyDocument` | Required. The policy as an object. All inline policies of a role together can have 10,240 characters |
 
 ## Instance profile
@@ -507,14 +510,14 @@ IAM can't swap roles in one step, so a profile has no role for a moment when `Ro
 
 If IAM doesn't find the new role, deploy tries again for about 20 seconds, and the profile has no role during that time. If IAM still doesn't accept the new role, deploy adds the old one again and fails. This needs `PassRole` for the old role too. If the old role can't be added either, the error says that the profile may have no role. Fix the cause and deploy again, or add a role to the profile yourself.
 
-Deploy never deletes the role. It refuses a change of `Path`, because IAM can't change it. A new `InstanceProfileName` creates the new profile before it deletes the old one.
+Deploy never deletes the role. It refuses a change of `Path`, because IAM can't change it. After you approve it, a new `InstanceProfileName` creates the new profile before it deletes the old one.
 
-| Parameter | Description |
-| :--- | :--- |
-| `InstanceProfileName` | Required. 1 to 128 letters, digits and `_+=,.@-` |
-| `RoleName` | The name of the role. Without it, the profile has no role, and deploy removes one that was added outside Notation |
-| `Path` | Starts and ends with a slash. Defaults to `/` |
-| `Tags` | Up to 50 tags as an object |
+| Parameter             | Description                                                                                                       |
+| :-------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| `InstanceProfileName` | Required. 1 to 128 letters, digits and `_+=,.@-`                                                                  |
+| `RoleName`            | The name of the role. Without it, the profile has no role, and deploy removes one that was added outside Notation |
+| `Path`                | Starts and ends with a slash. Defaults to `/`                                                                     |
+| `Tags`                | Up to 50 tags as an object                                                                                        |
 
 The outputs are `Arn` and `InstanceProfileId`.
 
@@ -537,12 +540,12 @@ export const github = new iam.IAMOpenIdConnectProvider("github", {
 
 After you delete the provider, nobody can assume a role through it. IAM leaves the trust policies as they are. **Deploy refuses to replace the provider** for the same reason. For another `Url`, declare a provider with a new ID, name it in the trust policies, and then remove the old one.
 
-| Parameter | Description |
-| :--- | :--- |
-| `Url` | Required. The issuer of the tokens. It starts with `https://` and can't have a query. It can't change |
-| `ClientIDList` | Up to 100 audiences that a token can be for |
+| Parameter        | Description                                                                                                                                                                                                                                     |
+| :--------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Url`            | Required. The issuer of the tokens. It starts with `https://` and can't have a query. It can't change                                                                                                                                           |
+| `ClientIDList`   | Up to 100 audiences that a token can be for                                                                                                                                                                                                     |
 | `ThumbprintList` | Up to 5 certificate thumbprints, each of 40 characters in lower case. Without it, IAM connects to the issuer and chooses one, so the deploy fails if it can't reach the issuer. If you remove it from your code, IAM keeps the last thumbprints |
-| `Tags` | Up to 50 tags as an object |
+| `Tags`           | Up to 50 tags as an object                                                                                                                                                                                                                      |
 
 Notation doesn't manage trusted identity propagation, which is the context provider and the IAM Identity Center instance.
 
@@ -566,11 +569,11 @@ export const directory = new iam.IAMSamlProvider("directory", {
 
 The metadata expires at the time in the output `ValidUntil`. Replace the file before then and deploy. After you delete the provider, nobody can assume a role through it. **Deploy refuses to replace the provider** for the same reason. For another `Name`, declare a provider with a new ID, name it in the trust policies, and then remove the old one.
 
-| Parameter | Description |
-| :--- | :--- |
-| `Name` | Required. 1 to 128 letters, digits and `_.-`. It can't change |
+| Parameter              | Description                                                     |
+| :--------------------- | :-------------------------------------------------------------- |
+| `Name`                 | Required. 1 to 128 letters, digits and `_.-`. It can't change   |
 | `SAMLMetadataDocument` | Required. The XML metadata, from 1,000 to 10,000,000 characters |
-| `Tags` | Up to 50 tags as an object |
+| `Tags`                 | Up to 50 tags as an object                                      |
 
 The other output is `Arn`. Notation doesn't manage encrypted assertions, their private keys or trusted identity propagation. Don't use this class for a provider with encrypted assertions, because AWS doesn't say whether an update of the metadata keeps the private keys.
 
@@ -583,25 +586,28 @@ A workload identity provider is an issuer in IAM that gives identities to your w
 ```ts [infra/identity.ts]
 import { iam } from "@notation/aws/resources";
 
-export const payments = new iam.IAMWorkloadIdentityProvider("identity:payments", {
-  config: {
-    ProviderName: "payments",
-    Description: "Identities of the payment services",
-    Scheme: "SPIFFE",
-    WorkloadIdentityDomain: "payments.example.com",
+export const payments = new iam.IAMWorkloadIdentityProvider(
+  "identity:payments",
+  {
+    config: {
+      ProviderName: "payments",
+      Description: "Identities of the payment services",
+      Scheme: "SPIFFE",
+      WorkloadIdentityDomain: "payments.example.com",
+    },
   },
-});
+);
 
 export const paymentsArn = payments.outputRef("Arn");
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `ProviderName` | Required. 1 to 128 letters, digits and `_.-` |
-| `Scheme` | Required. `"NONE"` or `"SPIFFE"` |
-| `Description` | Up to 255 characters |
-| `WorkloadIdentityDomain` | The domain of the identities, up to 64 characters |
-| `ResourceScope` | `"ACCOUNT"` by default, or `"ORGANIZATION"`, which needs IAM's organization-level resources |
+| Parameter                | Description                                                                                 |
+| :----------------------- | :------------------------------------------------------------------------------------------ |
+| `ProviderName`           | Required. 1 to 128 letters, digits and `_.-`                                                |
+| `Scheme`                 | Required. `"NONE"` or `"SPIFFE"`                                                            |
+| `Description`            | Up to 255 characters                                                                        |
+| `WorkloadIdentityDomain` | The domain of the identities, up to 64 characters                                           |
+| `ResourceScope`          | `"ACCOUNT"` by default, or `"ORGANIZATION"`, which needs IAM's organization-level resources |
 
 - **Nothing can change after the create.** Deploy refuses a change of a parameter, and can't see whether one differs from your code. It only checks that the provider still exists.
 - **Deleting the provider deletes its signing keys and its issuer**, so the identities that it signed can no longer be checked. First remove its templates and X.509 signers.
@@ -633,13 +639,13 @@ export const shop = new iam.IAMServerCertificate("certificate:shop", {
 
 Set `NOTATION_TRACK_KEY` too, which `track: "hmac"` needs.
 
-| Parameter | Description |
-| :--- | :--- |
-| `ServerCertificateName` | Required and fixed. 1 to 128 letters, digits and `_+=,.@-` |
-| `CertificateBody` | Required and fixed. The certificate in PEM format |
-| `PrivateKey` | Required and fixed. The private key in PEM format, without a password |
-| `CertificateChain` | Fixed. The certificates of the issuers in PEM format |
-| `Path` | `"/"` by default. For CloudFront, it must start with `/cloudfront/` and end with `/` |
+| Parameter               | Description                                                                          |
+| :---------------------- | :----------------------------------------------------------------------------------- |
+| `ServerCertificateName` | Required and fixed. 1 to 128 letters, digits and `_+=,.@-`                           |
+| `CertificateBody`       | Required and fixed. The certificate in PEM format                                    |
+| `PrivateKey`            | Required and fixed. The private key in PEM format, without a password                |
+| `CertificateChain`      | Fixed. The certificates of the issuers in PEM format                                 |
+| `Path`                  | `"/"` by default. For CloudFront, it must start with `/cloudfront/` and end with `/` |
 
 - **Deleting the certificate deletes its private key from IAM**, and AWS can't give it back. Keep a copy.
 - **A load balancer that still uses a deleted certificate might stop accepting traffic.** Point it to another certificate first.
@@ -686,14 +692,14 @@ export const passwords = new iam.IAMAccountPasswordPolicy("account:passwords", {
 });
 ```
 
-| Parameter | Description | Without it |
-| :--- | :--- | :--- |
-| `MinimumPasswordLength` | 6 to 128 | 6 |
-| `RequireSymbols`, `RequireNumbers`, `RequireUppercaseCharacters`, `RequireLowercaseCharacters` | Whether a password needs one of these characters | `false` |
-| `AllowUsersToChangePassword` | Whether users can change their own password in the console | `false` |
-| `MaxPasswordAge` | 1 to 1,095 days until a password expires | Never |
-| `PasswordReusePrevention` | 1 to 24 earlier passwords that a user can't use again | None |
-| `HardExpiry` | Whether an expired password locks the user out of the console until an administrator sets a new one | `false` |
+| Parameter                                                                                      | Description                                                                                         | Without it |
+| :--------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- | :--------- |
+| `MinimumPasswordLength`                                                                        | 6 to 128                                                                                            | 6          |
+| `RequireSymbols`, `RequireNumbers`, `RequireUppercaseCharacters`, `RequireLowercaseCharacters` | Whether a password needs one of these characters                                                    | `false`    |
+| `AllowUsersToChangePassword`                                                                   | Whether users can change their own password in the console                                          | `false`    |
+| `MaxPasswordAge`                                                                               | 1 to 1,095 days until a password expires                                                            | Never      |
+| `PasswordReusePrevention`                                                                      | 1 to 24 earlier passwords that a user can't use again                                               | None       |
+| `HardExpiry`                                                                                   | Whether an expired password locks the user out of the console until an administrator sets a new one | `false`    |
 
 **The policy replaces the whole default policy of AWS.** The last column applies to each rule that you leave out, so a short config can make passwords weaker. List every rule that you need.
 
@@ -725,30 +731,30 @@ An AWS account has one issuer. Deploy fails if the federation is already on.
 
 Deploy needs these `iam` actions for each resource that you use:
 
-| Resource | Actions |
-| :--- | :--- |
-| Policy | `CreatePolicy`, `GetPolicy`, `GetPolicyVersion`, `CreatePolicyVersion`, `DeletePolicyVersion`, `DeletePolicy`, `TagPolicy`, `UntagPolicy` |
-| Policy version | `CreatePolicyVersion`, `GetPolicyVersion`, `DeletePolicyVersion` |
-| Role | `CreateRole`, `GetRole`, `UpdateRole`, `UpdateAssumeRolePolicy`, `DeleteRole`, `TagRole`, `UntagRole`, `PutRolePermissionsBoundary`, `DeleteRolePermissionsBoundary` |
-| Group | `CreateGroup`, `GetGroup`, `UpdateGroup`, `DeleteGroup` |
-| Group policy | `PutGroupPolicy`, `GetGroupPolicy`, `DeleteGroupPolicy` |
-| User | `CreateUser`, `GetUser`, `UpdateUser`, `DeleteUser`, `TagUser`, `UntagUser`, `PutUserPermissionsBoundary`, `DeleteUserPermissionsBoundary` |
-| User policy | `PutUserPolicy`, `GetUserPolicy`, `DeleteUserPolicy` |
-| Access key | `CreateAccessKey`, `ListAccessKeys`, `UpdateAccessKey`, `DeleteAccessKey` |
-| SSH public key | `UploadSSHPublicKey`, `GetSSHPublicKey`, `UpdateSSHPublicKey`, `DeleteSSHPublicKey` |
-| Signing certificate | `UploadSigningCertificate`, `ListSigningCertificates`, `UpdateSigningCertificate`, `DeleteSigningCertificate` |
-| Group membership | `AddUserToGroup`, `ListGroupsForUser`, `RemoveUserFromGroup` |
-| User policy attachment | `AttachUserPolicy`, `ListAttachedUserPolicies`, `DetachUserPolicy` |
-| Group policy attachment | `AttachGroupPolicy`, `ListAttachedGroupPolicies`, `DetachGroupPolicy` |
-| Service-linked role | `CreateServiceLinkedRole`, `GetRole`, `UpdateRoleDescription`, `DeleteServiceLinkedRole`, `GetServiceLinkedRoleDeletionStatus`, and `PutRolePolicy` for some services |
-| Role policy | `PutRolePolicy`, `GetRolePolicy`, `DeleteRolePolicy` |
-| Instance profile | `CreateInstanceProfile`, `GetInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile`, `DeleteInstanceProfile`, `TagInstanceProfile`, `UntagInstanceProfile`, and `PassRole` for the role, and for the old one when it changes |
-| OpenID Connect provider | `CreateOpenIDConnectProvider`, `GetOpenIDConnectProvider`, `AddClientIDToOpenIDConnectProvider`, `RemoveClientIDFromOpenIDConnectProvider`, `UpdateOpenIDConnectProviderThumbprint`, `DeleteOpenIDConnectProvider`, `TagOpenIDConnectProvider`, `UntagOpenIDConnectProvider` |
-| SAML provider | `CreateSAMLProvider`, `GetSAMLProvider`, `UpdateSAMLProvider`, `DeleteSAMLProvider`, `TagSAMLProvider`, `UntagSAMLProvider` |
-| Workload identity provider | `CreateWorkloadIdentityProvider`, `GetWorkloadIdentityProvider`, `DeleteWorkloadIdentityProvider` |
-| Server certificate | `UploadServerCertificate`, `GetServerCertificate`, `UpdateServerCertificate`, `DeleteServerCertificate` |
-| Account alias | `CreateAccountAlias`, `ListAccountAliases`, `DeleteAccountAlias` |
-| Password policy | `UpdateAccountPasswordPolicy`, `GetAccountPasswordPolicy`, `DeleteAccountPasswordPolicy` |
-| Outbound identity federation | `EnableOutboundWebIdentityFederation`, `GetOutboundWebIdentityFederationInfo`, `DisableOutboundWebIdentityFederation` |
+| Resource                     | Actions                                                                                                                                                                                                                                                                      |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Policy                       | `CreatePolicy`, `GetPolicy`, `GetPolicyVersion`, `CreatePolicyVersion`, `DeletePolicyVersion`, `DeletePolicy`, `TagPolicy`, `UntagPolicy`                                                                                                                                    |
+| Policy version               | `CreatePolicyVersion`, `GetPolicyVersion`, `DeletePolicyVersion`                                                                                                                                                                                                             |
+| Role                         | `CreateRole`, `GetRole`, `UpdateRole`, `UpdateAssumeRolePolicy`, `DeleteRole`, `TagRole`, `UntagRole`, `PutRolePermissionsBoundary`, `DeleteRolePermissionsBoundary`                                                                                                         |
+| Group                        | `CreateGroup`, `GetGroup`, `UpdateGroup`, `DeleteGroup`                                                                                                                                                                                                                      |
+| Group policy                 | `PutGroupPolicy`, `GetGroupPolicy`, `DeleteGroupPolicy`                                                                                                                                                                                                                      |
+| User                         | `CreateUser`, `GetUser`, `UpdateUser`, `DeleteUser`, `TagUser`, `UntagUser`, `PutUserPermissionsBoundary`, `DeleteUserPermissionsBoundary`                                                                                                                                   |
+| User policy                  | `PutUserPolicy`, `GetUserPolicy`, `DeleteUserPolicy`                                                                                                                                                                                                                         |
+| Access key                   | `CreateAccessKey`, `ListAccessKeys`, `UpdateAccessKey`, `DeleteAccessKey`                                                                                                                                                                                                    |
+| SSH public key               | `UploadSSHPublicKey`, `GetSSHPublicKey`, `UpdateSSHPublicKey`, `DeleteSSHPublicKey`                                                                                                                                                                                          |
+| Signing certificate          | `UploadSigningCertificate`, `ListSigningCertificates`, `UpdateSigningCertificate`, `DeleteSigningCertificate`                                                                                                                                                                |
+| Group membership             | `AddUserToGroup`, `ListGroupsForUser`, `RemoveUserFromGroup`                                                                                                                                                                                                                 |
+| User policy attachment       | `AttachUserPolicy`, `ListAttachedUserPolicies`, `DetachUserPolicy`                                                                                                                                                                                                           |
+| Group policy attachment      | `AttachGroupPolicy`, `ListAttachedGroupPolicies`, `DetachGroupPolicy`                                                                                                                                                                                                        |
+| Service-linked role          | `CreateServiceLinkedRole`, `GetRole`, `UpdateRoleDescription`, `DeleteServiceLinkedRole`, `GetServiceLinkedRoleDeletionStatus`, and `PutRolePolicy` for some services                                                                                                        |
+| Role policy                  | `PutRolePolicy`, `GetRolePolicy`, `DeleteRolePolicy`                                                                                                                                                                                                                         |
+| Instance profile             | `CreateInstanceProfile`, `GetInstanceProfile`, `AddRoleToInstanceProfile`, `RemoveRoleFromInstanceProfile`, `DeleteInstanceProfile`, `TagInstanceProfile`, `UntagInstanceProfile`, and `PassRole` for the role, and for the old one when it changes                          |
+| OpenID Connect provider      | `CreateOpenIDConnectProvider`, `GetOpenIDConnectProvider`, `AddClientIDToOpenIDConnectProvider`, `RemoveClientIDFromOpenIDConnectProvider`, `UpdateOpenIDConnectProviderThumbprint`, `DeleteOpenIDConnectProvider`, `TagOpenIDConnectProvider`, `UntagOpenIDConnectProvider` |
+| SAML provider                | `CreateSAMLProvider`, `GetSAMLProvider`, `UpdateSAMLProvider`, `DeleteSAMLProvider`, `TagSAMLProvider`, `UntagSAMLProvider`                                                                                                                                                  |
+| Workload identity provider   | `CreateWorkloadIdentityProvider`, `GetWorkloadIdentityProvider`, `DeleteWorkloadIdentityProvider`                                                                                                                                                                            |
+| Server certificate           | `UploadServerCertificate`, `GetServerCertificate`, `UpdateServerCertificate`, `DeleteServerCertificate`                                                                                                                                                                      |
+| Account alias                | `CreateAccountAlias`, `ListAccountAliases`, `DeleteAccountAlias`                                                                                                                                                                                                             |
+| Password policy              | `UpdateAccountPasswordPolicy`, `GetAccountPasswordPolicy`, `DeleteAccountPasswordPolicy`                                                                                                                                                                                     |
+| Outbound identity federation | `EnableOutboundWebIdentityFederation`, `GetOutboundWebIdentityFederationInfo`, `DisableOutboundWebIdentityFederation`                                                                                                                                                        |
 
 **Anyone with these permissions can give themselves more access.** Limit `Resource` to the names and paths that you deploy.

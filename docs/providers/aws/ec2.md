@@ -4,122 +4,122 @@ Amazon EC2 runs virtual servers, which it calls instances, in a VPC, a private n
 
 These classes manage a VPC and the parts that connect and protect it:
 
-| Class | Manages |
-| :--- | :--- |
-| [`EC2Vpc`](#vpc) | A private network with a range of IP addresses |
-| [`EC2Subnet`](#subnet) | A part of the VPC's range, in one Availability Zone |
-| [`EC2InternetGateway`](#internet-gateway) | The connection between a VPC and the internet |
-| [`EC2RouteTable`](#route-table) | A set of routes that subnets can share |
-| [`EC2Route`](#route) | Where traffic for a range of addresses goes |
-| [`EC2RouteTableAssociation`](#route-table-association) | Which route table a subnet uses |
-| [`EC2SecurityGroup`](#security-group) | A firewall for the resources that use it |
-| [`EC2SecurityGroupRule`](#security-group-rule) | Traffic that a security group allows |
-| [`EC2VpcEndpoint`](#vpc-endpoint) | A private way from a VPC to a service, such as S3 |
+| Class                                                  | Manages                                             |
+| :----------------------------------------------------- | :-------------------------------------------------- |
+| [`EC2Vpc`](#vpc)                                       | A private network with a range of IP addresses      |
+| [`EC2Subnet`](#subnet)                                 | A part of the VPC's range, in one Availability Zone |
+| [`EC2InternetGateway`](#internet-gateway)              | The connection between a VPC and the internet       |
+| [`EC2RouteTable`](#route-table)                        | A set of routes that subnets can share              |
+| [`EC2Route`](#route)                                   | Where traffic for a range of addresses goes         |
+| [`EC2RouteTableAssociation`](#route-table-association) | Which route table a subnet uses                     |
+| [`EC2SecurityGroup`](#security-group)                  | A firewall for the resources that use it            |
+| [`EC2SecurityGroupRule`](#security-group-rule)         | Traffic that a security group allows                |
+| [`EC2VpcEndpoint`](#vpc-endpoint)                      | A private way from a VPC to a service, such as S3   |
 
 These classes manage instances. To keep several instances running, use an [Auto Scaling group](./auto-scaling.md#auto-scaling-group).
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`EC2LaunchTemplate`](#launch-template) | The settings for new instances, in versions | Tested |
-| [`EC2Instance`](#instance) | One virtual server | Tested |
-| [`EC2Volume`](#volume) | A disk that outlives the instance that uses it | **Untested** |
-| [`EC2ElasticIp`](#elastic-ip) | A public IPv4 address that stays the same | **Untested** |
+| Class                                                | Manages                                                | Status       |
+| :--------------------------------------------------- | :----------------------------------------------------- | :----------- |
+| [`EC2LaunchTemplate`](#launch-template)              | The settings for new instances, in versions            | Tested       |
+| [`EC2Instance`](#instance)                           | One virtual server                                     | Tested       |
+| [`EC2Volume`](#volume)                               | A disk that outlives the instance that uses it         | **Untested** |
+| [`EC2ElasticIp`](#elastic-ip)                        | A public IPv4 address that stays the same              | **Untested** |
 | [`EC2ElasticIpAssociation`](#elastic-ip-association) | Which instance or network interface uses an Elastic IP | **Untested** |
 
 These classes manage less common parts of EC2. All of them but the NAT gateway are [Untested](#untested-resources):
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`EC2TrafficMirrorTarget`](#traffic-mirroring) | Where copies of network packets go | **Untested** |
-| [`EC2TrafficMirrorFilterRule`](#traffic-mirroring) | Which packets a traffic mirror filter copies | **Untested** |
-| [`EC2TrafficMirrorSession`](#traffic-mirroring) | The copying of packets from a network interface to a target | **Untested** |
-| [`EC2NetworkInterfacePermission`](#network-interface-permission) | The right of another account or service to use a network interface | **Untested** |
-| [`EC2CapacityReservationFleet`](#capacity-reservation-fleet) | Reserved capacity across several instance types | **Untested** |
-| [`EC2MetricCategory`](#metric-category) | A named set of metrics | **Untested** |
-| [`EC2SecondaryNetwork`](#secondary-network) | A network for RDMA or for a virtual edge | **Untested** |
-| [`EC2SecondarySubnet`](#secondary-network) | A part of a secondary network | **Untested** |
-| [`EC2VirtualEdgeNetworkGateway`](#virtual-edge-network-gateway) | The gateway of a secondary network | **Untested** |
-| [`EC2VirtualEdgeNetworkGatewayRouteTable`](#virtual-edge-network-gateway) | A route table of that gateway | **Untested** |
-| [`EC2VirtualEdgeNetworkGatewayRouteTableAssociation`](#virtual-edge-network-gateway) | Which of those route tables a secondary subnet uses | **Untested** |
-| [`EC2LocalGatewayRouteTable`](#local-gateway) | A route table of an Outpost's local gateway | **Untested** |
-| [`EC2LocalGatewayRouteTableVpcAssociation`](#local-gateway) | Which VPC uses a local gateway route table | **Untested** |
-| [`EC2LocalGatewayVirtualInterfaceGroup`](#local-gateway) | A group of virtual interfaces | **Untested** |
-| [`EC2LocalGatewayVirtualInterface`](#local-gateway) | A connection from an Outpost to a network on premises | **Untested** |
-| [`EC2LocalGatewayRouteTableVirtualInterfaceGroupAssociation`](#local-gateway) | Which interface group a local gateway route table uses | **Untested** |
-| [`EC2DhcpOptions`](#dhcp-options-and-network-acl) | The DNS servers and domain name that instances get | **Untested** |
-| [`EC2DhcpOptionsAssociation`](#dhcp-options-and-network-acl) | Which DHCP options a VPC uses | **Untested** |
-| [`EC2NetworkAcl`](#dhcp-options-and-network-acl) | A firewall for whole subnets | **Untested** |
-| [`EC2NetworkAclEntry`](#network-acl-entry) | A numbered rule of a network ACL | **Untested** |
-| [`EC2VpcCidrBlockAssociation`](#vpc-cidr-block-association) | One more range of addresses for a VPC | **Untested** |
-| [`EC2NetworkInterface`](#network-interface) | A network interface that keeps its addresses when it moves between instances | **Untested** |
-| [`EC2VolumeAttachment`](#volume-attachment) | Which instance uses a volume | **Untested** |
-| [`EC2ManagedPrefixList`](#managed-prefix-list) | A set of address ranges for security groups and route tables | **Untested** |
-| [`EC2VpcEndpointService`](#vpc-endpoint-service) | A service of yours that others reach through a VPC endpoint | **Untested** |
-| [`EC2InstanceConnectEndpoint`](#instance-connect-endpoint) | Access to instances without a public address | **Untested** |
-| [`EC2VpcBlockPublicAccessExclusion`](#public-access-exclusion) | A subnet that can use the internet although the region blocks it | **Untested** |
-| [`EC2FlowLog`](#flow-log) | A record of the traffic of a VPC, subnet or network interface | **Untested** |
-| [`EC2VpcEndpointConnectionNotification`](#endpoint-connection-notification) | Messages to an SNS topic about the connections of an endpoint | **Untested** |
-| [`EC2VpcPeeringConnection`](#vpc-peering-connection) | A private connection between two VPCs | **Untested** |
-| [`EC2CarrierGateway`](#gateways) | The gateway of a VPC in a Wavelength Zone | **Untested** |
-| [`EC2EgressOnlyInternetGateway`](#gateways) | IPv6 connections from a VPC to the internet, but not back | **Untested** |
-| [`EC2VpnGateway`](#gateways) | The AWS side of a VPN connection | **Untested** |
-| [`EC2VpnConcentrator`](#gateways) | A transit gateway attachment for the VPNs of many sites | **Untested** |
-| [`EC2CustomerGateway`](#vpn-connection) | Your side of a VPN connection | **Untested** |
-| [`EC2VpnConnection`](#vpn-connection) | A Site-to-Site VPN connection with two tunnels | **Untested** |
-| [`EC2RouteServer`](#route-server) | A server that learns routes over BGP | **Untested** |
-| [`EC2RouteServerEndpoint`](#route-server) | The address of a route server in a subnet | **Untested** |
-| [`EC2RouteServerPeer`](#route-server) | A BGP session between an endpoint and an appliance | **Untested** |
-| [`EC2SecondaryNetworkAcl`](#secondary-network) | A firewall for secondary subnets | **Untested** |
-| [`EC2SecondaryNetworkAclAssociation`](#secondary-network) | Which network ACL a secondary subnet uses | **Untested** |
-| [`EC2VirtualEdgeNetworkRouteServerPeer`](#secondary-network) | A BGP session in a secondary subnet | **Untested** |
-| [`EC2TransitGatewayRouteTable`](#transit-gateway-routing) | A route table of a transit gateway | **Untested** |
-| [`EC2TransitGatewayRoute`](#transit-gateway-routing) | A static route in that table | **Untested** |
-| [`EC2TransitGatewayRouteTableAssociation`](#transit-gateway-routing) | Which route table the traffic from an attachment uses | **Untested** |
-| [`EC2TransitGatewayPrefixListReference`](#transit-gateway-routing) | A route for all ranges in a prefix list | **Untested** |
-| [`EC2TransitGatewayRouteTableAnnouncement`](#transit-gateway-routing) | The announcement of a route table to a peer | **Untested** |
-| [`EC2TransitGatewayPolicyTable`](#transit-gateway-routing) | A set of rules that choose a route table | **Untested** |
-| [`EC2TransitGatewayPolicyTableEntry`](#transit-gateway-routing) | A rule in a policy table | **Untested** |
-| [`EC2TransitGatewayPeeringAttachment`](#transit-gateway-attachments) | A connection to another transit gateway | **Untested** |
-| [`EC2TransitGatewayConnect`](#transit-gateway-attachments) | An attachment for appliances that use GRE | **Untested** |
-| [`EC2TransitGatewayConnectPeer`](#transit-gateway-attachments) | A GRE tunnel to an appliance | **Untested** |
-| [`EC2TransitGatewayMulticastDomain`](#transit-gateway-attachments) | A multicast network on a transit gateway | **Untested** |
-| [`EC2TransitGatewayMeteringPolicy`](#transit-gateway-attachments) | How the use of a transit gateway is metered | **Untested** |
-| [`EC2TransitGateway`](#transit-gateway) | A hub that connects VPCs and VPNs | **Untested** |
-| [`EC2TransitGatewayVpcAttachment`](#transit-gateway-vpc-attachment) | The connection between a VPC and a transit gateway | **Untested** |
-| [`EC2ClientVpnEndpoint`](#client-vpn) | The endpoint that people connect to with a VPN client | **Untested** |
-| [`EC2ClientVpnTargetNetwork`](#client-vpn) | The subnet that a Client VPN endpoint reaches | **Untested** |
-| [`EC2ClientVpnRoute`](#client-vpn) | Where a Client VPN endpoint sends the traffic for a range of addresses | **Untested** |
-| [`EC2ClientVpnAuthorizationRule`](#client-vpn) | Who can reach a network through a Client VPN endpoint | **Untested** |
-| [`EC2PlacementGroup`](#placement-group) | Where instances run relative to each other | **Untested** |
-| [`EC2InstanceEventWindow`](#instance-event-window) | The hours for scheduled maintenance of instances | **Untested** |
-| [`EC2CapacityManagerDataExport`](#capacity-manager-data-export) | An export of capacity data to S3 | **Untested** |
-| [`EC2Ipam`](#ipam) | An IP Address Manager, which plans and tracks IP addresses | **Untested** |
-| [`EC2IpamPool`](#ipam) | A pool of addresses in an IPAM scope | **Untested** |
-| [`EC2IpamScope`](#ipam) | A private address space in IPAM | **Untested** |
-| [`EC2IpamPrefixListResolver`](#ipam) | Rules that select address ranges for prefix lists | **Untested** |
-| [`EC2IpamExternalResourceVerificationToken`](#ipam) | A token that proves that you control an address range | **Untested** |
-| [`EC2VerifiedAccessTrustProvider`](#verified-access-trust-provider) | The identities that Verified Access trusts | **Untested** |
-| [`EC2VerifiedAccessInstance`](#verified-access-instance-and-group) | The trust providers and groups of Verified Access, and its logs | **Untested** |
-| [`EC2VerifiedAccessGroup`](#verified-access-instance-and-group) | Applications that share an access policy | **Untested** |
-| [`EC2KeyPair`](#key-pair) | A public key for access to new instances | **Untested** |
-| [`EC2Snapshot`](#snapshot) | A backup of an EBS volume | **Untested** |
-| [`EC2Image`](#machine-image) | A machine image (AMI), made from an instance | **Untested** |
-| [`EC2ImageUsageReport`](#image-usage-report) | A report of how a machine image is used | **Untested** |
-| [`EC2PublicIpv4Pool`](#public-ipv4-pool) | A pool for your own public IPv4 addresses | **Untested** |
-| [`EC2NetworkInsightsPath`](#network-analysis) | A path for Reachability Analyzer to test | **Untested** |
-| [`EC2NetworkInsightsAccessScope`](#network-analysis) | The traffic for Network Access Analyzer to look for | **Untested** |
-| [`EC2NatGateway`](#nat-gateway) | Access to other networks for instances without a public address | Tested |
-| [`EC2SecurityGroupVpcAssociation`](#security-group-in-another-vpc) | The use of a security group in another VPC | **Untested** |
-| [`EC2RouteServerAssociation`](#route-server) | Which VPC a route server works in | **Untested** |
-| [`EC2RouteServerPropagation`](#route-server) | Which route table gets the routes of a route server | **Untested** |
-| [`EC2TransitGatewayRouteTablePropagation`](#transit-gateway-routing) | Which attachment adds its routes to a route table | **Untested** |
-| [`EC2TransitGatewayMulticastGroupMember`](#transit-gateway-attachments) | A network interface that receives multicast traffic | **Untested** |
-| [`EC2IpamPrefixListResolverTarget`](#ipam-prefix-list-target) | A prefix list that IPAM keeps up to date | **Untested** |
-| [`EC2SnapshotLock`](#snapshot-lock) | Protection of a snapshot against deletion | **Untested** |
-| [`EC2WindowsFastLaunch`](#windows-fast-launch) | Snapshots that make a Windows image start faster | **Untested** |
-| [`EC2AwsNetworkPerformanceMetricSubscription`](#network-performance-metrics) | CloudWatch metrics for the latency between Regions or zones | **Untested** |
-| [`EC2NetworkInsightsAnalysis`](#network-analysis) | A run of Reachability Analyzer | **Untested** |
-| [`EC2NetworkInsightsAccessScopeAnalysis`](#network-analysis) | A run of Network Access Analyzer | **Untested** |
+| Class                                                                                | Manages                                                                      | Status       |
+| :----------------------------------------------------------------------------------- | :--------------------------------------------------------------------------- | :----------- |
+| [`EC2TrafficMirrorTarget`](#traffic-mirroring)                                       | Where copies of network packets go                                           | **Untested** |
+| [`EC2TrafficMirrorFilterRule`](#traffic-mirroring)                                   | Which packets a traffic mirror filter copies                                 | **Untested** |
+| [`EC2TrafficMirrorSession`](#traffic-mirroring)                                      | The copying of packets from a network interface to a target                  | **Untested** |
+| [`EC2NetworkInterfacePermission`](#network-interface-permission)                     | The right of another account or service to use a network interface           | **Untested** |
+| [`EC2CapacityReservationFleet`](#capacity-reservation-fleet)                         | Reserved capacity across several instance types                              | **Untested** |
+| [`EC2MetricCategory`](#metric-category)                                              | A named set of metrics                                                       | **Untested** |
+| [`EC2SecondaryNetwork`](#secondary-network)                                          | A network for RDMA or for a virtual edge                                     | **Untested** |
+| [`EC2SecondarySubnet`](#secondary-network)                                           | A part of a secondary network                                                | **Untested** |
+| [`EC2VirtualEdgeNetworkGateway`](#virtual-edge-network-gateway)                      | The gateway of a secondary network                                           | **Untested** |
+| [`EC2VirtualEdgeNetworkGatewayRouteTable`](#virtual-edge-network-gateway)            | A route table of that gateway                                                | **Untested** |
+| [`EC2VirtualEdgeNetworkGatewayRouteTableAssociation`](#virtual-edge-network-gateway) | Which of those route tables a secondary subnet uses                          | **Untested** |
+| [`EC2LocalGatewayRouteTable`](#local-gateway)                                        | A route table of an Outpost's local gateway                                  | **Untested** |
+| [`EC2LocalGatewayRouteTableVpcAssociation`](#local-gateway)                          | Which VPC uses a local gateway route table                                   | **Untested** |
+| [`EC2LocalGatewayVirtualInterfaceGroup`](#local-gateway)                             | A group of virtual interfaces                                                | **Untested** |
+| [`EC2LocalGatewayVirtualInterface`](#local-gateway)                                  | A connection from an Outpost to a network on premises                        | **Untested** |
+| [`EC2LocalGatewayRouteTableVirtualInterfaceGroupAssociation`](#local-gateway)        | Which interface group a local gateway route table uses                       | **Untested** |
+| [`EC2DhcpOptions`](#dhcp-options-and-network-acl)                                    | The DNS servers and domain name that instances get                           | **Untested** |
+| [`EC2DhcpOptionsAssociation`](#dhcp-options-and-network-acl)                         | Which DHCP options a VPC uses                                                | **Untested** |
+| [`EC2NetworkAcl`](#dhcp-options-and-network-acl)                                     | A firewall for whole subnets                                                 | **Untested** |
+| [`EC2NetworkAclEntry`](#network-acl-entry)                                           | A numbered rule of a network ACL                                             | **Untested** |
+| [`EC2VpcCidrBlockAssociation`](#vpc-cidr-block-association)                          | One more range of addresses for a VPC                                        | **Untested** |
+| [`EC2NetworkInterface`](#network-interface)                                          | A network interface that keeps its addresses when it moves between instances | **Untested** |
+| [`EC2VolumeAttachment`](#volume-attachment)                                          | Which instance uses a volume                                                 | **Untested** |
+| [`EC2ManagedPrefixList`](#managed-prefix-list)                                       | A set of address ranges for security groups and route tables                 | **Untested** |
+| [`EC2VpcEndpointService`](#vpc-endpoint-service)                                     | A service of yours that others reach through a VPC endpoint                  | **Untested** |
+| [`EC2InstanceConnectEndpoint`](#instance-connect-endpoint)                           | Access to instances without a public address                                 | **Untested** |
+| [`EC2VpcBlockPublicAccessExclusion`](#public-access-exclusion)                       | A subnet that can use the internet although the region blocks it             | **Untested** |
+| [`EC2FlowLog`](#flow-log)                                                            | A record of the traffic of a VPC, subnet or network interface                | **Untested** |
+| [`EC2VpcEndpointConnectionNotification`](#endpoint-connection-notification)          | Messages to an SNS topic about the connections of an endpoint                | **Untested** |
+| [`EC2VpcPeeringConnection`](#vpc-peering-connection)                                 | A private connection between two VPCs                                        | **Untested** |
+| [`EC2CarrierGateway`](#gateways)                                                     | The gateway of a VPC in a Wavelength Zone                                    | **Untested** |
+| [`EC2EgressOnlyInternetGateway`](#gateways)                                          | IPv6 connections from a VPC to the internet, but not back                    | **Untested** |
+| [`EC2VpnGateway`](#gateways)                                                         | The AWS side of a VPN connection                                             | **Untested** |
+| [`EC2VpnConcentrator`](#gateways)                                                    | A transit gateway attachment for the VPNs of many sites                      | **Untested** |
+| [`EC2CustomerGateway`](#vpn-connection)                                              | Your side of a VPN connection                                                | **Untested** |
+| [`EC2VpnConnection`](#vpn-connection)                                                | A Site-to-Site VPN connection with two tunnels                               | **Untested** |
+| [`EC2RouteServer`](#route-server)                                                    | A server that learns routes over BGP                                         | **Untested** |
+| [`EC2RouteServerEndpoint`](#route-server)                                            | The address of a route server in a subnet                                    | **Untested** |
+| [`EC2RouteServerPeer`](#route-server)                                                | A BGP session between an endpoint and an appliance                           | **Untested** |
+| [`EC2SecondaryNetworkAcl`](#secondary-network)                                       | A firewall for secondary subnets                                             | **Untested** |
+| [`EC2SecondaryNetworkAclAssociation`](#secondary-network)                            | Which network ACL a secondary subnet uses                                    | **Untested** |
+| [`EC2VirtualEdgeNetworkRouteServerPeer`](#secondary-network)                         | A BGP session in a secondary subnet                                          | **Untested** |
+| [`EC2TransitGatewayRouteTable`](#transit-gateway-routing)                            | A route table of a transit gateway                                           | **Untested** |
+| [`EC2TransitGatewayRoute`](#transit-gateway-routing)                                 | A static route in that table                                                 | **Untested** |
+| [`EC2TransitGatewayRouteTableAssociation`](#transit-gateway-routing)                 | Which route table the traffic from an attachment uses                        | **Untested** |
+| [`EC2TransitGatewayPrefixListReference`](#transit-gateway-routing)                   | A route for all ranges in a prefix list                                      | **Untested** |
+| [`EC2TransitGatewayRouteTableAnnouncement`](#transit-gateway-routing)                | The announcement of a route table to a peer                                  | **Untested** |
+| [`EC2TransitGatewayPolicyTable`](#transit-gateway-routing)                           | A set of rules that choose a route table                                     | **Untested** |
+| [`EC2TransitGatewayPolicyTableEntry`](#transit-gateway-routing)                      | A rule in a policy table                                                     | **Untested** |
+| [`EC2TransitGatewayPeeringAttachment`](#transit-gateway-attachments)                 | A connection to another transit gateway                                      | **Untested** |
+| [`EC2TransitGatewayConnect`](#transit-gateway-attachments)                           | An attachment for appliances that use GRE                                    | **Untested** |
+| [`EC2TransitGatewayConnectPeer`](#transit-gateway-attachments)                       | A GRE tunnel to an appliance                                                 | **Untested** |
+| [`EC2TransitGatewayMulticastDomain`](#transit-gateway-attachments)                   | A multicast network on a transit gateway                                     | **Untested** |
+| [`EC2TransitGatewayMeteringPolicy`](#transit-gateway-attachments)                    | How the use of a transit gateway is metered                                  | **Untested** |
+| [`EC2TransitGateway`](#transit-gateway)                                              | A hub that connects VPCs and VPNs                                            | **Untested** |
+| [`EC2TransitGatewayVpcAttachment`](#transit-gateway-vpc-attachment)                  | The connection between a VPC and a transit gateway                           | **Untested** |
+| [`EC2ClientVpnEndpoint`](#client-vpn)                                                | The endpoint that people connect to with a VPN client                        | **Untested** |
+| [`EC2ClientVpnTargetNetwork`](#client-vpn)                                           | The subnet that a Client VPN endpoint reaches                                | **Untested** |
+| [`EC2ClientVpnRoute`](#client-vpn)                                                   | Where a Client VPN endpoint sends the traffic for a range of addresses       | **Untested** |
+| [`EC2ClientVpnAuthorizationRule`](#client-vpn)                                       | Who can reach a network through a Client VPN endpoint                        | **Untested** |
+| [`EC2PlacementGroup`](#placement-group)                                              | Where instances run relative to each other                                   | **Untested** |
+| [`EC2InstanceEventWindow`](#instance-event-window)                                   | The hours for scheduled maintenance of instances                             | **Untested** |
+| [`EC2CapacityManagerDataExport`](#capacity-manager-data-export)                      | An export of capacity data to S3                                             | **Untested** |
+| [`EC2Ipam`](#ipam)                                                                   | An IP Address Manager, which plans and tracks IP addresses                   | **Untested** |
+| [`EC2IpamPool`](#ipam)                                                               | A pool of addresses in an IPAM scope                                         | **Untested** |
+| [`EC2IpamScope`](#ipam)                                                              | A private address space in IPAM                                              | **Untested** |
+| [`EC2IpamPrefixListResolver`](#ipam)                                                 | Rules that select address ranges for prefix lists                            | **Untested** |
+| [`EC2IpamExternalResourceVerificationToken`](#ipam)                                  | A token that proves that you control an address range                        | **Untested** |
+| [`EC2VerifiedAccessTrustProvider`](#verified-access-trust-provider)                  | The identities that Verified Access trusts                                   | **Untested** |
+| [`EC2VerifiedAccessInstance`](#verified-access-instance-and-group)                   | The trust providers and groups of Verified Access, and its logs              | **Untested** |
+| [`EC2VerifiedAccessGroup`](#verified-access-instance-and-group)                      | Applications that share an access policy                                     | **Untested** |
+| [`EC2KeyPair`](#key-pair)                                                            | A public key for access to new instances                                     | **Untested** |
+| [`EC2Snapshot`](#snapshot)                                                           | A backup of an EBS volume                                                    | **Untested** |
+| [`EC2Image`](#machine-image)                                                         | A machine image (AMI), made from an instance                                 | **Untested** |
+| [`EC2ImageUsageReport`](#image-usage-report)                                         | A report of how a machine image is used                                      | **Untested** |
+| [`EC2PublicIpv4Pool`](#public-ipv4-pool)                                             | A pool for your own public IPv4 addresses                                    | **Untested** |
+| [`EC2NetworkInsightsPath`](#network-analysis)                                        | A path for Reachability Analyzer to test                                     | **Untested** |
+| [`EC2NetworkInsightsAccessScope`](#network-analysis)                                 | The traffic for Network Access Analyzer to look for                          | **Untested** |
+| [`EC2NatGateway`](#nat-gateway)                                                      | Access to other networks for instances without a public address              | Tested       |
+| [`EC2SecurityGroupVpcAssociation`](#security-group-in-another-vpc)                   | The use of a security group in another VPC                                   | **Untested** |
+| [`EC2RouteServerAssociation`](#route-server)                                         | Which VPC a route server works in                                            | **Untested** |
+| [`EC2RouteServerPropagation`](#route-server)                                         | Which route table gets the routes of a route server                          | **Untested** |
+| [`EC2TransitGatewayRouteTablePropagation`](#transit-gateway-routing)                 | Which attachment adds its routes to a route table                            | **Untested** |
+| [`EC2TransitGatewayMulticastGroupMember`](#transit-gateway-attachments)              | A network interface that receives multicast traffic                          | **Untested** |
+| [`EC2IpamPrefixListResolverTarget`](#ipam-prefix-list-target)                        | A prefix list that IPAM keeps up to date                                     | **Untested** |
+| [`EC2SnapshotLock`](#snapshot-lock)                                                  | Protection of a snapshot against deletion                                    | **Untested** |
+| [`EC2WindowsFastLaunch`](#windows-fast-launch)                                       | Snapshots that make a Windows image start faster                             | **Untested** |
+| [`EC2AwsNetworkPerformanceMetricSubscription`](#network-performance-metrics)         | CloudWatch metrics for the latency between Regions or zones                  | **Untested** |
+| [`EC2NetworkInsightsAnalysis`](#network-analysis)                                    | A run of Reachability Analyzer                                               | **Untested** |
+| [`EC2NetworkInsightsAccessScopeAnalysis`](#network-analysis)                         | A run of Network Access Analyzer                                             | **Untested** |
 
 EC2 is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -204,18 +204,18 @@ Every class in this section except `EC2Route` and `EC2RouteTableAssociation` als
 
 The output is `VpcId`.
 
-| Parameter | Description |
-| :--- | :--- |
-| `CidrBlock` | Fixed. An IPv4 range from `/16` to `/28` |
-| `InstanceTenancy` | Fixed. `"default"` or `"dedicated"`, which costs more |
-| `EnableDnsSupport` | Whether Amazon's DNS server answers in the VPC. Default `true` |
-| `EnableDnsHostnames` | Whether instances get DNS hostnames. Needs `EnableDnsSupport`. Default `false` |
-| `EnableNetworkAddressUsageMetrics` | Whether CloudWatch gets metrics of the addresses in use. Default `false` |
-| `AmazonProvidedIpv6CidrBlock` | Fixed. `true` asks Amazon for an IPv6 range. The range isn't an output |
-| `Ipv6CidrBlock`, `Ipv6Pool`, `Ipv6CidrBlockNetworkBorderGroup` | Fixed. An IPv6 range of your own |
-| `Ipv4IpamPoolId`, `Ipv4NetmaskLength`, `Ipv6IpamPoolId`, `Ipv6NetmaskLength` | Fixed. Ranges from an IPAM pool |
+| Parameter                                                                    | Description                                                                    |
+| :--------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
+| `CidrBlock`                                                                  | Fixed. An IPv4 range from `/16` to `/28`                                       |
+| `InstanceTenancy`                                                            | Fixed. `"default"` or `"dedicated"`, which costs more                          |
+| `EnableDnsSupport`                                                           | Whether Amazon's DNS server answers in the VPC. Default `true`                 |
+| `EnableDnsHostnames`                                                         | Whether instances get DNS hostnames. Needs `EnableDnsSupport`. Default `false` |
+| `EnableNetworkAddressUsageMetrics`                                           | Whether CloudWatch gets metrics of the addresses in use. Default `false`       |
+| `AmazonProvidedIpv6CidrBlock`                                                | Fixed. `true` asks Amazon for an IPv6 range. The range isn't an output         |
+| `Ipv6CidrBlock`, `Ipv6Pool`, `Ipv6CidrBlockNetworkBorderGroup`               | Fixed. An IPv6 range of your own                                               |
+| `Ipv4IpamPoolId`, `Ipv4NetmaskLength`, `Ipv6IpamPoolId`, `Ipv6NetmaskLength` | Fixed. Ranges from an IPAM pool                                                |
 
-**Deploy asks you to approve a replacement, because other resources run in the VPC.** It refuses to replace the VPC only because an IPv6 input changed. To replace it anyway, pass `--replace` with its ID.
+**Deploy asks you to approve a replacement, because other resources run in the VPC.** It refuses to replace the VPC only because an IPv6 input changed. To replace it anyway, pass `--replace` with its ID. If you change an IPv6 input of a subnet and replace its VPC in the same deploy, pass `--replace` for the subnet too.
 
 EC2 creates a default security group, network ACL and route table with the VPC, and deletes them with it. Notation doesn't manage them, and neither DHCP options nor encryption controls.
 
@@ -223,18 +223,18 @@ EC2 creates a default security group, network ACL and route table with the VPC, 
 
 The output is `SubnetId`.
 
-| Parameter | Description |
-| :--- | :--- |
-| `VpcId` | Required and fixed |
-| `CidrBlock` | Fixed. An IPv4 range within that of the VPC |
-| `AvailabilityZone`, `AvailabilityZoneId` | Fixed. Set at most one. EC2 chooses a zone if you leave out both |
-| `Ipv6CidrBlock` | Fixed. An IPv6 range within that of the VPC |
-| `Ipv4IpamPoolId`, `Ipv4NetmaskLength`, `Ipv6IpamPoolId`, `Ipv6NetmaskLength` | Fixed. Ranges from an IPAM pool |
-| `MapPublicIpOnLaunch` | Whether instances get a public IPv4 address. Default `false` |
-| `AssignIpv6AddressOnCreation` | Whether network interfaces get an IPv6 address. Default `false` |
-| `EnableDns64` | Whether DNS returns IPv6 addresses for services that only have IPv4. Default `false` |
-| `PrivateDnsHostnameTypeOnLaunch` | `"ip-name"` or `"resource-name"`. Default `"ip-name"` |
-| `EnableResourceNameDnsARecordOnLaunch`, `EnableResourceNameDnsAAAARecordOnLaunch` | Whether DNS answers for the resource names of instances. Default `false` |
+| Parameter                                                                         | Description                                                                          |
+| :-------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+| `VpcId`                                                                           | Required and fixed                                                                   |
+| `CidrBlock`                                                                       | Fixed. An IPv4 range within that of the VPC                                          |
+| `AvailabilityZone`, `AvailabilityZoneId`                                          | Fixed. Set at most one. EC2 chooses a zone if you leave out both                     |
+| `Ipv6CidrBlock`                                                                   | Fixed. An IPv6 range within that of the VPC                                          |
+| `Ipv4IpamPoolId`, `Ipv4NetmaskLength`, `Ipv6IpamPoolId`, `Ipv6NetmaskLength`      | Fixed. Ranges from an IPAM pool                                                      |
+| `MapPublicIpOnLaunch`                                                             | Whether instances get a public IPv4 address. Default `false`                         |
+| `AssignIpv6AddressOnCreation`                                                     | Whether network interfaces get an IPv6 address. Default `false`                      |
+| `EnableDns64`                                                                     | Whether DNS returns IPv6 addresses for services that only have IPv4. Default `false` |
+| `PrivateDnsHostnameTypeOnLaunch`                                                  | `"ip-name"` or `"resource-name"`. Default `"ip-name"`                                |
+| `EnableResourceNameDnsARecordOnLaunch`, `EnableResourceNameDnsAAAARecordOnLaunch` | Whether DNS answers for the resource names of instances. Default `false`             |
 
 Deploy asks you to approve a replacement, and refuses to replace the subnet only because an IPv6 input changed, as for a [VPC](#vpc).
 
@@ -250,12 +250,12 @@ The output is `RouteTableId`. `VpcId` is required and fixed.
 
 ### Route
 
-| Parameter | Description |
-| :--- | :--- |
-| `RouteTableId` | Required and fixed |
-| `Destination` | Required and fixed. An IPv4 range, an IPv6 range or the ID of a prefix list, such as `pl-1a2b3c4d` |
-| `GatewayId` | An internet gateway or a virtual private gateway |
-| `NatGatewayId`, `InstanceId`, `NetworkInterfaceId`, `TransitGatewayId`, `VpcPeeringConnectionId`, `EgressOnlyInternetGatewayId`, `CarrierGatewayId`, `LocalGatewayId`, `CoreNetworkArn`, `OdbNetworkArn` | Other targets |
+| Parameter                                                                                                                                                                                                | Description                                                                                        |
+| :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| `RouteTableId`                                                                                                                                                                                           | Required and fixed                                                                                 |
+| `Destination`                                                                                                                                                                                            | Required and fixed. An IPv4 range, an IPv6 range or the ID of a prefix list, such as `pl-1a2b3c4d` |
+| `GatewayId`                                                                                                                                                                                              | An internet gateway or a virtual private gateway                                                   |
+| `NatGatewayId`, `InstanceId`, `NetworkInterfaceId`, `TransitGatewayId`, `VpcPeeringConnectionId`, `EgressOnlyInternetGatewayId`, `CarrierGatewayId`, `LocalGatewayId`, `CoreNetworkArn`, `OdbNetworkArn` | Other targets                                                                                      |
 
 A route needs exactly one target, and deploy changes it in place. A VPC endpoint can't be a target.
 
@@ -263,9 +263,9 @@ Write a range as EC2 stores it, without bits after the prefix. Plan refuses `10.
 
 ### Route table association
 
-| Parameter | Description |
-| :--- | :--- |
-| `SubnetId` | Required and fixed |
+| Parameter      | Description                          |
+| :------------- | :----------------------------------- |
+| `SubnetId`     | Required and fixed                   |
 | `RouteTableId` | Required. Deploy changes it in place |
 
 A subnet without an association uses the main route table of its VPC, also after you delete the association. The output `AssociationId` changes with the route table. Notation can't associate a gateway with a route table.
@@ -274,10 +274,10 @@ A subnet without an association uses the main route table of its VPC, also after
 
 The output is `GroupId`. Deploy generates the group's name.
 
-| Parameter | Description |
-| :--- | :--- |
-| `Description` | Required and fixed. Up to 255 characters |
-| `VpcId` | Fixed. Default: the default VPC of the region |
+| Parameter     | Description                                   |
+| :------------ | :-------------------------------------------- |
+| `Description` | Required and fixed. Up to 255 characters      |
+| `VpcId`       | Fixed. Default: the default VPC of the region |
 
 **EC2 gives each new group a rule that allows all outbound traffic.** Notation doesn't manage or remove this rule. To limit outbound traffic, delete the rule in EC2 after the first deploy.
 
@@ -285,14 +285,14 @@ A change of `Description` creates a new group before it deletes the old one. Its
 
 ### Security group rule
 
-| Parameter | Description |
-| :--- | :--- |
-| `GroupId` | Required and fixed |
-| `IsEgress` | Fixed. `true` for outbound traffic. Default `false` |
-| `IpProtocol` | Required. `"tcp"`, `"udp"`, `"icmp"`, `"icmpv6"`, the number of another protocol, or `"-1"` for all |
-| `FromPort`, `ToPort` | The ports, or the ICMP type and code. Required for the four named protocols, and refused for others |
-| `CidrIpv4`, `CidrIpv6`, `PrefixListId`, `ReferencedGroupId` | Who can connect, or where traffic can go. Set exactly one |
-| `Description` | Up to 255 characters |
+| Parameter                                                   | Description                                                                                         |
+| :---------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- |
+| `GroupId`                                                   | Required and fixed                                                                                  |
+| `IsEgress`                                                  | Fixed. `true` for outbound traffic. Default `false`                                                 |
+| `IpProtocol`                                                | Required. `"tcp"`, `"udp"`, `"icmp"`, `"icmpv6"`, the number of another protocol, or `"-1"` for all |
+| `FromPort`, `ToPort`                                        | The ports, or the ICMP type and code. Required for the four named protocols, and refused for others |
+| `CidrIpv4`, `CidrIpv6`, `PrefixListId`, `ReferencedGroupId` | Who can connect, or where traffic can go. Set exactly one                                           |
+| `Description`                                               | Up to 255 characters                                                                                |
 
 Deploy changes a rule in place, but refuses a change from one kind of source to another, such as from `CidrIpv4` to `ReferencedGroupId`. Declare the new rule with another ID instead.
 
@@ -327,18 +327,18 @@ export const s3 = new EC2VpcEndpoint("shop-s3", {
 
 The outputs are `VpcEndpointId`, `State`, `DnsEntries` and `NetworkInterfaceIds`.
 
-| Parameter | Description |
-| :--- | :--- |
-| `VpcId` | Required and fixed |
-| `VpcEndpointType` | Fixed. `"Gateway"` for S3 and DynamoDB, `"Interface"` for most services, `"GatewayLoadBalancer"`, `"Resource"`, `"ServiceNetwork"` or `"Tunnel"`. Default `"Gateway"` |
-| `ServiceName`, `ServiceRegion` | Fixed. The service, such as `com.amazonaws.eu-west-2.s3`, and its region if it is another one |
-| `ResourceConfigurationArn`, `ServiceNetworkArn` | Fixed. What a `"Resource"` or `"ServiceNetwork"` endpoint connects to |
-| `RouteTableIds` | The route tables that send traffic to a gateway endpoint. Deploy removes others |
-| `SubnetIds` | The subnets in which the endpoint gets a network interface. Deploy removes others |
-| `SecurityGroupIds` | The security groups of the network interfaces. By default the default group of the VPC |
-| `PolicyDocument` | Who can do what through the endpoint. By default everything is allowed |
-| `PrivateDnsEnabled`, `DnsOptions` | Whether and how the DNS name of the service leads to the endpoint |
-| `IpAddressType` | `"ipv4"`, `"ipv6"` or `"dualstack"` |
+| Parameter                                       | Description                                                                                                                                                           |
+| :---------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VpcId`                                         | Required and fixed                                                                                                                                                    |
+| `VpcEndpointType`                               | Fixed. `"Gateway"` for S3 and DynamoDB, `"Interface"` for most services, `"GatewayLoadBalancer"`, `"Resource"`, `"ServiceNetwork"` or `"Tunnel"`. Default `"Gateway"` |
+| `ServiceName`, `ServiceRegion`                  | Fixed. The service, such as `com.amazonaws.eu-west-2.s3`, and its region if it is another one                                                                         |
+| `ResourceConfigurationArn`, `ServiceNetworkArn` | Fixed. What a `"Resource"` or `"ServiceNetwork"` endpoint connects to                                                                                                 |
+| `RouteTableIds`                                 | The route tables that send traffic to a gateway endpoint. Deploy removes others                                                                                       |
+| `SubnetIds`                                     | The subnets in which the endpoint gets a network interface. Deploy removes others                                                                                     |
+| `SecurityGroupIds`                              | The security groups of the network interfaces. By default the default group of the VPC                                                                                |
+| `PolicyDocument`                                | Who can do what through the endpoint. By default everything is allowed                                                                                                |
+| `PrivateDnsEnabled`, `DnsOptions`               | Whether and how the DNS name of the service leads to the endpoint                                                                                                     |
+| `IpAddressType`                                 | `"ipv4"`, `"ipv6"` or `"dualstack"`                                                                                                                                   |
 
 Deploy adds and removes route tables, subnets and security groups in place. Traffic to the service can stop for a moment when a route table changes. If you remove `PolicyDocument`, deploy restores AWS's policy, which allows everything.
 
@@ -356,17 +356,17 @@ Notation doesn't manage fixed IP addresses for the network interfaces, or who pa
 
 Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for tags:
 
-| Class | Permissions |
-| :--- | :--- |
-| `EC2Vpc` | `CreateVpc`, `DescribeVpcs`, `DescribeVpcAttribute`, `ModifyVpcAttribute`, `DeleteVpc` |
-| `EC2Subnet` | `CreateSubnet`, `DescribeSubnets`, `ModifySubnetAttribute`, `DeleteSubnet` |
-| `EC2InternetGateway` | `CreateInternetGateway`, `DescribeInternetGateways`, `AttachInternetGateway`, `DetachInternetGateway`, `DeleteInternetGateway` |
-| `EC2RouteTable` | `CreateRouteTable`, `DescribeRouteTables`, `DeleteRouteTable` |
-| `EC2Route` | `CreateRoute`, `DescribeRouteTables`, `ReplaceRoute`, `DeleteRoute` |
-| `EC2RouteTableAssociation` | `AssociateRouteTable`, `DescribeRouteTables`, `ReplaceRouteTableAssociation`, `DisassociateRouteTable` |
-| `EC2SecurityGroup` | `CreateSecurityGroup`, `DescribeSecurityGroups`, `DeleteSecurityGroup` |
-| `EC2SecurityGroupRule` | `AuthorizeSecurityGroupIngress`, `AuthorizeSecurityGroupEgress`, `DescribeSecurityGroupRules`, `ModifySecurityGroupRules`, `RevokeSecurityGroupIngress`, `RevokeSecurityGroupEgress` |
-| `EC2VpcEndpoint` | `CreateVpcEndpoint`, `DescribeVpcEndpoints`, `ModifyVpcEndpoint`, `DeleteVpcEndpoints` |
+| Class                      | Permissions                                                                                                                                                                          |
+| :------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EC2Vpc`                   | `CreateVpc`, `DescribeVpcs`, `DescribeVpcAttribute`, `ModifyVpcAttribute`, `DeleteVpc`                                                                                               |
+| `EC2Subnet`                | `CreateSubnet`, `DescribeSubnets`, `ModifySubnetAttribute`, `DeleteSubnet`                                                                                                           |
+| `EC2InternetGateway`       | `CreateInternetGateway`, `DescribeInternetGateways`, `AttachInternetGateway`, `DetachInternetGateway`, `DeleteInternetGateway`                                                       |
+| `EC2RouteTable`            | `CreateRouteTable`, `DescribeRouteTables`, `DeleteRouteTable`                                                                                                                        |
+| `EC2Route`                 | `CreateRoute`, `DescribeRouteTables`, `ReplaceRoute`, `DeleteRoute`                                                                                                                  |
+| `EC2RouteTableAssociation` | `AssociateRouteTable`, `DescribeRouteTables`, `ReplaceRouteTableAssociation`, `DisassociateRouteTable`                                                                               |
+| `EC2SecurityGroup`         | `CreateSecurityGroup`, `DescribeSecurityGroups`, `DeleteSecurityGroup`                                                                                                               |
+| `EC2SecurityGroupRule`     | `AuthorizeSecurityGroupIngress`, `AuthorizeSecurityGroupEgress`, `DescribeSecurityGroupRules`, `ModifySecurityGroupRules`, `RevokeSecurityGroupIngress`, `RevokeSecurityGroupEgress` |
+| `EC2VpcEndpoint`           | `CreateVpcEndpoint`, `DescribeVpcEndpoints`, `ModifyVpcEndpoint`, `DeleteVpcEndpoints`                                                                                               |
 
 ## Instances
 
@@ -399,13 +399,13 @@ A launch template has numbered versions, and one of them is the default version.
 
 The outputs are `LaunchTemplateId` and `DefaultVersion`, the number of the version with your config.
 
-| Parameter | Description |
-| :--- | :--- |
-| `LaunchTemplateName` | Required. 3 to 128 characters. Deploy refuses to change it |
-| `LaunchTemplateData` | Required. The settings of the instances, with the names of the EC2 API |
-| `UserData` | See [User data](#user-data) |
-| `VersionDescription` | Up to 255 characters |
-| `Tags` | The tags of the template. For the tags of the instances, use `LaunchTemplateData.TagSpecifications` |
+| Parameter            | Description                                                                                         |
+| :------------------- | :-------------------------------------------------------------------------------------------------- |
+| `LaunchTemplateName` | Required. 3 to 128 characters. Deploy refuses to change it                                          |
+| `LaunchTemplateData` | Required. The settings of the instances, with the names of the EC2 API                              |
+| `UserData`           | See [User data](#user-data)                                                                         |
+| `VersionDescription` | Up to 255 characters                                                                                |
+| `Tags`               | The tags of the template. For the tags of the instances, use `LaunchTemplateData.TagSpecifications` |
 
 Deploy never takes over a template that has the name. EC2 accepts some settings that can't start an instance, and only warns about them. Deploy then deletes what it just made and fails, so the default version stays as it was.
 
@@ -448,11 +448,11 @@ export const bastion = new EC2Instance("shop-bastion", {
 
 Deploy never stops, starts or reboots an instance. That decides what a change does:
 
-| Change | What deploy does |
-| :--- | :--- |
-| `SecurityGroupIds`, `SourceDestCheck`, `DisableApiTermination`, `DisableApiStop`, `InstanceInitiatedShutdownBehavior`, `MetadataOptions`, `Monitoring`, `CreditSpecification`, `MaintenanceOptions`, `Tags` | Changes the running instance |
-| `InstanceType`, `UserData`, `EbsOptimized` | Fails until you stop the instance. Deploy again, and then start it. Changed user data doesn't run again by itself |
-| `LaunchTemplate`, `ImageId`, `KeyName`, `SubnetId`, `PrivateIpAddress`, `Ipv6AddressCount`, `NetworkInterfaces`, `IamInstanceProfile`, `BlockDeviceMappings`, `Placement`, `CpuOptions`, `CapacityReservationSpecification`, `HibernationOptions`, `LicenseSpecifications`, `EnclaveOptions`, `PrivateDnsNameOptions`, `InstanceMarketOptions`, `NetworkPerformanceOptions` | Refuses the change, because only a new instance can have it. Declare an instance with another ID |
+| Change                                                                                                                                                                                                                                                                                                                                                                      | What deploy does                                                                                                  |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------- |
+| `SecurityGroupIds`, `SourceDestCheck`, `DisableApiTermination`, `DisableApiStop`, `InstanceInitiatedShutdownBehavior`, `MetadataOptions`, `Monitoring`, `CreditSpecification`, `MaintenanceOptions`, `Tags`                                                                                                                                                                 | Changes the running instance                                                                                      |
+| `InstanceType`, `UserData`, `EbsOptimized`                                                                                                                                                                                                                                                                                                                                  | Fails until you stop the instance. Deploy again, and then start it. Changed user data doesn't run again by itself |
+| `LaunchTemplate`, `ImageId`, `KeyName`, `SubnetId`, `PrivateIpAddress`, `Ipv6AddressCount`, `NetworkInterfaces`, `IamInstanceProfile`, `BlockDeviceMappings`, `Placement`, `CpuOptions`, `CapacityReservationSpecification`, `HibernationOptions`, `LicenseSpecifications`, `EnclaveOptions`, `PrivateDnsNameOptions`, `InstanceMarketOptions`, `NetworkPerformanceOptions` | Refuses the change, because only a new instance can have it. Declare an instance with another ID                  |
 
 Deploy ignores a setting that you leave out, also when you remove it from your code. The exceptions are `SourceDestCheck`, whose default is `true`, and `Tags`. With a launch template, deploy leaves the tags that the template adds.
 
@@ -481,17 +481,17 @@ export const data = new EC2Volume("shop-data", {
 
 **If you destroy the volume or remove it from your code, its data is deleted.** EC2 refuses that while the volume is attached. You can only restore it if a retention rule of the Recycle Bin covers it, so make a [snapshot](#snapshot) first.
 
-| Parameter | Description |
-| :--- | :--- |
-| `AvailabilityZone`, `AvailabilityZoneId` | Fixed. Set exactly one |
-| `Size` | In GiB. Required without a snapshot |
-| `VolumeType`, `Iops`, `Throughput` | The kind of disk and its speed |
-| `Encrypted`, `KmsKeyId` | Fixed |
-| `SnapshotId`, `VolumeInitializationRate` | Fixed. The snapshot to copy, and how fast |
-| `OutpostArn` | Fixed |
-| `MultiAttachEnabled` | Whether several instances can attach it. Default `false` |
-| `TrimOnAttach` | `"enabled"` or `"disabled"` |
-| `AutoEnableIO` | Whether I/O goes on when EC2 finds that the data may be inconsistent. Default `false` |
+| Parameter                                | Description                                                                           |
+| :--------------------------------------- | :------------------------------------------------------------------------------------ |
+| `AvailabilityZone`, `AvailabilityZoneId` | Fixed. Set exactly one                                                                |
+| `Size`                                   | In GiB. Required without a snapshot                                                   |
+| `VolumeType`, `Iops`, `Throughput`       | The kind of disk and its speed                                                        |
+| `Encrypted`, `KmsKeyId`                  | Fixed                                                                                 |
+| `SnapshotId`, `VolumeInitializationRate` | Fixed. The snapshot to copy, and how fast                                             |
+| `OutpostArn`                             | Fixed                                                                                 |
+| `MultiAttachEnabled`                     | Whether several instances can attach it. Default `false`                              |
+| `TrimOnAttach`                           | `"enabled"` or `"disabled"`                                                           |
+| `AutoEnableIO`                           | Whether I/O goes on when EC2 finds that the data may be inconsistent. Default `false` |
 
 **A volume can only grow.** Deploy refuses a smaller `Size`, also if someone made the volume larger outside your code. After it has grown, extend the file system on the instance yourself. EC2 then optimizes the volume for up to some hours, and deploy refuses another change until that is done. EC2 allows 4 changes in 24 hours.
 
@@ -545,13 +545,13 @@ If you destroy the association, the instance loses the public address, and you k
 
 Deploy needs these permissions of `ec2`, and `CreateTags` and `DeleteTags` for tags:
 
-| Class | Permissions |
-| :--- | :--- |
-| `EC2LaunchTemplate` | `CreateLaunchTemplate`, `CreateLaunchTemplateVersion`, `ModifyLaunchTemplate`, `DescribeLaunchTemplates`, `DescribeLaunchTemplateVersions`, `DeleteLaunchTemplate`, `DeleteLaunchTemplateVersions` |
-| `EC2Instance` | `RunInstances`, `DescribeInstances`, `DescribeInstanceAttribute`, `ModifyInstanceAttribute`, `TerminateInstances`. For the settings of the same names, `ModifyInstanceMetadataOptions`, `ModifyInstanceMaintenanceOptions`, `MonitorInstances`, `UnmonitorInstances`, `DescribeInstanceCreditSpecifications` and `ModifyInstanceCreditSpecification` |
-| `EC2Volume` | `CreateVolume`, `DescribeVolumes`, `DescribeVolumesModifications`, `ModifyVolume`, `DeleteVolume`. For `AutoEnableIO`, `DescribeVolumeAttribute` and `ModifyVolumeAttribute` |
-| `EC2ElasticIp` | `AllocateAddress`, `DescribeAddresses`, `ReleaseAddress` |
-| `EC2ElasticIpAssociation` | `AssociateAddress`, `DescribeAddresses`, `DisassociateAddress` |
+| Class                     | Permissions                                                                                                                                                                                                                                                                                                                                          |
+| :------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EC2LaunchTemplate`       | `CreateLaunchTemplate`, `CreateLaunchTemplateVersion`, `ModifyLaunchTemplate`, `DescribeLaunchTemplates`, `DescribeLaunchTemplateVersions`, `DeleteLaunchTemplate`, `DeleteLaunchTemplateVersions`                                                                                                                                                   |
+| `EC2Instance`             | `RunInstances`, `DescribeInstances`, `DescribeInstanceAttribute`, `ModifyInstanceAttribute`, `TerminateInstances`. For the settings of the same names, `ModifyInstanceMetadataOptions`, `ModifyInstanceMaintenanceOptions`, `MonitorInstances`, `UnmonitorInstances`, `DescribeInstanceCreditSpecifications` and `ModifyInstanceCreditSpecification` |
+| `EC2Volume`               | `CreateVolume`, `DescribeVolumes`, `DescribeVolumesModifications`, `ModifyVolume`, `DeleteVolume`. For `AutoEnableIO`, `DescribeVolumeAttribute` and `ModifyVolumeAttribute`                                                                                                                                                                         |
+| `EC2ElasticIp`            | `AllocateAddress`, `DescribeAddresses`, `ReleaseAddress`                                                                                                                                                                                                                                                                                             |
+| `EC2ElasticIpAssociation` | `AssociateAddress`, `DescribeAddresses`, `DisassociateAddress`                                                                                                                                                                                                                                                                                       |
 
 An instance profile also needs `iam:PassRole` for its role. An image from Parameter Store also needs `ssm:GetParameters`.
 
@@ -637,16 +637,16 @@ export const httpsIn = new EC2NetworkAclEntry("shop-acl-https-in", {
 });
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `NetworkAclId` | Required and fixed |
-| `Egress` | Required and fixed. `true` for traffic that leaves the subnet |
-| `RuleNumber` | Required and fixed. From `1` to `32766`. EC2 checks the lowest number first, and stops at the first entry that matches |
-| `Protocol` | Required. The number as text, such as `"6"` for TCP, `"17"` for UDP, `"1"` for ICMP or `"58"` for ICMPv6. `"-1"` means all protocols |
-| `RuleAction` | Required. `"allow"` or `"deny"` |
-| `CidrBlock`, `Ipv6CidrBlock` | Set exactly one |
-| `PortRange` | Required for TCP and UDP, and not allowed for others |
-| `IcmpTypeCode` | Required for ICMP and ICMPv6, such as `{ Type: -1, Code: -1 }` for all. Not allowed for others |
+| Parameter                    | Description                                                                                                                          |
+| :--------------------------- | :----------------------------------------------------------------------------------------------------------------------------------- |
+| `NetworkAclId`               | Required and fixed                                                                                                                   |
+| `Egress`                     | Required and fixed. `true` for traffic that leaves the subnet                                                                        |
+| `RuleNumber`                 | Required and fixed. From `1` to `32766`. EC2 checks the lowest number first, and stops at the first entry that matches               |
+| `Protocol`                   | Required. The number as text, such as `"6"` for TCP, `"17"` for UDP, `"1"` for ICMP or `"58"` for ICMPv6. `"-1"` means all protocols |
+| `RuleAction`                 | Required. `"allow"` or `"deny"`                                                                                                      |
+| `CidrBlock`, `Ipv6CidrBlock` | Set exactly one                                                                                                                      |
+| `PortRange`                  | Required for TCP and UDP, and not allowed for others                                                                                 |
+| `IcmpTypeCode`               | Required for ICMP and ICMPv6, such as `{ Type: -1, Code: -1 }` for all. Not allowed for others                                       |
 
 **A network ACL doesn't remember connections.** So you also need an outgoing entry for the answers, which go to ports from `1024` to `65535`.
 
@@ -666,14 +666,14 @@ export const more = new EC2VpcCidrBlockAssociation("shop-more-addresses", {
 
 An association adds one range, which is either IPv4 or IPv6. All parameters are fixed:
 
-| Parameter | Description |
-| :--- | :--- |
-| `VpcId` | Required |
-| `CidrBlock` | An IPv4 range of your choice |
-| `Ipv4IpamPoolId`, `Ipv4NetmaskLength` | An IPv4 range from an [IPAM pool](#ipam) |
-| `AmazonProvidedIpv6CidrBlock` | `true` asks Amazon for an IPv6 range |
-| `Ipv6CidrBlock`, `Ipv6Pool`, `Ipv6CidrBlockNetworkBorderGroup` | An IPv6 range of your own |
-| `Ipv6IpamPoolId`, `Ipv6NetmaskLength` | An IPv6 range from an IPAM pool |
+| Parameter                                                      | Description                              |
+| :------------------------------------------------------------- | :--------------------------------------- |
+| `VpcId`                                                        | Required                                 |
+| `CidrBlock`                                                    | An IPv4 range of your choice             |
+| `Ipv4IpamPoolId`, `Ipv4NetmaskLength`                          | An IPv4 range from an [IPAM pool](#ipam) |
+| `AmazonProvidedIpv6CidrBlock`                                  | `true` asks Amazon for an IPv6 range     |
+| `Ipv6CidrBlock`, `Ipv6Pool`, `Ipv6CidrBlockNetworkBorderGroup` | An IPv6 range of your own                |
+| `Ipv6IpamPoolId`, `Ipv6NetmaskLength`                          | An IPv6 range from an IPAM pool          |
 
 The outputs are `AssociationId` and `AssociatedCidrBlock`, which is the range that the VPC got. Deploy fails if the VPC already has the range. AWS can give a range that it chose to someone else after you destroy the association, and destroy warns about this. Delete the subnets in the range first.
 
@@ -724,17 +724,17 @@ export const rejected = new EC2FlowLog("shop-rejected", {
 
 Every parameter except `Tags` is fixed. For other settings, declare another flow log and remove the old one. AWS charges for the records.
 
-| Parameter | Description |
-| :--- | :--- |
-| `ResourceId`, `ResourceType` | Required. What to record, such as a `"VPC"`, a `"Subnet"` or a `"NetworkInterface"` |
-| `TrafficType` | `"ACCEPT"`, `"REJECT"` or `"ALL"`. Leave it out for a transit gateway |
-| `LogDestinationType` | `"cloud-watch-logs"`, `"s3"` or `"kinesis-data-firehose"` |
-| `LogGroupName` or `LogDestination` | The name of a log group, or the ARN of a log group, bucket or Firehose stream |
-| `DeliverLogsPermissionArn`, `DeliverCrossAccountRole` | The roles that write the records |
-| `LogFormat` | The fields of a record, such as `"${srcaddr} ${dstaddr}"`. Use plain quotes, not a template string |
-| `MaxAggregationInterval` | The most seconds that a record covers, `60` or `600` |
-| `DestinationOptions` | The file format and the folders in S3 |
-| `TagFieldSpecifications` | The tags of resources that the records include |
+| Parameter                                             | Description                                                                                        |
+| :---------------------------------------------------- | :------------------------------------------------------------------------------------------------- |
+| `ResourceId`, `ResourceType`                          | Required. What to record, such as a `"VPC"`, a `"Subnet"` or a `"NetworkInterface"`                |
+| `TrafficType`                                         | `"ACCEPT"`, `"REJECT"` or `"ALL"`. Leave it out for a transit gateway                              |
+| `LogDestinationType`                                  | `"cloud-watch-logs"`, `"s3"` or `"kinesis-data-firehose"`                                          |
+| `LogGroupName` or `LogDestination`                    | The name of a log group, or the ARN of a log group, bucket or Firehose stream                      |
+| `DeliverLogsPermissionArn`, `DeliverCrossAccountRole` | The roles that write the records                                                                   |
+| `LogFormat`                                           | The fields of a record, such as `"${srcaddr} ${dstaddr}"`. Use plain quotes, not a template string |
+| `MaxAggregationInterval`                              | The most seconds that a record covers, `60` or `600`                                               |
+| `DestinationOptions`                                  | The file format and the folders in S3                                                              |
+| `TagFieldSpecifications`                              | The tags of resources that the records include                                                     |
 
 **Deploy succeeds even if EC2 can't write the records.** Check the output `DeliverLogsStatus` of a later deploy, which is `"FAILED"` in this case, and `DeliverLogsErrorMessage`.
 
@@ -755,15 +755,15 @@ export const orders = new EC2VpcEndpointService("orders", {
 });
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `NetworkLoadBalancerArns`, `GatewayLoadBalancerArns` | Set exactly one, with at least one ARN |
-| `AllowedPrincipals` | The ARNs of the accounts, users and roles that may connect. Default `[]`, which means nobody. Deploy removes others |
-| `AcceptanceRequired` | Whether you have to accept each connection. Default `true` |
-| `PrivateDnsName` | A domain name of yours that leads to the service |
-| `SupportedIpAddressTypes` | `"ipv4"`, `"ipv6"` or both |
-| `SupportedRegions` | Other regions whose VPCs may connect |
-| `PayerResponsibility` | `"ServiceOwner"` means that you pay for the endpoints of others. It can't be removed from your code |
+| Parameter                                            | Description                                                                                                         |
+| :--------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ |
+| `NetworkLoadBalancerArns`, `GatewayLoadBalancerArns` | Set exactly one, with at least one ARN                                                                              |
+| `AllowedPrincipals`                                  | The ARNs of the accounts, users and roles that may connect. Default `[]`, which means nobody. Deploy removes others |
+| `AcceptanceRequired`                                 | Whether you have to accept each connection. Default `true`                                                          |
+| `PrivateDnsName`                                     | A domain name of yours that leads to the service                                                                    |
+| `SupportedIpAddressTypes`                            | `"ipv4"`, `"ipv6"` or both                                                                                          |
+| `SupportedRegions`                                   | Other regions whose VPCs may connect                                                                                |
+| `PayerResponsibility`                                | `"ServiceOwner"` means that you pay for the endpoints of others. It can't be removed from your code                 |
 
 **`AllowedPrincipals: ["*"]` lets every AWS account find the service.** With `AcceptanceRequired: false`, everyone can then also connect to it.
 
@@ -834,18 +834,18 @@ export const vpn = new EC2VpnConnection("office-vpn", {
 
 These are the parameters of `EC2VpnConnection`:
 
-| Parameter | Description |
-| :--- | :--- |
-| `Type` | Required and fixed. `"ipsec.1"` |
-| `CustomerGatewayId` | Required |
-| `VpnGatewayId`, `TransitGatewayId` | The AWS side. Set at most one |
-| `VpnConcentratorId` | Fixed. The [concentrator](#gateways) of the connection |
-| `LocalIpv4NetworkCidr`, `RemoteIpv4NetworkCidr`, `LocalIpv6NetworkCidr`, `RemoteIpv6NetworkCidr` | The ranges on your side, which is the local one, and on the AWS side |
-| `TunnelBandwidth` | `"standard"` or `"large"` |
-| `StaticRoutesOnly` | Fixed. `true` for a device without BGP |
-| `PreSharedKeyStorage` | Fixed. Where AWS keeps the keys |
-| `EnableAcceleration`, `TunnelInsideIpVersion`, `OutsideIpAddressType`, `TransportTransitGatewayAttachmentId` | Fixed |
-| `TunnelOptions` | Fixed. The settings of up to two tunnels, such as `StartupAction`, `IKEVersions` and `LogOptions` |
+| Parameter                                                                                                    | Description                                                                                       |
+| :----------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
+| `Type`                                                                                                       | Required and fixed. `"ipsec.1"`                                                                   |
+| `CustomerGatewayId`                                                                                          | Required                                                                                          |
+| `VpnGatewayId`, `TransitGatewayId`                                                                           | The AWS side. Set at most one                                                                     |
+| `VpnConcentratorId`                                                                                          | Fixed. The [concentrator](#gateways) of the connection                                            |
+| `LocalIpv4NetworkCidr`, `RemoteIpv4NetworkCidr`, `LocalIpv6NetworkCidr`, `RemoteIpv6NetworkCidr`             | The ranges on your side, which is the local one, and on the AWS side                              |
+| `TunnelBandwidth`                                                                                            | `"standard"` or `"large"`                                                                         |
+| `StaticRoutesOnly`                                                                                           | Fixed. `true` for a device without BGP                                                            |
+| `PreSharedKeyStorage`                                                                                        | Fixed. Where AWS keeps the keys                                                                   |
+| `EnableAcceleration`, `TunnelInsideIpVersion`, `OutsideIpAddressType`, `TransportTransitGatewayAttachmentId` | Fixed                                                                                             |
+| `TunnelOptions`                                                                                              | Fixed. The settings of up to two tunnels, such as `StartupAction`, `IKEVersions` and `LogOptions` |
 
 **A change can interrupt the tunnels for some minutes.** Deploy changes the gateway, the customer gateway and the other settings one after the other, and waits for each. You can change these settings, but not remove one.
 
@@ -876,16 +876,16 @@ export const nat = new EC2NatGateway("shop-nat", {
 
 Every parameter except `Tags` is fixed. Deploy refuses a change, because replacing the gateway would cut off the subnets that use it. Declare another gateway with its own ID, move the routes to it, and then remove the old one.
 
-| Parameter | Description |
-| :--- | :--- |
-| `AvailabilityMode` | `"zonal"` or `"regional"` |
-| `ConnectivityType` | `"public"` or `"private"` |
-| `SubnetId` | The subnet of a zonal gateway |
-| `VpcId` | The VPC of a regional gateway |
-| `AllocationId` | The Elastic IP address of a public zonal gateway |
-| `AvailabilityZoneAddresses` | The zones and Elastic IP addresses of a regional gateway |
-| `PrivateIpAddress` | The private address of the gateway |
-| `SecondaryAllocationIds`, `SecondaryPrivateIpAddresses`, `SecondaryPrivateIpAddressCount` | More addresses |
+| Parameter                                                                                 | Description                                              |
+| :---------------------------------------------------------------------------------------- | :------------------------------------------------------- |
+| `AvailabilityMode`                                                                        | `"zonal"` or `"regional"`                                |
+| `ConnectivityType`                                                                        | `"public"` or `"private"`                                |
+| `SubnetId`                                                                                | The subnet of a zonal gateway                            |
+| `VpcId`                                                                                   | The VPC of a regional gateway                            |
+| `AllocationId`                                                                            | The Elastic IP address of a public zonal gateway         |
+| `AvailabilityZoneAddresses`                                                               | The zones and Elastic IP addresses of a regional gateway |
+| `PrivateIpAddress`                                                                        | The private address of the gateway                       |
+| `SecondaryAllocationIds`, `SecondaryPrivateIpAddresses`, `SecondaryPrivateIpAddressCount` | More addresses                                           |
 
 ### Security group in another VPC
 
@@ -1054,15 +1054,15 @@ export const webImage = new EC2Image("web-image", {
 
 Deploy makes the image once, and never updates its content. For a newer image, declare another one with a new ID and a new `Name`. If a deploy is interrupted while it asks EC2 for the image, the next deploy fails because the name is taken. Deregister that image in EC2, or choose another name.
 
-| Parameter | Description |
-| :--- | :--- |
-| `InstanceId` | Required and fixed. The instance to copy |
-| `Name` | Required and fixed. Deploy fails if the account already has an image with this name in the region |
-| `Description` | Can change, but can't be removed |
-| `NoReboot` | `true` by default |
-| `SnapshotLocation`, `BootModeOverride`, `BlockDeviceMappings` | Fixed. Where the snapshots go, the boot mode, and other settings for the volumes |
-| `DeprecationTime` | When EC2 stops showing the image to others, in whole minutes, such as `"2028-01-31T00:00:00Z"` |
-| `LaunchPermissions` | Who else can use the image, such as `[{ UserId: "111122223333" }]` |
+| Parameter                                                     | Description                                                                                       |
+| :------------------------------------------------------------ | :------------------------------------------------------------------------------------------------ |
+| `InstanceId`                                                  | Required and fixed. The instance to copy                                                          |
+| `Name`                                                        | Required and fixed. Deploy fails if the account already has an image with this name in the region |
+| `Description`                                                 | Can change, but can't be removed                                                                  |
+| `NoReboot`                                                    | `true` by default                                                                                 |
+| `SnapshotLocation`, `BootModeOverride`, `BlockDeviceMappings` | Fixed. Where the snapshots go, the boot mode, and other settings for the volumes                  |
+| `DeprecationTime`                                             | When EC2 stops showing the image to others, in whole minutes, such as `"2028-01-31T00:00:00Z"`    |
+| `LaunchPermissions`                                           | Who else can use the image, such as `[{ UserId: "111122223333" }]`                                |
 
 **Whoever has a launch permission can read everything on the volumes of the image**, and `[{ Group: "all" }]` makes it public. If you set `LaunchPermissions`, deploy removes every permission that isn't in the list. If you leave it out, deploy doesn't look at the permissions. To stop sharing, set it to `[]` instead of removing it.
 
@@ -1090,13 +1090,13 @@ export const keep = new EC2SnapshotLock("orders-lock", {
 
 **Nobody can remove a `"compliance"` lock after its cooling-off period.** You then can't delete the snapshot, and you pay for it until the lock expires. Use `"governance"` unless a regulation requires the other mode.
 
-| Parameter | Description |
-| :--- | :--- |
-| `SnapshotId` | Required and fixed |
-| `LockMode` | Required. `"governance"` or `"compliance"`. Deploy can't see a change that was made outside your code |
-| `LockDuration` | Required. 1 to 36,500 days |
-| `CoolOffPeriod` | 1 to 72 hours in which you can still remove a `"compliance"` lock. Can't be removed from your code once it is set |
-| `ExpirationDate` | Leave this out. It is another way to set the end of the lock, and the class always sends `LockDuration` |
+| Parameter        | Description                                                                                                       |
+| :--------------- | :---------------------------------------------------------------------------------------------------------------- |
+| `SnapshotId`     | Required and fixed                                                                                                |
+| `LockMode`       | Required. `"governance"` or `"compliance"`. Deploy can't see a change that was made outside your code             |
+| `LockDuration`   | Required. 1 to 36,500 days                                                                                        |
+| `CoolOffPeriod`  | 1 to 72 hours in which you can still remove a `"compliance"` lock. Can't be removed from your code once it is set |
+| `ExpirationDate` | Leave this out. It is another way to set the end of the lock, and the class always sends `LockDuration`           |
 
 After the cooling-off period, you can only extend a compliance lock. Deploy doesn't renew a lock that has expired. If you destroy a governance lock, the snapshot stays, but it can be deleted again.
 
@@ -1158,12 +1158,12 @@ export const offices = new EC2ManagedPrefixList("offices", {
 });
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `PrefixListName` | Required |
-| `AddressFamily` | Required and fixed. `"IPv4"` or `"IPv6"` |
-| `MaxEntries` | Required. **Each security group that uses the list counts this number towards its limit of rules**, also if the list has fewer entries |
-| `Entries` | Up to 100 ranges, each with an optional `Description`. Deploy removes others |
+| Parameter        | Description                                                                                                                            |
+| :--------------- | :------------------------------------------------------------------------------------------------------------------------------------- |
+| `PrefixListName` | Required                                                                                                                               |
+| `AddressFamily`  | Required and fixed. `"IPv4"` or `"IPv6"`                                                                                               |
+| `MaxEntries`     | Required. **Each security group that uses the list counts this number towards its limit of rules**, also if the list has fewer entries |
+| `Entries`        | Up to 100 ranges, each with an optional `Description`. Deploy removes others                                                           |
 
 Deploy leaves the entries alone if you leave out `Entries`, such as for a list that [IPAM keeps up to date](#ipam-prefix-list-target). Destroy then warns that the entries aren't in your code.
 
@@ -1175,11 +1175,11 @@ The outputs are `PrefixListId` and `PrefixListArn`. EC2 refuses to delete a list
 
 `EC2IpamPrefixListResolverTarget` tells an IPAM prefix list resolver which managed prefix list to keep up to date. Notation has classes for the [resolver](#ipam) and the [prefix list](#managed-prefix-list). Leave `Entries` out of the prefix list, because deploy refuses to change entries that IPAM manages.
 
-| Parameter | Description |
-| :--- | :--- |
-| `IpamPrefixListResolverId`, `PrefixListId`, `PrefixListRegion` | Required and fixed |
-| `TrackLatestVersion` | Required. Whether to follow the latest version |
-| `DesiredVersion` | The version to use. Can't be removed from your code once it is set |
+| Parameter                                                      | Description                                                        |
+| :------------------------------------------------------------- | :----------------------------------------------------------------- |
+| `IpamPrefixListResolverId`, `PrefixListId`, `PrefixListRegion` | Required and fixed                                                 |
+| `TrackLatestVersion`                                           | Required. Whether to follow the latest version                     |
+| `DesiredVersion`                                               | The version to use. Can't be removed from your code once it is set |
 
 AWS doesn't document whether it reports a `DesiredVersion` that you didn't set. If it does, deploy refuses to go on, and asks you to set it.
 
@@ -1190,14 +1190,17 @@ AWS doesn't document whether it reports a `DesiredVersion` that you didn't set. 
 ```ts [infra/latency.ts]
 import { EC2AwsNetworkPerformanceMetricSubscription } from "@notation/aws/resources/ec2";
 
-export const latency = new EC2AwsNetworkPerformanceMetricSubscription("latency", {
-  config: {
-    Source: "eu-west-1",
-    Destination: "us-east-1",
-    Metric: "aggregate-latency",
-    Statistic: "p50",
+export const latency = new EC2AwsNetworkPerformanceMetricSubscription(
+  "latency",
+  {
+    config: {
+      Source: "eu-west-1",
+      Destination: "us-east-1",
+      Metric: "aggregate-latency",
+      Statistic: "p50",
+    },
   },
-});
+);
 ```
 
 `Source` and `Destination` are Regions or Availability Zone IDs, such as `"use1-az1"`. CloudWatch bills the metrics.
@@ -1274,18 +1277,18 @@ export const appliance = new EC2NetworkInterface("shop-appliance", {
 });
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `SubnetId` | Required and fixed |
-| `PrivateIpAddress` | Fixed. The primary address. EC2 chooses one if you leave it out |
-| `SecondaryPrivateIpAddresses`, `Ipv4Prefixes`, `Ipv6Addresses`, `Ipv6Prefixes` | More addresses and ranges. Deploy removes others of the same kind, but leaves a kind alone if you leave it out |
-| `SecondaryPrivateIpAddressCount`, `Ipv4PrefixCount`, `Ipv6AddressCount`, `Ipv6PrefixCount` | Fixed. How many EC2 chooses, instead of the list above |
-| `Groups` | The security groups. By default the default group of the VPC |
-| `Description` | A text of your own |
-| `SourceDestCheck` | Whether EC2 drops traffic that is neither from nor to the interface. Default `true`. Set `false` for an appliance that routes traffic |
-| `EnablePrimaryIpv6` | Only `true`. Makes an IPv6 address the primary one, which can't be undone |
-| `ConnectionTrackingSpecification` | After how many seconds idle connections end |
-| `InterfaceType` | Fixed. `"efa"`, `"efa-only"` or `"trunk"` |
+| Parameter                                                                                  | Description                                                                                                                           |
+| :----------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| `SubnetId`                                                                                 | Required and fixed                                                                                                                    |
+| `PrivateIpAddress`                                                                         | Fixed. The primary address. EC2 chooses one if you leave it out                                                                       |
+| `SecondaryPrivateIpAddresses`, `Ipv4Prefixes`, `Ipv6Addresses`, `Ipv6Prefixes`             | More addresses and ranges. Deploy removes others of the same kind, but leaves a kind alone if you leave it out                        |
+| `SecondaryPrivateIpAddressCount`, `Ipv4PrefixCount`, `Ipv6AddressCount`, `Ipv6PrefixCount` | Fixed. How many EC2 chooses, instead of the list above                                                                                |
+| `Groups`                                                                                   | The security groups. By default the default group of the VPC                                                                          |
+| `Description`                                                                              | A text of your own                                                                                                                    |
+| `SourceDestCheck`                                                                          | Whether EC2 drops traffic that is neither from nor to the interface. Default `true`. Set `false` for an appliance that routes traffic |
+| `EnablePrimaryIpv6`                                                                        | Only `true`. Makes an IPv6 address the primary one, which can't be undone                                                             |
+| `ConnectionTrackingSpecification`                                                          | After how many seconds idle connections end                                                                                           |
+| `InterfaceType`                                                                            | Fixed. `"efa"`, `"efa-only"` or `"trunk"`                                                                                             |
 
 You can change `Description`, `Groups`, `EnablePrimaryIpv6` and `ConnectionTrackingSpecification`, but not remove them. Deploy adds new addresses before it removes old ones. It never takes an address from another interface, so EC2 refuses an address that is in use.
 
@@ -1337,14 +1340,14 @@ export const launch = new EC2CapacityReservationFleet("launch", {
 });
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `TotalTargetCapacity` | Required. The number of capacity units to reserve |
-| `EndDate` | Required. When the fleet expires. Notation can't manage a fleet without an end date |
-| `InstanceTypeSpecifications` | Fixed. The instance types to reserve, and how many units each counts for |
-| `AllocationStrategy` | Fixed. How EC2 chooses among the instance types |
-| `InstanceMatchCriteria` | Fixed. `"open"` |
-| `Tenancy` | Fixed. `"default"` |
+| Parameter                    | Description                                                                         |
+| :--------------------------- | :---------------------------------------------------------------------------------- |
+| `TotalTargetCapacity`        | Required. The number of capacity units to reserve                                   |
+| `EndDate`                    | Required. When the fleet expires. Notation can't manage a fleet without an end date |
+| `InstanceTypeSpecifications` | Fixed. The instance types to reserve, and how many units each counts for            |
+| `AllocationStrategy`         | Fixed. How EC2 chooses among the instance types                                     |
+| `InstanceMatchCriteria`      | Fixed. `"open"`                                                                     |
+| `Tenancy`                    | Fixed. `"default"`                                                                  |
 
 AWS reserves `InstanceRequirements`, and the fleet's own `AvailabilityZone` and `AvailabilityZoneId`, for internal use, so leave them out.
 
@@ -1405,10 +1408,10 @@ Every parameter except `Tags` is fixed.
 
 A virtual edge network gateway routes the traffic of a secondary network with the type `"virtual-edge"`. Every parameter except `Tags` is fixed. Deploy waits until each resource is ready, and until it is deleted.
 
-| Class | Parameters |
-| :--- | :--- |
-| `EC2VirtualEdgeNetworkGateway` | `SecondaryNetworkId` is required |
-| `EC2VirtualEdgeNetworkGatewayRouteTable` | `VirtualEdgeNetworkGatewayId` is required. `AddressType` is `"ipv4"` or `"ipv6"` |
+| Class                                               | Parameters                                                                                                                                                           |
+| :-------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EC2VirtualEdgeNetworkGateway`                      | `SecondaryNetworkId` is required                                                                                                                                     |
+| `EC2VirtualEdgeNetworkGatewayRouteTable`            | `VirtualEdgeNetworkGatewayId` is required. `AddressType` is `"ipv4"` or `"ipv6"`                                                                                     |
 | `EC2VirtualEdgeNetworkGatewayRouteTableAssociation` | `VirtualEdgeNetworkGatewayRouteTableId` and `SecondarySubnetId` are required. `BgpOptions` has `RoutePropagationEnabled`, and `RouteFilter` with a `MaxPrefixLength` |
 
 Notation has no class for the addresses that the gateway may advertise.
@@ -1417,13 +1420,13 @@ Notation has no class for the addresses that the gateway may advertise.
 
 A local gateway connects an AWS Outpost to your network on premises. AWS creates the gateway itself. Every parameter except `Tags` is fixed.
 
-| Class | Parameters |
-| :--- | :--- |
-| `EC2LocalGatewayRouteTable` | `LocalGatewayId` is required. `Mode` is `"direct-vpc-routing"` or `"coip"` |
-| `EC2LocalGatewayRouteTableVpcAssociation` | `LocalGatewayRouteTableId` and `VpcId` are required |
-| `EC2LocalGatewayVirtualInterfaceGroup` | `LocalGatewayId` is required. `LocalBgpAsn` or `LocalBgpAsnExtended` is the local BGP number |
-| `EC2LocalGatewayVirtualInterface` | `LocalGatewayVirtualInterfaceGroupId`, `OutpostLagId`, `Vlan`, `LocalAddress` and `PeerAddress` are required. `PeerBgpAsn` or `PeerBgpAsnExtended` is the BGP number of the other side |
-| `EC2LocalGatewayRouteTableVirtualInterfaceGroupAssociation` | `LocalGatewayRouteTableId` and `LocalGatewayVirtualInterfaceGroupId` are required |
+| Class                                                       | Parameters                                                                                                                                                                             |
+| :---------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EC2LocalGatewayRouteTable`                                 | `LocalGatewayId` is required. `Mode` is `"direct-vpc-routing"` or `"coip"`                                                                                                             |
+| `EC2LocalGatewayRouteTableVpcAssociation`                   | `LocalGatewayRouteTableId` and `VpcId` are required                                                                                                                                    |
+| `EC2LocalGatewayVirtualInterfaceGroup`                      | `LocalGatewayId` is required. `LocalBgpAsn` or `LocalBgpAsnExtended` is the local BGP number                                                                                           |
+| `EC2LocalGatewayVirtualInterface`                           | `LocalGatewayVirtualInterfaceGroupId`, `OutpostLagId`, `Vlan`, `LocalAddress` and `PeerAddress` are required. `PeerBgpAsn` or `PeerBgpAsnExtended` is the BGP number of the other side |
+| `EC2LocalGatewayRouteTableVirtualInterfaceGroupAssociation` | `LocalGatewayRouteTableId` and `LocalGatewayVirtualInterfaceGroupId` are required                                                                                                      |
 
 Notation has no class for the routes in a local gateway route table. Deploy waits until an interface or an interface group is deleted, but not until a route table or an association is.
 
@@ -1459,11 +1462,11 @@ export const shopToHub = new EC2TransitGatewayVpcAttachment("shop-to-hub", {
 });
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `TransitGatewayId`, `VpcId` | Required and fixed |
-| `SubnetIds` | Required. One subnet in each Availability Zone that uses the transit gateway. Deploy removes others |
-| `Options` | `DnsSupport`, `SecurityGroupReferencingSupport`, `Ipv6Support` and `ApplianceModeSupport`, each `"enable"` or `"disable"`. You can change an option, but not remove it |
+| Parameter                   | Description                                                                                                                                                            |
+| :-------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TransitGatewayId`, `VpcId` | Required and fixed                                                                                                                                                     |
+| `SubnetIds`                 | Required. One subnet in each Availability Zone that uses the transit gateway. Deploy removes others                                                                    |
+| `Options`                   | `DnsSupport`, `SecurityGroupReferencingSupport`, `Ipv6Support` and `ApplianceModeSupport`, each `"enable"` or `"disable"`. You can change an option, but not remove it |
 
 The outputs are `TransitGatewayAttachmentId` and `State`. Add a [route](#route) to the transit gateway in the route tables of the VPC yourself.
 
@@ -1533,31 +1536,31 @@ People can't use the internet route yet, because no rule lets them reach `0.0.0.
 
 These parameters of `EC2ClientVpnEndpoint` are fixed:
 
-| Parameter | Description |
-| :--- | :--- |
-| `AuthenticationOptions` | Required. How people prove who they are. The `Type` is `"certificate-authentication"`, `"directory-service-authentication"` or `"federated-authentication"` |
-| `ClientCidrBlock` | The addresses for the clients, from a `/12` to a `/22`. They can't overlap those of the VPC or of a route |
-| `TransportProtocol` | `"udp"` by default, or `"tcp"` |
-| `EndpointIpAddressType`, `TrafficIpAddressType` | `"ipv4"` by default, `"ipv6"` or `"dual-stack"` |
-| `TransitGatewayConfiguration` | The transit gateway that the endpoint reaches, instead of `VpcId` and `SecurityGroupIds` |
+| Parameter                                       | Description                                                                                                                                                 |
+| :---------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AuthenticationOptions`                         | Required. How people prove who they are. The `Type` is `"certificate-authentication"`, `"directory-service-authentication"` or `"federated-authentication"` |
+| `ClientCidrBlock`                               | The addresses for the clients, from a `/12` to a `/22`. They can't overlap those of the VPC or of a route                                                   |
+| `TransportProtocol`                             | `"udp"` by default, or `"tcp"`                                                                                                                              |
+| `EndpointIpAddressType`, `TrafficIpAddressType` | `"ipv4"` by default, `"ipv6"` or `"dual-stack"`                                                                                                             |
+| `TransitGatewayConfiguration`                   | The transit gateway that the endpoint reaches, instead of `VpcId` and `SecurityGroupIds`                                                                    |
 
 These can change in place:
 
-| Parameter | Description |
-| :--- | :--- |
-| `ServerCertificateArn` | Required. The certificate of the endpoint in ACM |
-| `ConnectionLogOptions` | Required. Where the log of connections goes, or `{ Enabled: false }` |
-| `VpcId`, `SecurityGroupIds` | The VPC, and up to five groups for the connections to it. Can't be removed. A new `VpcId` needs `SecurityGroupIds` |
-| `DnsServers` | Up to two addresses. **A change disconnects everyone** |
-| `SplitTunnel` | `true` sends only the traffic for the routes through the VPN. `false` by default |
-| `VpnPort` | `443` by default, or `1194` |
-| `SessionTimeoutHours`, `DisconnectOnSessionTimeout` | `8`, `10`, `12` or `24` hours, and whether people have to connect again after that. `24` and `true` by default |
-| `ClientConnectOptions` | A Lambda function that decides who can connect. Off by default |
-| `DevicePostureOptions` | The trust providers that check the devices. Off by default |
-| `ClientRouteEnforcementOptions` | Whether the clients undo changes to their routes. Off by default |
-| `ClientLoginBannerOptions` | A text that people see after they connect. Off by default |
-| `SelfServicePortal` | `"enabled"` by default, or `"disabled"`. Deploy can't read it, so it doesn't notice a change in AWS |
-| `Description` | Can't be removed |
+| Parameter                                           | Description                                                                                                        |
+| :-------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------- |
+| `ServerCertificateArn`                              | Required. The certificate of the endpoint in ACM                                                                   |
+| `ConnectionLogOptions`                              | Required. Where the log of connections goes, or `{ Enabled: false }`                                               |
+| `VpcId`, `SecurityGroupIds`                         | The VPC, and up to five groups for the connections to it. Can't be removed. A new `VpcId` needs `SecurityGroupIds` |
+| `DnsServers`                                        | Up to two addresses. **A change disconnects everyone**                                                             |
+| `SplitTunnel`                                       | `true` sends only the traffic for the routes through the VPN. `false` by default                                   |
+| `VpnPort`                                           | `443` by default, or `1194`                                                                                        |
+| `SessionTimeoutHours`, `DisconnectOnSessionTimeout` | `8`, `10`, `12` or `24` hours, and whether people have to connect again after that. `24` and `true` by default     |
+| `ClientConnectOptions`                              | A Lambda function that decides who can connect. Off by default                                                     |
+| `DevicePostureOptions`                              | The trust providers that check the devices. Off by default                                                         |
+| `ClientRouteEnforcementOptions`                     | Whether the clients undo changes to their routes. Off by default                                                   |
+| `ClientLoginBannerOptions`                          | A text that people see after they connect. Off by default                                                          |
+| `SelfServicePortal`                                 | `"enabled"` by default, or `"disabled"`. Deploy can't read it, so it doesn't notice a change in AWS                |
+| `Description`                                       | Can't be removed                                                                                                   |
 
 If you remove a parameter that has a default, deploy sets the default. An update only sends the settings that you changed. **AWS doesn't document that the others stay as they are**, so check the endpoint after a change.
 
@@ -1708,23 +1711,23 @@ when { context.staff.user.email.verified == true };`, // ← `staff` is the Poli
 
 `EC2VerifiedAccessInstance` takes these parameters:
 
-| Parameter | Description |
-| :--- | :--- |
-| `AccessLogs` | `S3`, `CloudWatchLogs`, `KinesisDataFirehose`, `LogVersion` and `IncludeTrustContext` |
+| Parameter                      | Description                                                                                                                                                                    |
+| :----------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AccessLogs`                   | `S3`, `CloudWatchLogs`, `KinesisDataFirehose`, `LogVersion` and `IncludeTrustContext`                                                                                          |
 | `CidrEndpointsCustomSubDomain` | The domain for endpoints that lead to a range of addresses. Point it to the name servers in the output `Nameservers`. If you destroy the instance, these name servers are gone |
-| `Description` | A text |
-| `FIPSEnabled` | Fixed. Whether the cryptography follows FIPS |
+| `Description`                  | A text                                                                                                                                                                         |
+| `FIPSEnabled`                  | Fixed. Whether the cryptography follows FIPS                                                                                                                                   |
 
 If you set `AccessLogs`, deploy turns off each destination that it leaves out. If you leave it out, deploy doesn't look at the logs. `IncludeTrustContext: true` adds what the trust providers say about a person, such as their email address, to the logs.
 
 `EC2VerifiedAccessGroup` takes these parameters, which can all change in place:
 
-| Parameter | Description |
-| :--- | :--- |
-| `VerifiedAccessInstanceId` | Required |
-| `PolicyDocument` | The policy in the Cedar language. Deploy keeps it turned on |
-| `SseSpecification` | The KMS key that encrypts the data of the group |
-| `Description` | A text |
+| Parameter                  | Description                                                 |
+| :------------------------- | :---------------------------------------------------------- |
+| `VerifiedAccessInstanceId` | Required                                                    |
+| `PolicyDocument`           | The policy in the Cedar language. Deploy keeps it turned on |
+| `SseSpecification`         | The KMS key that encrypts the data of the group             |
+| `Description`              | A text                                                      |
 
 If you leave out `PolicyDocument`, deploy doesn't look at the policy. **AWS doesn't document who can use the applications of a group without a policy, so set one.** The output is also `VerifiedAccessGroupArn`.
 
@@ -1734,71 +1737,71 @@ You can't remove `Description`, `CidrEndpointsCustomSubDomain`, `AccessLogs`, it
 
 For the classes that aren't in the second table, deploy needs the permissions of `ec2` to create, describe and delete each resource, such as `CreateVpnGateway`, `DescribeVpnGateways` and `DeleteVpnGateway`, and `CreateTags` and `DeleteTags` for tags. These are the exceptions and additions:
 
-| Class | Permissions |
-| :--- | :--- |
-| `EC2KeyPair` | `ImportKeyPair` instead of `CreateKeyPair` |
-| `EC2TransitGatewayPrefixListReference` | `GetTransitGatewayPrefixListReferences` to read, and `ModifyTransitGatewayPrefixListReference` |
-| `EC2TransitGatewayPolicyTableEntry` | `GetTransitGatewayPolicyTableEntries` to read, and `ModifyTransitGatewayPolicyTableEntry` |
-| `EC2InstanceConnectEndpoint` | `ModifyInstanceConnectEndpoint` |
-| `EC2RouteServer` | `ModifyRouteServer` |
-| `EC2VpcBlockPublicAccessExclusion` | `ModifyVpcBlockPublicAccessExclusion` |
-| `EC2FlowLog` | `CreateFlowLogs`, `DescribeFlowLogs`, `DeleteFlowLogs`, and `iam:PassRole` for its roles |
-| `EC2VpcEndpointConnectionNotification` | `ModifyVpcEndpointConnectionNotification`, and `DeleteVpcEndpointConnectionNotifications` to delete |
-| `EC2SecurityGroupVpcAssociation` | `AssociateSecurityGroupVpc`, `DescribeSecurityGroupVpcAssociations`, `DisassociateSecurityGroupVpc` |
-| `EC2RouteServerAssociation` | `AssociateRouteServer`, `GetRouteServerAssociations`, `DisassociateRouteServer` |
-| `EC2RouteServerPropagation` | `EnableRouteServerPropagation`, `GetRouteServerPropagations`, `DisableRouteServerPropagation` |
-| `EC2TransitGatewayRouteTablePropagation` | `EnableTransitGatewayRouteTablePropagation`, `GetTransitGatewayRouteTablePropagations`, `DisableTransitGatewayRouteTablePropagation` |
-| `EC2TransitGatewayMulticastGroupMember` | `RegisterTransitGatewayMulticastGroupMembers`, `SearchTransitGatewayMulticastGroups`, `DeregisterTransitGatewayMulticastGroupMembers` |
-| `EC2IpamPrefixListResolverTarget` | `ModifyIpamPrefixListResolverTarget` |
-| `EC2SnapshotLock` | `LockSnapshot`, `DescribeLockedSnapshots`, `UnlockSnapshot` |
-| `EC2WindowsFastLaunch` | `EnableFastLaunch`, `DescribeFastLaunchImages`, `DisableFastLaunch`, and the permissions to launch the image |
-| `EC2AwsNetworkPerformanceMetricSubscription` | `EnableAwsNetworkPerformanceMetricSubscription`, `DescribeAwsNetworkPerformanceMetricSubscriptions`, `DisableAwsNetworkPerformanceMetricSubscription` |
-| `EC2TransitGateway` | `ModifyTransitGateway` |
-| `EC2DhcpOptionsAssociation` | `AssociateDhcpOptions`, `DescribeVpcs` and `DescribeDhcpOptions` |
-| `EC2TransitGatewayRouteTableAssociation` | `AssociateTransitGatewayRouteTable`, `DescribeTransitGatewayAttachments` and `DisassociateTransitGatewayRouteTable` |
-| `EC2Image` | `DeregisterImage` instead of `DeleteImage`, and `ModifyImageAttribute`. For `DeprecationTime`, `EnableImageDeprecation` and `DisableImageDeprecation`. For `LaunchPermissions`, `DescribeImageAttribute` |
-| `EC2ClientVpnEndpoint` | `ModifyClientVpnEndpoint` |
-| `EC2ClientVpnAuthorizationRule` | `AuthorizeClientVpnIngress`, `DescribeClientVpnAuthorizationRules` and `RevokeClientVpnIngress` |
-| `EC2ClientVpnTargetNetwork` | `AssociateClientVpnTargetNetwork`, `DescribeClientVpnTargetNetworks` and `DisassociateClientVpnTargetNetwork` |
-| `EC2InstanceEventWindow` | `ModifyInstanceEventWindow` |
-| `EC2IpamScope` | `ModifyIpamScope` |
-| `EC2IpamPrefixListResolver` | `ModifyIpamPrefixListResolver` |
-| `EC2Ipam` | `ModifyIpam` |
-| `EC2IpamPool` | `ModifyIpamPool` |
-| `EC2NetworkAclEntry` | `CreateNetworkAclEntry`, `DescribeNetworkAcls`, `ReplaceNetworkAclEntry`, `DeleteNetworkAclEntry` |
-| `EC2VpcCidrBlockAssociation` | `AssociateVpcCidrBlock`, `DescribeVpcs`, `DisassociateVpcCidrBlock` |
-| `EC2NetworkInterface` | `ModifyNetworkInterfaceAttribute`, `AssignPrivateIpAddresses`, `UnassignPrivateIpAddresses`, `AssignIpv6Addresses`, `UnassignIpv6Addresses` |
-| `EC2VolumeAttachment` | `AttachVolume`, `DescribeVolumes`, `DetachVolume` |
-| `EC2ManagedPrefixList` | `GetManagedPrefixListEntries`, `ModifyManagedPrefixList` |
-| `EC2VpcEndpointService` | `CreateVpcEndpointServiceConfiguration`, `DescribeVpcEndpointServiceConfigurations`, `DescribeVpcEndpointServicePermissions`, `ModifyVpcEndpointServiceConfiguration`, `ModifyVpcEndpointServicePermissions`, `ModifyVpcEndpointServicePayerResponsibility`, `DeleteVpcEndpointServiceConfigurations` |
-| `EC2VpnConnection` | `ModifyVpnConnection`, `ModifyVpnConnectionOptions` |
-| `EC2TransitGatewayRoute` | `SearchTransitGatewayRoutes` to read, and `ReplaceTransitGatewayRoute` |
-| `EC2TransitGatewayVpcAttachment` | `ModifyTransitGatewayVpcAttachment` |
-| `EC2NetworkInsightsAnalysis` | `StartNetworkInsightsAnalysis` instead of `Create`, and `DescribeNetworkInsightsAnalyses` |
-| `EC2NetworkInsightsAccessScopeAnalysis` | `StartNetworkInsightsAccessScopeAnalysis` instead of `Create`, and `DescribeNetworkInsightsAccessScopeAnalyses` |
-| `EC2VerifiedAccessTrustProvider` | `ModifyVerifiedAccessTrustProvider` |
-| `EC2VerifiedAccessInstance` | `ModifyVerifiedAccessInstance`. For `AccessLogs`, `DescribeVerifiedAccessInstanceLoggingConfigurations` and `ModifyVerifiedAccessInstanceLoggingConfiguration` |
-| `EC2VerifiedAccessGroup` | `ModifyVerifiedAccessGroup`, `GetVerifiedAccessGroupPolicy` and `ModifyVerifiedAccessGroupPolicy` |
+| Class                                        | Permissions                                                                                                                                                                                                                                                                                           |
+| :------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EC2KeyPair`                                 | `ImportKeyPair` instead of `CreateKeyPair`                                                                                                                                                                                                                                                            |
+| `EC2TransitGatewayPrefixListReference`       | `GetTransitGatewayPrefixListReferences` to read, and `ModifyTransitGatewayPrefixListReference`                                                                                                                                                                                                        |
+| `EC2TransitGatewayPolicyTableEntry`          | `GetTransitGatewayPolicyTableEntries` to read, and `ModifyTransitGatewayPolicyTableEntry`                                                                                                                                                                                                             |
+| `EC2InstanceConnectEndpoint`                 | `ModifyInstanceConnectEndpoint`                                                                                                                                                                                                                                                                       |
+| `EC2RouteServer`                             | `ModifyRouteServer`                                                                                                                                                                                                                                                                                   |
+| `EC2VpcBlockPublicAccessExclusion`           | `ModifyVpcBlockPublicAccessExclusion`                                                                                                                                                                                                                                                                 |
+| `EC2FlowLog`                                 | `CreateFlowLogs`, `DescribeFlowLogs`, `DeleteFlowLogs`, and `iam:PassRole` for its roles                                                                                                                                                                                                              |
+| `EC2VpcEndpointConnectionNotification`       | `ModifyVpcEndpointConnectionNotification`, and `DeleteVpcEndpointConnectionNotifications` to delete                                                                                                                                                                                                   |
+| `EC2SecurityGroupVpcAssociation`             | `AssociateSecurityGroupVpc`, `DescribeSecurityGroupVpcAssociations`, `DisassociateSecurityGroupVpc`                                                                                                                                                                                                   |
+| `EC2RouteServerAssociation`                  | `AssociateRouteServer`, `GetRouteServerAssociations`, `DisassociateRouteServer`                                                                                                                                                                                                                       |
+| `EC2RouteServerPropagation`                  | `EnableRouteServerPropagation`, `GetRouteServerPropagations`, `DisableRouteServerPropagation`                                                                                                                                                                                                         |
+| `EC2TransitGatewayRouteTablePropagation`     | `EnableTransitGatewayRouteTablePropagation`, `GetTransitGatewayRouteTablePropagations`, `DisableTransitGatewayRouteTablePropagation`                                                                                                                                                                  |
+| `EC2TransitGatewayMulticastGroupMember`      | `RegisterTransitGatewayMulticastGroupMembers`, `SearchTransitGatewayMulticastGroups`, `DeregisterTransitGatewayMulticastGroupMembers`                                                                                                                                                                 |
+| `EC2IpamPrefixListResolverTarget`            | `ModifyIpamPrefixListResolverTarget`                                                                                                                                                                                                                                                                  |
+| `EC2SnapshotLock`                            | `LockSnapshot`, `DescribeLockedSnapshots`, `UnlockSnapshot`                                                                                                                                                                                                                                           |
+| `EC2WindowsFastLaunch`                       | `EnableFastLaunch`, `DescribeFastLaunchImages`, `DisableFastLaunch`, and the permissions to launch the image                                                                                                                                                                                          |
+| `EC2AwsNetworkPerformanceMetricSubscription` | `EnableAwsNetworkPerformanceMetricSubscription`, `DescribeAwsNetworkPerformanceMetricSubscriptions`, `DisableAwsNetworkPerformanceMetricSubscription`                                                                                                                                                 |
+| `EC2TransitGateway`                          | `ModifyTransitGateway`                                                                                                                                                                                                                                                                                |
+| `EC2DhcpOptionsAssociation`                  | `AssociateDhcpOptions`, `DescribeVpcs` and `DescribeDhcpOptions`                                                                                                                                                                                                                                      |
+| `EC2TransitGatewayRouteTableAssociation`     | `AssociateTransitGatewayRouteTable`, `DescribeTransitGatewayAttachments` and `DisassociateTransitGatewayRouteTable`                                                                                                                                                                                   |
+| `EC2Image`                                   | `DeregisterImage` instead of `DeleteImage`, and `ModifyImageAttribute`. For `DeprecationTime`, `EnableImageDeprecation` and `DisableImageDeprecation`. For `LaunchPermissions`, `DescribeImageAttribute`                                                                                              |
+| `EC2ClientVpnEndpoint`                       | `ModifyClientVpnEndpoint`                                                                                                                                                                                                                                                                             |
+| `EC2ClientVpnAuthorizationRule`              | `AuthorizeClientVpnIngress`, `DescribeClientVpnAuthorizationRules` and `RevokeClientVpnIngress`                                                                                                                                                                                                       |
+| `EC2ClientVpnTargetNetwork`                  | `AssociateClientVpnTargetNetwork`, `DescribeClientVpnTargetNetworks` and `DisassociateClientVpnTargetNetwork`                                                                                                                                                                                         |
+| `EC2InstanceEventWindow`                     | `ModifyInstanceEventWindow`                                                                                                                                                                                                                                                                           |
+| `EC2IpamScope`                               | `ModifyIpamScope`                                                                                                                                                                                                                                                                                     |
+| `EC2IpamPrefixListResolver`                  | `ModifyIpamPrefixListResolver`                                                                                                                                                                                                                                                                        |
+| `EC2Ipam`                                    | `ModifyIpam`                                                                                                                                                                                                                                                                                          |
+| `EC2IpamPool`                                | `ModifyIpamPool`                                                                                                                                                                                                                                                                                      |
+| `EC2NetworkAclEntry`                         | `CreateNetworkAclEntry`, `DescribeNetworkAcls`, `ReplaceNetworkAclEntry`, `DeleteNetworkAclEntry`                                                                                                                                                                                                     |
+| `EC2VpcCidrBlockAssociation`                 | `AssociateVpcCidrBlock`, `DescribeVpcs`, `DisassociateVpcCidrBlock`                                                                                                                                                                                                                                   |
+| `EC2NetworkInterface`                        | `ModifyNetworkInterfaceAttribute`, `AssignPrivateIpAddresses`, `UnassignPrivateIpAddresses`, `AssignIpv6Addresses`, `UnassignIpv6Addresses`                                                                                                                                                           |
+| `EC2VolumeAttachment`                        | `AttachVolume`, `DescribeVolumes`, `DetachVolume`                                                                                                                                                                                                                                                     |
+| `EC2ManagedPrefixList`                       | `GetManagedPrefixListEntries`, `ModifyManagedPrefixList`                                                                                                                                                                                                                                              |
+| `EC2VpcEndpointService`                      | `CreateVpcEndpointServiceConfiguration`, `DescribeVpcEndpointServiceConfigurations`, `DescribeVpcEndpointServicePermissions`, `ModifyVpcEndpointServiceConfiguration`, `ModifyVpcEndpointServicePermissions`, `ModifyVpcEndpointServicePayerResponsibility`, `DeleteVpcEndpointServiceConfigurations` |
+| `EC2VpnConnection`                           | `ModifyVpnConnection`, `ModifyVpnConnectionOptions`                                                                                                                                                                                                                                                   |
+| `EC2TransitGatewayRoute`                     | `SearchTransitGatewayRoutes` to read, and `ReplaceTransitGatewayRoute`                                                                                                                                                                                                                                |
+| `EC2TransitGatewayVpcAttachment`             | `ModifyTransitGatewayVpcAttachment`                                                                                                                                                                                                                                                                   |
+| `EC2NetworkInsightsAnalysis`                 | `StartNetworkInsightsAnalysis` instead of `Create`, and `DescribeNetworkInsightsAnalyses`                                                                                                                                                                                                             |
+| `EC2NetworkInsightsAccessScopeAnalysis`      | `StartNetworkInsightsAccessScopeAnalysis` instead of `Create`, and `DescribeNetworkInsightsAccessScopeAnalyses`                                                                                                                                                                                       |
+| `EC2VerifiedAccessTrustProvider`             | `ModifyVerifiedAccessTrustProvider`                                                                                                                                                                                                                                                                   |
+| `EC2VerifiedAccessInstance`                  | `ModifyVerifiedAccessInstance`. For `AccessLogs`, `DescribeVerifiedAccessInstanceLoggingConfigurations` and `ModifyVerifiedAccessInstanceLoggingConfiguration`                                                                                                                                        |
+| `EC2VerifiedAccessGroup`                     | `ModifyVerifiedAccessGroup`, `GetVerifiedAccessGroupPolicy` and `ModifyVerifiedAccessGroupPolicy`                                                                                                                                                                                                     |
 
 These classes need exactly the permissions in this table, and `CreateTags` and `DeleteTags` for tags:
 
-| Class | Permissions |
-| :--- | :--- |
-| `EC2TrafficMirrorTarget` | `CreateTrafficMirrorTarget`, `DescribeTrafficMirrorTargets`, `DeleteTrafficMirrorTarget` |
-| `EC2TrafficMirrorFilterRule` | `CreateTrafficMirrorFilterRule`, `DescribeTrafficMirrorFilterRules`, `ModifyTrafficMirrorFilterRule`, `DeleteTrafficMirrorFilterRule` |
-| `EC2TrafficMirrorSession` | `CreateTrafficMirrorSession`, `DescribeTrafficMirrorSessions`, `ModifyTrafficMirrorSession`, `DeleteTrafficMirrorSession` |
-| `EC2NetworkInterfacePermission` | `CreateNetworkInterfacePermission`, `DescribeNetworkInterfacePermissions`, `DeleteNetworkInterfacePermission` |
-| `EC2CapacityReservationFleet` | `CreateCapacityReservationFleet`, `DescribeCapacityReservationFleets`, `ModifyCapacityReservationFleet`, `CancelCapacityReservationFleets` |
-| `EC2MetricCategory` | `CreateMetricCategory`, `DescribeMetricCategories`, `ModifyMetricCategory`, `DeleteMetricCategory` |
-| `EC2SecondaryNetwork` | `CreateSecondaryNetwork`, `DescribeSecondaryNetworks`, `DeleteSecondaryNetwork` |
-| `EC2SecondarySubnet` | `CreateSecondarySubnet`, `DescribeSecondarySubnets`, `DeleteSecondarySubnet` |
-| `EC2VirtualEdgeNetworkGateway` | `CreateVirtualEdgeNetworkGateway`, `DescribeVirtualEdgeNetworkGateways`, `DeleteVirtualEdgeNetworkGateway` |
-| `EC2VirtualEdgeNetworkGatewayRouteTable` | `CreateVirtualEdgeNetworkGatewayRouteTable`, `DescribeVirtualEdgeNetworkGatewayRouteTables`, `DeleteVirtualEdgeNetworkGatewayRouteTable` |
-| `EC2VirtualEdgeNetworkGatewayRouteTableAssociation` | `CreateVirtualEdgeNetworkGatewayRouteTableAssociation`, `DescribeVirtualEdgeNetworkGatewayRouteTableAssociations`, `DeleteVirtualEdgeNetworkGatewayRouteTableAssociation` |
-| `EC2LocalGatewayRouteTable` | `CreateLocalGatewayRouteTable`, `DescribeLocalGatewayRouteTables`, `DeleteLocalGatewayRouteTable` |
-| `EC2LocalGatewayRouteTableVpcAssociation` | `CreateLocalGatewayRouteTableVpcAssociation`, `DescribeLocalGatewayRouteTableVpcAssociations`, `DeleteLocalGatewayRouteTableVpcAssociation` |
-| `EC2LocalGatewayVirtualInterfaceGroup` | `CreateLocalGatewayVirtualInterfaceGroup`, `DescribeLocalGatewayVirtualInterfaceGroups`, `DeleteLocalGatewayVirtualInterfaceGroup` |
-| `EC2LocalGatewayVirtualInterface` | `CreateLocalGatewayVirtualInterface`, `DescribeLocalGatewayVirtualInterfaces`, `DeleteLocalGatewayVirtualInterface` |
+| Class                                                       | Permissions                                                                                                                                                                                       |
+| :---------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `EC2TrafficMirrorTarget`                                    | `CreateTrafficMirrorTarget`, `DescribeTrafficMirrorTargets`, `DeleteTrafficMirrorTarget`                                                                                                          |
+| `EC2TrafficMirrorFilterRule`                                | `CreateTrafficMirrorFilterRule`, `DescribeTrafficMirrorFilterRules`, `ModifyTrafficMirrorFilterRule`, `DeleteTrafficMirrorFilterRule`                                                             |
+| `EC2TrafficMirrorSession`                                   | `CreateTrafficMirrorSession`, `DescribeTrafficMirrorSessions`, `ModifyTrafficMirrorSession`, `DeleteTrafficMirrorSession`                                                                         |
+| `EC2NetworkInterfacePermission`                             | `CreateNetworkInterfacePermission`, `DescribeNetworkInterfacePermissions`, `DeleteNetworkInterfacePermission`                                                                                     |
+| `EC2CapacityReservationFleet`                               | `CreateCapacityReservationFleet`, `DescribeCapacityReservationFleets`, `ModifyCapacityReservationFleet`, `CancelCapacityReservationFleets`                                                        |
+| `EC2MetricCategory`                                         | `CreateMetricCategory`, `DescribeMetricCategories`, `ModifyMetricCategory`, `DeleteMetricCategory`                                                                                                |
+| `EC2SecondaryNetwork`                                       | `CreateSecondaryNetwork`, `DescribeSecondaryNetworks`, `DeleteSecondaryNetwork`                                                                                                                   |
+| `EC2SecondarySubnet`                                        | `CreateSecondarySubnet`, `DescribeSecondarySubnets`, `DeleteSecondarySubnet`                                                                                                                      |
+| `EC2VirtualEdgeNetworkGateway`                              | `CreateVirtualEdgeNetworkGateway`, `DescribeVirtualEdgeNetworkGateways`, `DeleteVirtualEdgeNetworkGateway`                                                                                        |
+| `EC2VirtualEdgeNetworkGatewayRouteTable`                    | `CreateVirtualEdgeNetworkGatewayRouteTable`, `DescribeVirtualEdgeNetworkGatewayRouteTables`, `DeleteVirtualEdgeNetworkGatewayRouteTable`                                                          |
+| `EC2VirtualEdgeNetworkGatewayRouteTableAssociation`         | `CreateVirtualEdgeNetworkGatewayRouteTableAssociation`, `DescribeVirtualEdgeNetworkGatewayRouteTableAssociations`, `DeleteVirtualEdgeNetworkGatewayRouteTableAssociation`                         |
+| `EC2LocalGatewayRouteTable`                                 | `CreateLocalGatewayRouteTable`, `DescribeLocalGatewayRouteTables`, `DeleteLocalGatewayRouteTable`                                                                                                 |
+| `EC2LocalGatewayRouteTableVpcAssociation`                   | `CreateLocalGatewayRouteTableVpcAssociation`, `DescribeLocalGatewayRouteTableVpcAssociations`, `DeleteLocalGatewayRouteTableVpcAssociation`                                                       |
+| `EC2LocalGatewayVirtualInterfaceGroup`                      | `CreateLocalGatewayVirtualInterfaceGroup`, `DescribeLocalGatewayVirtualInterfaceGroups`, `DeleteLocalGatewayVirtualInterfaceGroup`                                                                |
+| `EC2LocalGatewayVirtualInterface`                           | `CreateLocalGatewayVirtualInterface`, `DescribeLocalGatewayVirtualInterfaces`, `DeleteLocalGatewayVirtualInterface`                                                                               |
 | `EC2LocalGatewayRouteTableVirtualInterfaceGroupAssociation` | `CreateLocalGatewayRouteTableVirtualInterfaceGroupAssociation`, `DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociations`, `DeleteLocalGatewayRouteTableVirtualInterfaceGroupAssociation` |
 
 AWS's list of permissions doesn't have those of `EC2MetricCategory` and the three virtual edge classes yet. They probably have the names of the calls, as shown here.

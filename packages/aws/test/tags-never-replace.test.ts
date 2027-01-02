@@ -17,7 +17,7 @@ const providers = ["1password", "aws", "cloudflare", "infisical", "std"];
 /** Params with such a name that aren't the tags of a resource. */
 const notTags = ["PropagateTags"];
 const isTags = (name: string) =>
-  /(tags|taglist|tagset|tagspecifications)$/i.test(name) &&
+  /(tags|tags?list|tagset|tagspecifications)$/i.test(name) &&
   !notTags.includes(name);
 
 const classes: ResourceClass<any>[] = [];

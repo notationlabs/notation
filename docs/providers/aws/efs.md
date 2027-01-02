@@ -2,15 +2,15 @@
 
 Amazon EFS stores files that many servers, containers and Lambda functions can use at the same time over NFS. Notation manages the file system, the ways to reach it, its access rules, storage and backups, and its copy in another place.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`EFSFileSystem`](#file-system) | The file system with its throughput and tags | |
-| [`EFSAccessPoint`](#access-point) | An entry to a directory, with a fixed user | |
-| [`EFSMountTarget`](#mount-target) | The network address of the file system in a subnet | **Untested** |
-| [`EFSReplicationConfiguration`](#replication) | A continuous copy to another file system | **Untested** |
-| [`EFSFileSystemPolicy`](#file-system-policy) | Who can use the file system | **Untested** |
-| [`EFSLifecycleConfiguration`](#lifecycle) | When files move to cheaper storage | **Untested** |
-| [`EFSBackupPolicy`](#automatic-backups) | Automatic backups of a file system that exists | **Untested** |
+| Class                                         | Manages                                            | Status       |
+| :-------------------------------------------- | :------------------------------------------------- | :----------- |
+| [`EFSFileSystem`](#file-system)               | The file system with its throughput and tags       |              |
+| [`EFSAccessPoint`](#access-point)             | An entry to a directory, with a fixed user         |              |
+| [`EFSMountTarget`](#mount-target)             | The network address of the file system in a subnet | **Untested** |
+| [`EFSReplicationConfiguration`](#replication) | A continuous copy to another file system           | **Untested** |
+| [`EFSFileSystemPolicy`](#file-system-policy)  | Who can use the file system                        | **Untested** |
+| [`EFSLifecycleConfiguration`](#lifecycle)     | When files move to cheaper storage                 | **Untested** |
+| [`EFSBackupPolicy`](#automatic-backups)       | Automatic backups of a file system that exists     | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -40,17 +40,17 @@ export const files = new EFSFileSystem("files", {
 });
 ```
 
-| Parameter | Description |
-| :--- | :--- |
-| `CreationToken` | Required. A text of your choice. EFS refuses a second file system with the same token, so deploy can't create one twice |
-| `Encrypted` | Whether EFS encrypts the files at rest |
-| `KmsKeyId` | The KMS key for `Encrypted: true`. Without it, EFS uses its own key |
-| `PerformanceMode` | `"generalPurpose"` or `"maxIO"`. Defaults to `"generalPurpose"` |
-| `AvailabilityZoneName` | Keeps the files in this Availability Zone only (One Zone). Without it, the file system is Regional |
-| `Backup` | Whether AWS Backup makes automatic backups. AWS turns them on for One Zone and off for Regional file systems |
-| `ThroughputMode` | `"bursting"`, `"provisioned"` or `"elastic"`. Defaults to `"bursting"` |
-| `ProvisionedThroughputInMibps` | Required with `"provisioned"`. At least 1 |
-| `Tags` | The tags as an object. Deploy removes a tag that isn't in your code |
+| Parameter                      | Description                                                                                                             |
+| :----------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
+| `CreationToken`                | Required. A text of your choice. EFS refuses a second file system with the same token, so deploy can't create one twice |
+| `Encrypted`                    | Whether EFS encrypts the files at rest                                                                                  |
+| `KmsKeyId`                     | The KMS key for `Encrypted: true`. Without it, EFS uses its own key                                                     |
+| `PerformanceMode`              | `"generalPurpose"` or `"maxIO"`. Defaults to `"generalPurpose"`                                                         |
+| `AvailabilityZoneName`         | Keeps the files in this Availability Zone only (One Zone). Without it, the file system is Regional                      |
+| `Backup`                       | Whether AWS Backup makes automatic backups. AWS turns them on for One Zone and off for Regional file systems            |
+| `ThroughputMode`               | `"bursting"`, `"provisioned"` or `"elastic"`. Defaults to `"bursting"`                                                  |
+| `ProvisionedThroughputInMibps` | Required with `"provisioned"`. At least 1                                                                               |
+| `Tags`                         | The tags as an object. Deploy removes a tag that isn't in your code                                                     |
 
 The outputs are `FileSystemId` and `FileSystemArn`.
 
@@ -89,7 +89,7 @@ EFS creates `/uploads` when the first client connects. Without `CreationInfo`, c
 
 `ClientToken` and `FileSystemId` are required. The outputs are `AccessPointId` and `AccessPointArn`.
 
-Only `Tags` can change. For other changes, deploy deletes the access point and creates another with a new ID. The files stay, but new clients can't connect until the new access point exists.
+Only `Tags` can change. Deploy refuses other changes, because clients use the ID of the access point. To replace it anyway, pass both `--replace` and `--override-loss-protection` with its ID in Notation. Deploy then deletes the access point and creates another with a new ID. The files stay, but new clients can't connect until the new access point exists.
 
 ## Mount target
 
@@ -132,12 +132,12 @@ export const copy = new EFSReplicationConfiguration("files:copy", {
 
 A replication has one destination:
 
-| To copy to | Set |
-| :--- | :--- |
-| A new Regional file system | `Region`, and optionally `KmsKeyId` |
-| A new One Zone file system | `AvailabilityZoneName`, and optionally `KmsKeyId` |
-| A file system that exists | `FileSystemId`, after you turn off its replication overwrite protection in AWS |
-| Another account | The ARN in `FileSystemId`, and a role for EFS in `RoleArn` |
+| To copy to                 | Set                                                                            |
+| :------------------------- | :----------------------------------------------------------------------------- |
+| A new Regional file system | `Region`, and optionally `KmsKeyId`                                            |
+| A new One Zone file system | `AvailabilityZoneName`, and optionally `KmsKeyId`                              |
+| A file system that exists  | `FileSystemId`, after you turn off its replication overwrite protection in AWS |
+| Another account            | The ARN in `FileSystemId`, and a role for EFS in `RoleArn`                     |
 
 The destination is read-only while the replication exists. **Everything in a destination that you choose by `FileSystemId` is overwritten.**
 
@@ -236,13 +236,13 @@ Deploy never takes over an EFS resource that exists. If a deploy stops while it 
 
 The identity that deploys needs these actions. All names without a prefix are of `elasticfilesystem`:
 
-| Used for | Actions |
-| :--- | :--- |
-| `EFSFileSystem` | `CreateFileSystem`, `DescribeFileSystems`, `UpdateFileSystem`, `DeleteFileSystem` |
-| `EFSAccessPoint` | `CreateAccessPoint`, `DescribeAccessPoints`, `DeleteAccessPoint` |
-| `Tags` of these two | `TagResource`, `UntagResource` |
-| `EFSMountTarget` | `CreateMountTarget`, `DescribeMountTargets`, `ModifyMountTargetSecurityGroups`, `DeleteMountTarget`, and of `ec2`: `DescribeSubnets`, `DescribeNetworkInterfaces`, `CreateNetworkInterface`, `ModifyNetworkInterfaceAttribute`, `DeleteNetworkInterface` |
-| `EFSReplicationConfiguration` | `CreateReplicationConfiguration`, `DescribeReplicationConfigurations`, `DeleteReplicationConfiguration`, and `iam:PassRole` for a `RoleArn` |
-| `EFSFileSystemPolicy` | `PutFileSystemPolicy`, `DescribeFileSystemPolicy`, `DeleteFileSystemPolicy` |
-| `EFSLifecycleConfiguration` | `PutLifecycleConfiguration`, `DescribeLifecycleConfiguration` |
-| `EFSBackupPolicy` | `PutBackupPolicy`, `DescribeBackupPolicy` |
+| Used for                      | Actions                                                                                                                                                                                                                                                  |
+| :---------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EFSFileSystem`               | `CreateFileSystem`, `DescribeFileSystems`, `UpdateFileSystem`, `DeleteFileSystem`                                                                                                                                                                        |
+| `EFSAccessPoint`              | `CreateAccessPoint`, `DescribeAccessPoints`, `DeleteAccessPoint`                                                                                                                                                                                         |
+| `Tags` of these two           | `TagResource`, `UntagResource`                                                                                                                                                                                                                           |
+| `EFSMountTarget`              | `CreateMountTarget`, `DescribeMountTargets`, `ModifyMountTargetSecurityGroups`, `DeleteMountTarget`, and of `ec2`: `DescribeSubnets`, `DescribeNetworkInterfaces`, `CreateNetworkInterface`, `ModifyNetworkInterfaceAttribute`, `DeleteNetworkInterface` |
+| `EFSReplicationConfiguration` | `CreateReplicationConfiguration`, `DescribeReplicationConfigurations`, `DeleteReplicationConfiguration`, and `iam:PassRole` for a `RoleArn`                                                                                                              |
+| `EFSFileSystemPolicy`         | `PutFileSystemPolicy`, `DescribeFileSystemPolicy`, `DeleteFileSystemPolicy`                                                                                                                                                                              |
+| `EFSLifecycleConfiguration`   | `PutLifecycleConfiguration`, `DescribeLifecycleConfiguration`                                                                                                                                                                                            |
+| `EFSBackupPolicy`             | `PutBackupPolicy`, `DescribeBackupPolicy`                                                                                                                                                                                                                |

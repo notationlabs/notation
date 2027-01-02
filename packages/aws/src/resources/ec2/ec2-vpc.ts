@@ -51,7 +51,7 @@ const ec2Vpc = resource<EC2VpcSchema>({
   type: "aws/ec2/EC2Vpc",
   provider: "@notation/aws/resources/ec2",
   // EC2 refuses to delete a VPC that still contains anything.
-  deletes: "network that other resources run in",
+  deletes: "network that other resources use",
   readLagsCreate: true,
 });
 

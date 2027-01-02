@@ -61,7 +61,7 @@ const ec2Subnet = resource<EC2SubnetSchema>({
   type: "aws/ec2/EC2Subnet",
   provider: "@notation/aws/resources/ec2",
   // EC2 refuses to delete a subnet that is in use.
-  deletes: "subnet that other resources run in",
+  deletes: "subnet that other resources use",
   blocksDeleteOf: [EC2Vpc.type],
   readLagsCreate: true,
 });
