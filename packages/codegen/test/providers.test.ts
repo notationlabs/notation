@@ -210,13 +210,19 @@ describe("a provider without a layout of its own", () => {
     delete source.fields.find(({ name }) => name === "title")!.requiredBy;
     const read = source.calls.find(({ name }) => name === calls.read)!;
     Object.assign(read.returns[1]!, { nullWhen: "the title isn't set" });
-    const { code } = generate(source, {
+    const decisions = {
       blueprint: source.id,
-      deletes: false,
+      deletes: false as const,
       fields: { title: { clear: "" } },
-    });
+    };
+    const { code } = generate(source, structuredClone(decisions));
     expect(code).toContain("default: null");
     expect(code).toContain("title: params.Title ?? undefined");
+    // This text only says that the API model has the type.
+    Object.assign(read.returns[1]!, {
+      nullWhen: "the value isn't set, which the API model allows",
+    });
+    expect(generate(source, decisions).code).not.toContain("default: null");
   });
 
   it("reads a resource from the connection of its parent", () => {
@@ -269,6 +275,70 @@ describe("a provider without a layout of its own", () => {
     expect(() =>
       generate(numbered, { blueprint: numbered.id, deletes: false }),
     ).toThrow("Cannot tell how to read every page");
+  });
+
+  it.each<[string, object[], object[]]>([
+    ["page[number]", [{ path: "page[number]" }], []],
+    ["until", [{ path: "until" }], [{ path: "pagination.hasNext" }]],
+    ["per_page", [{ path: "per_page" }], []],
+    ["a token header", [], [{ path: "X-Next-Token", in: "header" }]],
+    ["a total", [], [{ path: "meta.total" }]],
+  ])("refuses a list whose pages it can't follow: %s", (_, sends, returns) => {
+    const source = withCall(milestone, calls.read, {
+      sends: [...repo, ...sends],
+      returns: [
+        ...["number", "title"].map((name) => ({
+          path: `items[].${name}`,
+          field: name,
+        })),
+        ...returns,
+      ],
+    } as Partial<Call>);
+    expect(() =>
+      generate(source, { blueprint: source.id, deletes: false }),
+    ).toThrow("Cannot tell how to read every page");
+  });
+
+  it("uses the page info of the resource's own connection", () => {
+    const read = volume.calls.find(({ name }) => name === "Query.project")!;
+    const other = { path: "services.pageInfo.hasNextPage" } as never;
+    const both = withCall(volume, read.name, {
+      returns: [other, ...read.returns],
+    });
+    expect(generate(both, volumeDecisions).code).toContain(
+      "more: page.volumes?.pageInfo?.hasNextPage",
+    );
+    const without = withCall(volume, read.name, {
+      returns: [other, ...read.returns.filter((entry) => "field" in entry)],
+    });
+    expect(() => generate(without, volumeDecisions)).toThrow(
+      "Cannot tell how to read every page",
+    );
+  });
+
+  it("ignores the deletion time of another object", () => {
+    const read = volume.calls.find(({ name }) => name === "Query.project")!;
+    const source = withCall(volume, read.name, {
+      returns: read.returns.map((entry) =>
+        entry.path.endsWith("deletedAt")
+          ? {
+              path: "volumes.edges[].node.backup.deletedAt",
+              field: "backup.deletedAt",
+            }
+          : entry,
+      ) as never,
+    });
+    source.fields = source.fields.map((item) =>
+      item.name === "deletedAt"
+        ? ({
+            ...field("backup", "output", "object"),
+            fields: [field("deletedAt", "output", "string")],
+          } as never)
+        : item,
+    );
+    expect(generate(source, volumeDecisions).code).not.toContain(
+      "deletedAt !=",
+    );
   });
 
   it("makes several update calls", () => {

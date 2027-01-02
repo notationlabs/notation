@@ -678,7 +678,7 @@ export function generate(
   if (shared) {
     spec.deletedWhenSet ??= shape.members.find(
       (entry) =>
-        /^deleted_?at$/i.test(entry.path.split(".").at(-1)!) &&
+        /^deleted_?at$/i.test(entry.field) &&
         index.get(entry.field).role === "output",
     )?.field;
   }
@@ -1562,7 +1562,10 @@ function applyFieldChoices(
         !field.readWhenNeverSet &&
         read.call.returns.some(
           (entry) =>
-            isMapped(entry) && entry.field === path && "nullWhen" in entry,
+            isMapped(entry) &&
+            entry.field === path &&
+            "nullWhen" in entry &&
+            saysUnset(String(entry.nullWhen)),
         )
       ) {
         spec.fields[path] = { ...spec.fields[path], default: null };
@@ -2898,37 +2901,51 @@ function listProblem(
   const unmatched = names.find((key) => !returned(key));
   if (unmatched) return `The entries of the read lack ${unmatched}`;
   // A missing page would make deploy create the resource again.
-  return listPage(call) === null
+  return listPage(index.blueprint, call, shape.list!) === null
     ? `Cannot tell how to read every page of ${call.name}`
     : undefined;
 }
 
+const SENT_PAGING =
+  /(^|[.[])(page|offset|cursor|after|before|first|last|limit|since|until|skip|start|size|number|marker|(next|page)[-_]?token|per[-_]?page|page[-_]?(size|number)|starting[-_]?after)\]?$/i;
+const RETURNED_PAGING =
+  /(pageInfo|pagination|has[-_]?(more|next)|cursor|total|links?$|links\.|(^|[.\-_])next|token$|count$)/i;
+
 /**
- * Returns how to read every page of a list, or null if the blueprint doesn't
- * say. A GraphQL connection returns its cursor in `pageInfo`.
+ * Returns how to read every page of the list at `list`, undefined if the call
+ * returns it at once, or null if the blueprint doesn't say. A GraphQL
+ * connection returns its cursor in the `pageInfo` next to its entries.
  */
 function listPage(
+  { provider }: Blueprint,
   call: Call,
+  list: string,
 ): { sent?: string; returned?: string; more?: string } | undefined | null {
-  const more = call.returns.find((entry) =>
-    /(^|\.)pageInfo\.hasNextPage$/.test(entry.path),
-  )?.path;
-  if (more) {
-    const cursor = more.replace(/hasNextPage$/, "endCursor");
+  if (provider === "AWS") return pageOf(call);
+  const connection = /^(.*\.)?(edges|nodes)$/.exec(list);
+  if (connection) {
+    const info = `${connection[1] ?? ""}pageInfo`;
+    const has = (path: string) =>
+      call.returns.some((entry) => entry.path === path);
+    const more = `${info}.hasNextPage`;
+    if (!has(more)) return null;
     const sent = call.pageParameter;
-    return sent && call.returns.some((entry) => entry.path === cursor)
-      ? { sent, returned: cursor, more }
-      : { more };
+    const returned = `${info}.endCursor`;
+    return sent && has(returned) ? { sent, returned, more } : { more };
   }
   const page = pageOf(call);
-  const takesPage = call.sends.some((entry) =>
-    /^(page|offset|cursor|after|page_?token|starting_?after)$/i.test(
-      entry.path,
-    ),
-  );
-  return page === undefined && takesPage && !call.name.match(/^[A-Z][a-z]/)
-    ? null
-    : page;
+  if (page) return page;
+  // One page taken for the whole list would hide the other resources.
+  const paged =
+    page === null ||
+    call.pageParameter !== undefined ||
+    call.sends.some(
+      (entry) => !isMapped(entry) && SENT_PAGING.test(entry.path),
+    ) ||
+    call.returns.some(
+      (entry) => !isMapped(entry) && RETURNED_PAGING.test(entry.path),
+    );
+  return paged ? null : undefined;
 }
 
 type ResourceInput = {
@@ -4107,6 +4124,15 @@ function memberOf(path: string): string {
   return path && `.${path.replace(/\./g, "?.")}`;
 }
 
+// A draft sets `nullWhen` wherever the API model allows null, which doesn't say
+// what null means.
+function saysUnset(nullWhen: string): boolean {
+  return (
+    /\bunset\b|(\b(not|never)|n't) (been )?set\b/i.test(nullWhen) &&
+    !/API model allows/i.test(nullWhen)
+  );
+}
+
 /**
  * Returns the default to use when the provider reads an unset param as null.
  * Otherwise, every plan would show a change from null to the default.
@@ -4397,7 +4423,7 @@ function operationBodies(
     : client.outputType(read.call);
   const readOutput = `      let output: ${outputType} | undefined;\n${tryCall(
     inList
-      ? `output = await ${findInList(client, read.call, readRequest, shape, keys)};`
+      ? `output = await ${findInList(context.blueprint, client, read.call, readRequest, shape, keys)};`
       : `output = await ${call(read, readRequest)};`,
     handler(read, [
       `if (known?.kind !== "not found") {`,
@@ -4606,13 +4632,14 @@ ${checkState(wait)}        }`
 
 /** Returns the expression that finds the resource in the pages of a list. */
 function findInList(
+  blueprint: Blueprint,
   client: ClientWriter,
   call: Call,
   request: string,
   { list, members, deleted }: ReadShape,
   keys: Param[],
 ): string {
-  const page = listPage(call);
+  const page = listPage(blueprint, call, list!);
   const inPage = (path: string) => `page.${path.replace(/\./g, "?.")}`;
   const next =
     page?.returned &&

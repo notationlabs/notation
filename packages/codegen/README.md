@@ -69,10 +69,10 @@ Before you release the package, do these by hand:
 The generator reads these facts from the blueprints of such a provider:
 
 - The client returns the JSON answer as it is. If a call maps a response header, the answer is at `body`.
-- A resource can be read from a list, such as `$[]`, `volumes` or `edges[].node`. The generated code reads every page, and fails if the list has more entries than the call can return. The generator refuses a list that takes a field outside the key, because it could hide the resource.
-- An output named `deletedAt` or `deleted_at` counts as `deletedWhenSet`.
+- A resource can be read from a list, such as `$[]`, `volumes` or `edges[].node`. The generated code reads every page, and fails if the list has more entries than the call can return. The generator refuses a list that could hide the resource: one with pages that it can't follow, or one that takes a field outside the key.
+- A top-level output named `deletedAt` or `deleted_at` counts as `deletedWhenSet`.
 - If a GraphQL delete has no `not found` error, a failed delete reads the resource, and succeeds if it's gone.
-- If the read has `nullWhen` for an optional input that an update can change, `default` is `null` unless the decisions set it.
+- If the read has `nullWhen` for an optional input that an update can change, and its text says that the input isn't set, `default` is `null` unless the decisions set it.
 - Errors say whether the request was sent, and whether it was rate limited. Without an answer, or with an answer such as a GraphQL error with status 200, a create has an unknown outcome unless the blueprint sets `callMayHaveApplied`.
 - A GraphQL call has no 404, so its blueprint must record the `not found` error of the read and the delete.
 
