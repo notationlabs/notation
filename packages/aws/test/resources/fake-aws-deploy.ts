@@ -56,7 +56,7 @@ export function fakeDeploys(
     command: any,
   ) => {
     const call = command.constructor.name.replace(/Command$/, "");
-    if (!/^(Get|List|Describe)/.test(call)) {
+    if (!/^(BatchGet|Get|List|Describe)/.test(call)) {
       writes.push([call, structuredClone(command.input)]);
     }
     const answer = answers[call];

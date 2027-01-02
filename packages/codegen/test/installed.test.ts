@@ -28,6 +28,9 @@ const refused: Record<string, string> = {
   "aws/backup/vault-lock-configuration": "The blueprint has no read operation",
   "aws/batch/compute-environment":
     "UpdateComputeEnvironment sends context, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateComputeEnvironment leaves context unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateComputeEnvironment would",
+  "aws/bedrock/guardrail-version": "The blueprint has no read operation",
+  "aws/bedrock/imported-model": "The blueprint has no create operation",
+  "aws/bedrock/model-import-job": "The blueprint has no delete operation",
   "aws/cloudwatch-logs/query-definition": "The blueprint has no read operation",
   "aws/cloudwatch-logs/resource-policy":
     "The blueprint aws/cloudwatch-logs/resource-policy has no calls",
@@ -41,6 +44,8 @@ const refused: Record<string, string> = {
     "TagResource sends Tags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/codebuild/project":
     "BatchGetProjects sends names[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/codebuild/source-credential": "The blueprint has no read operation",
+  "aws/codebuild/webhook": "The blueprint has no read operation",
   "aws/cognito-identity-provider/group-membership":
     "The blueprint has no read operation",
   "aws/cognito-identity-provider/user-pool-domain":
@@ -67,21 +72,30 @@ const refused: Record<string, string> = {
     "UntagResource sends Tags[].Key, which the request can't set",
   "aws/dynamodb/time-to-live":
     "UpdateTimeToLive sends Enabled, which the request can't set",
+  "aws/ec2/dhcp-options-association": "The blueprint has no read operation",
+  "aws/ec2/elastic-ip-association": "The blueprint has no read operation",
   "aws/ec2/flow-log":
     "CreateFlowLogs sends ResourceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/image":
+    "DescribeImages sends ImageIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/instance":
     "DescribeInstances sends InstanceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/internet-gateway-attachment": "The blueprint has no read operation",
   "aws/ec2/launch-template":
     "DescribeLaunchTemplates sends LaunchTemplateIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/network-acl-entry": "The blueprint has no read operation",
   "aws/ec2/route": "The blueprint has no read operation",
   "aws/ec2/route-table-association": "The blueprint has no read operation",
   "aws/ec2/security-group-rule":
     "ModifySecurityGroupRules sends SecurityGroupRules[].SecurityGroupRuleId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ec2/volume":
     "DescribeVolumes sends VolumeIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/volume-attachment": "The blueprint has no read operation",
+  "aws/ec2/vpc-cidr-block-association": "The blueprint has no read operation",
   "aws/ec2/vpc-endpoint":
     "DeleteVpcEndpoints sends VpcEndpointIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/ec2/vpc-endpoint-service":
+    "DeleteVpcEndpointServiceConfigurations sends ServiceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/ecs/capacity-provider":
     "UpdateCapacityProvider sends name, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateCapacityProvider leaves name unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateCapacityProvider would",
   "aws/ecs/service":
@@ -96,6 +110,8 @@ const refused: Record<string, string> = {
     "PutLifecycleConfiguration sends LifecyclePolicies, which the request can't set",
   "aws/eks/identity-provider-config":
     "AssociateIdentityProviderConfig doesn't return type, a key that AWS assigns",
+  "aws/elastic-beanstalk/environment":
+    "DescribeEnvironments sends EnvironmentIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/elastic-load-balancing-v2/listener":
     "DescribeListeners sends ListenerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/elastic-load-balancing-v2/listener-certificate":
@@ -122,6 +138,8 @@ const refused: Record<string, string> = {
     "CreateStream doesn't return StreamARN, a key that AWS assigns",
   "aws/kms/grant": "The blueprint has no read operation",
   "aws/lambda/version": "The blueprint has no read operation",
+  "aws/lightsail/instance":
+    "CreateInstances sends instanceNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/opensearch/package-association":
     "AssociatePackage sends PrerequisitePackageIDList, which the update can't send, since the param is immutable. The blueprint doesn't record that AssociatePackage leaves PrerequisitePackageIDList unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names AssociatePackage would",
   "aws/opensearchserverless/access-policy":
@@ -221,6 +239,18 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // `Groups` is a list, and the draft derives one ID from the security group.
+  // The blueprint's type of the answer has no members for a group.
+  "aws/ec2/network-interface": [
+    "TS2322 Type '(string | undefined)[] | undefined'",
+    "TS2322 Type 'Promise<{ Groups: string; SubnetId: string; }>'",
+  ],
+  // The search for a route needs `Filters`, which the draft doesn't send.
+  "aws/ec2/transit-gateway-route": ["TS2769 No overload matches this call"],
+  // `SubnetIds` is a list, and the draft derives one ID from the subnet.
+  "aws/ec2/transit-gateway-vpc-attachment": [
+    "TS2322 Type 'Promise<{ TransitGatewayId: string; SubnetIds: string; }>'",
+  ],
   // A document can require other documents, so the draft imports
   // `SystemsManagerDocumentInstance`, which it also declares.
   "aws/ssm/document": ["TS2440 Import declaration conflicts"],
@@ -232,6 +262,18 @@ const typeErrors: Record<string, string[]> = {
   "aws/quicksight/data-set": [
     "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
   ],
+  // `VpcSecurityGroupIds` is a list, and the draft derives one ID.
+  "aws/database-migration-service/replication-instance": [
+    "TS2322 Type 'Promise<{ ReplicationSubnetGroupIdentifier: string; ",
+  ],
+  // The draft also refers to a template as the source of a copy. Its option
+  // settings can lack the names that the client requires.
+  "aws/elastic-beanstalk/configuration-template": [
+    "TS2440 Import declaration conflicts",
+    "TS2322 Type '{ ApplicationName: string; TemplateName: string; ",
+  ],
+  // A disk can be a copy of another disk.
+  "aws/lightsail/disk": ["TS2440 Import declaration conflicts"],
   // The draft takes each ID of a list from one other resource.
   "aws/elasticache/cache-cluster": [
     "TS2322 Type 'Promise<{ ReplicationGroupId: string; ",
