@@ -1,0 +1,34 @@
+{
+  "blueprint": "aws/datazone/data-product",
+  "level": "untested",
+  "deletes": "metadata and revisions",
+  "omitRequests": ["clientToken", "revision"],
+  "newKeyEvidence": "The blueprint describes clientToken as the token that ensures the idempotency of CreateDataProduct, and records no other link to an earlier request. DataZone assigns the ID, and the blueprint lists ConflictException with status 409 for CreateDataProduct. The resource never repeats a token.",
+  "waitStates": {
+    "status": ["CREATING"]
+  },
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "owningProjectId": {
+      "external": true
+    },
+    "glossaryTerms": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes GlossaryTerms. Set it to another value instead."
+    },
+    "formsInput": {
+      "external": true,
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how an update removes FormsInput. Set it to another value instead."
+    },
+    "items": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes Items. Set it to another value instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    }
+  }
+}

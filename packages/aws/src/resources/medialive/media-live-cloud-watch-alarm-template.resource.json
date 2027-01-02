@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/medialive/cloudwatch-alarm-template",
+  "level": "untested",
+  "name": "MediaLiveCloudWatchAlarmTemplate",
+  "deletes": false,
+  "omitRequests": ["RequestId"],
+  "newKeyEvidence": "MediaLive assigns the ID. The blueprint says that names are unique for the resource type in a Region, and lists ConflictException with status 409 for CreateCloudWatchAlarmTemplate. It records no create that returns an existing resource, and the resource never repeats a RequestId.",
+  "fields": {
+    "GroupId": {
+      "external": true
+    },
+    "DatapointsToAlarm": {
+      "rejectClear": "AWS doesn't say how an update removes DatapointsToAlarm. Set it to another value instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't say how an update removes Description. Set it to another value instead."
+    }
+  }
+}
