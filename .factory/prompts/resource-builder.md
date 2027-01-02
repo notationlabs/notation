@@ -37,7 +37,7 @@ pnpm install --frozen-lockfile --filter '!@notation/docs-site'
 pok build
 ```
 
-After you change a file in `blood/`, or a file that its tests share with TypeScript, run Blood's checks one at a time.
+Run Blood's checks only if you changed a file in `blood/`, or a file that its tests share with TypeScript. Run them once, when the change is ready, and one at a time, because they need most of the container's memory.
 
 ```sh
 blood pkg fetch

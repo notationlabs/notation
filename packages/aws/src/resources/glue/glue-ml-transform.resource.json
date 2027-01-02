@@ -1,0 +1,36 @@
+{
+  "blueprint": "aws/glue/ml-transform",
+  "level": "untested",
+  "deletes": "labels and training",
+  "tags": false,
+  "waitForDelete": true,
+  "fields": {
+    "Description": {
+      "clear": ""
+    },
+    "InputRecordTables": {
+      "external": true
+    },
+    "GlueVersion": {
+      "required": true
+    },
+    "MaxCapacity": {
+      "clearByOmission": true
+    },
+    "WorkerType": {
+      "required": true
+    },
+    "NumberOfWorkers": {
+      "required": true
+    },
+    "Timeout": {
+      "required": true
+    },
+    "MaxRetries": {
+      "required": true
+    },
+    "TransformEncryption": {
+      "external": true
+    }
+  }
+}

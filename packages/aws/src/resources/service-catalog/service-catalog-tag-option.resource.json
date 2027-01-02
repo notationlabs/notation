@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/service-catalog/tag-option",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["Active"]
+}

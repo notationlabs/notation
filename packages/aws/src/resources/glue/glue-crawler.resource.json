@@ -1,0 +1,64 @@
+{
+  "blueprint": "aws/glue/crawler",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetCrawler",
+  "updateCalls": ["UpdateCrawler"],
+  "deleteCall": "DeleteCrawler",
+  "tags": false,
+  "deletedStates": {},
+  "deletionRefused": "AWS Glue does not delete a running crawler. Stop it or wait for the crawl to end, then deploy again.",
+  "fields": {
+    "DatabaseName": {
+      "external": true,
+      "clear": ""
+    },
+    "Description": {
+      "clear": ""
+    },
+    "Targets": {
+      "external": true
+    },
+    "Schedule": {
+      "clear": ""
+    },
+    "Classifiers": {
+      "external": true,
+      "clear": []
+    },
+    "TablePrefix": {
+      "clear": ""
+    },
+    "SchemaChangePolicy": {
+      "required": true
+    },
+    "RecrawlPolicy": {
+      "required": true
+    },
+    "LineageConfiguration": {
+      "clear": {
+        "CrawlerLineageSettings": "DISABLE"
+      }
+    },
+    "LakeFormationConfiguration": {
+      "clear": {
+        "UseLakeFormationCredentials": false
+      }
+    },
+    "CatalogId": {
+      "external": true,
+      "required": true
+    },
+    "Configuration": {
+      "clear": ""
+    },
+    "CrawlerSecurityConfiguration": {
+      "external": true,
+      "clear": ""
+    }
+  },
+  "leftOutCalls": {
+    "StopCrawler": "UpdateCrawler works while the crawler is ready, and AWS lists CrawlerRunningException for it if the crawler runs."
+  },
+  "beforeDelete": false
+}

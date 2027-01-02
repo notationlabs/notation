@@ -23,7 +23,7 @@ const field = z.strictObject({
 // Keys are blueprint field paths. Both writers can derive keys, mutability,
 // required fields and wire mappings from the same installed blueprint.
 export const decisions = z.strictObject({
-  blueprint: z.string().regex(/^(cloudflare|aws)\/[\w-]+\/[\w-]+$/),
+  blueprint: z.string().regex(/^[a-z0-9-]+\/[\w-]+\/[\w-]+$/),
   level: z.enum(["core", "standard", "untested"]).default("standard"),
   name: name.optional(),
   blood: z.literal(true).optional(),
@@ -31,7 +31,11 @@ export const decisions = z.strictObject({
   newKeyEvidence: text.optional(),
   replayToken: text.optional(),
   acceptCreateRace: z
-    .strictObject({ createEvidence: text, readEvidence: text })
+    .strictObject({
+      createEvidence: text,
+      readEvidence: text,
+      readByNameEvidence: text.optional(),
+    })
     .optional(),
   listEvidence: text.optional(),
   tags: z
@@ -84,10 +88,13 @@ export const decisions = z.strictObject({
   deletes: z.union([z.literal(false), text]),
   rejectReplacement: text.optional(),
   deletionRefused: text.optional(),
+  completeList: text.optional(),
+  notFoundEvidence: text.optional(),
   deletedWhenSet: text.optional(),
   deletedStates: z.record(text, z.array(text)).optional(),
   missingReasons: z.record(text, z.array(text)).optional(),
   waitStates: z.record(text, z.array(text)).optional(),
+  failedStates: z.record(text, z.array(text)).optional(),
   waitForDelete: z.boolean().optional(),
   outputs: z.array(text).default([]),
   fields: z.record(text, field).default({}),
