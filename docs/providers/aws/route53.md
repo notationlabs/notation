@@ -11,6 +11,8 @@ Route 53 answers DNS queries for your domains. A hosted zone holds the DNS recor
 | [`AmazonRoute53HealthCheck`](#health-check) | A check that records can follow | **Untested** |
 | [`AmazonRoute53QueryLoggingConfig`](#query-logging) | The log of the DNS queries of a zone | **Untested** |
 | [`Route53TrafficPolicyVersion`](#traffic-policy-version) | A version of a traffic policy | **Untested** |
+| [`AmazonRoute53TrafficPolicyInstance`](#traffic-policy-instance) | The records that a traffic policy makes for a name | **Untested** |
+| [`AmazonRoute53VPCAssociationAuthorization`](#vpc-association-authorization) | Lets a VPC of another account use a private zone | **Untested** |
 
 Route 53 is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -206,7 +208,7 @@ export const weighted = new Route53TrafficPolicyVersion("weighted-v2", {
 });
 ```
 
-**Only `Comment` can change.** To change the document, declare another version with another ID in your code. Point your traffic policy instances at its `Version`, then remove the old one. Notation doesn't manage the instances, and Route 53 refuses to delete a version that an instance uses. A traffic policy can have 1,000 versions, and Route 53 never uses a number again.
+**Only `Comment` can change.** To change the document, declare another version with another ID in your code. Point your [traffic policy instances](#traffic-policy-instance) at its `Version`, then remove the old one. Route 53 refuses to delete a version that an instance uses. A traffic policy can have 1,000 versions, and Route 53 never uses a number again.
 
 Route 53 can still return a version after it is deleted. If someone deletes the version outside Notation, deploy might not notice. Deploy also can't see whether the document differs from your code.
 
@@ -220,6 +222,62 @@ If a deploy stops while it creates a version, Route 53 might have made it althou
 
 The output `Version` is the number that Route 53 gave the version.
 
+## Traffic policy instance
+
+An instance applies a version of a traffic policy to a DNS name. Route 53 then makes the records for the name:
+
+```ts [infra/dns.ts]
+import { AmazonRoute53TrafficPolicyInstance } from "@notation/aws/resources/route53";
+
+new AmazonRoute53TrafficPolicyInstance("www-policy", {
+  config: {
+    HostedZoneId: zone.outputRef("Id"), // <- a public zone
+    Name: "www.example.com",
+    TTL: 60,
+    TrafficPolicyId: "12345678-1234-1234-1234-123456789012",
+    TrafficPolicyVersion: weighted.outputRef("Version"),
+  },
+});
+```
+
+**AWS charges for each instance every month.** An account can have 5 instances by default.
+
+| Parameter | Description |
+| :--- | :--- |
+| `HostedZoneId` | Required. The ID of a public zone. Can't change |
+| `Name` | Required. A DNS name without other records. Can't change |
+| `TTL` | Required. How many seconds resolvers can keep an answer |
+| `TrafficPolicyId` | Required. The ID of the traffic policy |
+| `TrafficPolicyVersion` | Required. A version with the same record type as the current one |
+
+Deploy waits until Route 53 has applied the records, and fails if Route 53 reports a failure. The `Message` of the instance in Route 53 then says why.
+
+**Destroy deletes the records, so the name stops working.** Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss first. Don't declare an [`AmazonRoute53ResourceRecordSet`](#record-set) for the same name, because Route 53 manages its records.
+
+If a deploy stops while it creates an instance, Route 53 might have made it although Notation has no record of it. Look for it in Route 53 before you deploy again, and delete it if it is yours.
+
+## VPC association authorization
+
+A private zone can also answer the queries of a VPC in another AWS account. First, the owner of the zone authorizes the VPC:
+
+```ts [infra/dns.ts]
+import { AmazonRoute53VPCAssociationAuthorization } from "@notation/aws/resources/route53";
+
+new AmazonRoute53VPCAssociationAuthorization("partner-vpc", {
+  config: {
+    HostedZoneId: "Z0123456789ABCDEFGHIJ", // <- a private zone of your account
+    VPCId: "vpc-0123456789abcdef0", // <- the VPC of the other account
+    VPCRegion: "eu-west-1",
+  },
+});
+```
+
+Then the owner of the VPC associates it with the zone, which Notation doesn't do. AWS recommends that you remove the authorization afterwards, so that nobody can use it again. The association stays in place.
+
+All three parameters are required, and deploy refuses to change them. To authorize another VPC, declare another resource.
+
+Deploy refuses an authorization that already exists. If someone else creates the same one at the same moment, deploy could take it over.
+
 ## AWS permissions
 
 The identity that deploys needs the `route53` actions of each resource that you use:
@@ -231,3 +289,5 @@ The identity that deploys needs the `route53` actions of each resource that you 
 | Health check | `CreateHealthCheck`, `GetHealthCheck`, `UpdateHealthCheck`, `DeleteHealthCheck`, `ListTagsForResource`, `ChangeTagsForResource` |
 | Query logging | `CreateQueryLoggingConfig`, `GetQueryLoggingConfig`, `DeleteQueryLoggingConfig` |
 | Traffic policy version | `CreateTrafficPolicyVersion`, `GetTrafficPolicy`, `UpdateTrafficPolicyComment`, `DeleteTrafficPolicy` |
+| Traffic policy instance | `CreateTrafficPolicyInstance`, `GetTrafficPolicyInstance`, `UpdateTrafficPolicyInstance`, `DeleteTrafficPolicyInstance` |
+| VPC association authorization | `CreateVPCAssociationAuthorization`, `ListVPCAssociationAuthorizations`, `DeleteVPCAssociationAuthorization` |
