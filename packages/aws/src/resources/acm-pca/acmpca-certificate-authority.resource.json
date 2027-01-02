@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/acm-pca/certificate-authority",
+  "level": "untested",
+  "deletes": "private key",
+  "deleteCall": "DeleteCertificateAuthority",
+  "omitRequests": ["PermanentDeletionTimeInDays"],
+  "readCall": "DescribeCertificateAuthority",
+  "replayToken": "IdempotencyToken",
+  "newKeyEvidence": "AWS treats creates as one request only if they repeat the idempotency token within five minutes.",
+  "updateCalls": ["UpdateCertificateAuthority"],
+  "beforeDelete": false,
+  "deletedStates": {
+    "Status": ["DELETED"]
+  },
+  "tags": false,
+  "fields": {
+    "RevocationConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove this setting from a CA. Set the value that you want."
+    }
+  }
+}

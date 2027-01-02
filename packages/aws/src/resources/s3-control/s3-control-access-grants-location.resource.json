@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/s3-control/access-grants-location",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "AccountId": {
+      "external": true
+    },
+    "IAMRoleArn": {
+      "external": true
+    }
+  }
+}

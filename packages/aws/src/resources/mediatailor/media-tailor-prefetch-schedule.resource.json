@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/mediatailor/prefetch-schedule",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "PlaybackConfigurationName": {
+      "external": true
+    }
+  }
+}

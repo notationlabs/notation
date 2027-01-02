@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/iottwinmaker/sync-job",
+  "level": "untested",
+  "deletes": "entities and component types that the job synced, and the components added to those entities",
+  "waitForDelete": true,
+  "fields": {
+    "workspaceId": {
+      "external": true
+    },
+    "syncRole": {
+      "external": true
+    }
+  }
+}
