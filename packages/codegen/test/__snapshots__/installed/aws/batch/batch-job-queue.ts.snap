@@ -12,6 +12,7 @@ import {
 } from "src/resources/utils/errors";
 import { batchClient } from "src/resources/batch/client";
 import type { BatchComputeEnvironmentInstance } from "src/resources/batch/batch-compute-environment";
+import type { BatchSchedulingPolicyInstance } from "src/resources/batch/batch-scheduling-policy";
 
 const values = (
   await optionalPackage(
@@ -72,6 +73,7 @@ export type BatchJobQueueSchema = {
 // TODO: delete the dependencies that the resource doesn't need.
 export type BatchJobQueueDependencies = {
   computeEnvironment: BatchComputeEnvironmentInstance;
+  schedulingPolicy: BatchSchedulingPolicyInstance;
 };
 
 // TODO: This blueprint has not been tested. Its claims, including those of
@@ -79,8 +81,6 @@ export type BatchJobQueueDependencies = {
 // TODO: write find, which returns the key of the resource that a create with
 //   the params makes, since AWS assigns JobQueueArn.
 // TODO: depend on aws/batch/service-environment, which has no resource in the
-//   package yet.
-// TODO: depend on aws/batch/scheduling-policy, which has no resource in the
 //   package yet.
 const batchJobQueue = resource<BatchJobQueueSchema>({
   type: "aws/batch/BatchJobQueue",
@@ -340,6 +340,8 @@ export const BatchJobQueue = batchJobQueue
     },
   })
   .requireDependencies<BatchJobQueueDependencies>()
-  .deriveParams(async () => ({}));
+  .deriveParams(async ({ deps }) => ({
+    SchedulingPolicyArn: deps.schedulingPolicy.output.Arn,
+  }));
 
 export type BatchJobQueueInstance = InstanceType<typeof BatchJobQueue>;

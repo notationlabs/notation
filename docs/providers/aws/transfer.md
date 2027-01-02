@@ -1,11 +1,13 @@
 # AWS Transfer Family
 
-AWS Transfer Family moves files between your partners and Amazon S3 or Amazon EFS. These resources manage AS2 partners, agreements and certificates, connectors to the servers of partners, the host keys of your own servers, and the workflows that process uploaded files.
+AWS Transfer Family moves files between your partners and Amazon S3 or Amazon EFS. These resources manage your own servers with their host keys, the access of directory groups to a server, AS2 partners, agreements and certificates, connectors to the servers of partners, and the workflows that process uploaded files.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class                                       | Manages                                               | Status       |
 | :------------------------------------------ | :---------------------------------------------------- | :----------- |
+| [`TransferFamilyServer`](#server)           | An endpoint for SFTP, FTPS, FTP or AS2                | **Untested** |
+| [`TransferFamilyAccess`](#directory-access) | The access of a group in Active Directory to a server | **Untested** |
 | [`TransferFamilyProfile`](#as2)             | You or a partner, with the certificates for AS2       | **Untested** |
 | [`TransferFamilyAgreement`](#as2)           | How a server receives AS2 messages from a partner     | **Untested** |
 | [`TransferFamilyWorkflow`](#workflow)       | The steps that run after a file is uploaded           | **Untested** |
@@ -13,7 +15,7 @@ AWS Transfer Family moves files between your partners and Amazon S3 or Amazon EF
 | [`TransferFamilyConnector`](#connector)     | A connection to the server of a partner               | **Untested** |
 | [`TransferFamilyHostKey`](#host-key)        | A key that identifies your SFTP server to its clients | **Untested** |
 
-There are no resources for servers, users, directory access and web apps. Create them with another tool.
+There are no resources for users and web apps. Create them with another tool.
 
 Transfer Family is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -25,8 +27,120 @@ Transfer Family is an [optional service](./overview.md#optional-services), so in
 
 Import the classes from the path of the service, `@notation/aws/resources/transfer`.
 
-- **AWS assigns the IDs.** Read them from the outputs, such as `ProfileId` and `ConnectorId`.
+- **AWS assigns the IDs.** Read them from the outputs, such as `ServerId` and `ProfileId`. An [access](#directory-access) has no ID of its own.
 - **`Tags` is an object**, such as `{ team: "orders" }`. Deploy removes a tag that isn't in your code.
+
+## Server
+
+A server is the endpoint that your partners connect to. This one accepts SFTP from the internet, and starts a [workflow](#workflow) for each upload:
+
+```ts [infra/server.ts]
+import { TransferFamilyServer } from "@notation/aws/resources/transfer";
+import { archive } from "./uploads";
+
+export const server = new TransferFamilyServer("transfer:server", {
+  config: {
+    EndpointType: "PUBLIC",
+    Protocols: ["SFTP"],
+    SecurityPolicyName: "TransferSecurityPolicy-2024-01",
+    WorkflowDetails: {
+      OnUpload: [
+        {
+          WorkflowId: archive.outputRef("WorkflowId"),
+          ExecutionRole: "arn:aws:iam::123456789012:role/transfer-workflow",
+        },
+      ],
+    },
+  },
+});
+```
+
+Deploy waits until the server is online. **A server costs money from the create to the delete, also while it is offline.** The outputs are `ServerId`, `Arn` and `HostKeyFingerprint`.
+
+**Deleting a server deletes its users and host keys, and clients can't use its address any more.** Deploy and destroy ask you to approve this loss first. If a deploy stops during the create, look for the server in AWS before you deploy again, because AWS allows a second one.
+
+### A server in your VPC
+
+With the `EndpointType` `"VPC"`, `EndpointDetails` says where the server is:
+
+```ts
+EndpointType: "VPC",
+EndpointDetails: {
+  VpcId: "vpc-0123456789abcdef0",
+  SubnetIds: ["subnet-0123456789abcdef0"],
+  SecurityGroupIds: ["sg-0123456789abcdef0"],
+  AddressAllocationIds: ["eipalloc-0123456789abcdef0"], // <- for clients on the internet
+},
+```
+
+`AddressAllocationIds` needs one Elastic IP address for each subnet. AWS accepts them only for a server that is offline, so deploy creates the server, stops it, adds the addresses and starts it again.
+
+### Changes that stop the server
+
+**Deploy stops the server for a change that AWS only makes to a server that is offline, and then starts it again.** Clients can't connect for some minutes. These are changes of:
+
+- `EndpointType`, `EndpointDetails` or `IpAddressType`
+- `SftpPorts` in `ProtocolDetails`
+- `SecurityPolicyName` from or to a policy for FIPS
+
+If AWS refuses the change, deploy starts the server again and then fails. If the start fails too, the error says that the server is offline, and the next deploy that looks for drift starts it.
+
+### Parameters
+
+| Parameter                                                       | Description                                                                                                                        |
+| :-------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
+| `EndpointType`                                                  | Required. `"PUBLIC"`, `"VPC"`, or `"VPC_ENDPOINT"`, which AWS keeps only for old servers                                           |
+| `Protocols`                                                     | Required. `"SFTP"`, `"FTPS"`, `"FTP"` and `"AS2"`. All but SFTP need a server in your VPC                                          |
+| `State`                                                         | `"ONLINE"` (default) or `"OFFLINE"`                                                                                                |
+| `Domain`                                                        | `"S3"` or `"EFS"`, where the files are. Can't change                                                                               |
+| `IpAddressType`                                                 | `"IPV4"` (default) or `"DUALSTACK"`                                                                                                |
+| `IdentityProviderType`, `IdentityProviderDetails`               | What knows the users. By default, `"SERVICE_MANAGED"`, which is Transfer Family itself. AWS doesn't move users to another provider |
+| `Certificate`                                                   | The ARN of an ACM certificate for FTPS                                                                                             |
+| `HostKey`                                                       | The private key that identifies the server, as a credential. AWS makes one if you leave it out                                     |
+| `HostKeyStorageType`                                            | Where AWS keeps the first host key. Can't change                                                                                   |
+| `SecurityPolicyName`                                            | Which algorithms the server accepts                                                                                                |
+| `ProtocolDetails`                                               | Settings for each protocol, such as `SftpPorts` and `PassiveIp`                                                                    |
+| `LoggingRole`, `StructuredLogDestinations`                      | The role for logs, and the ARN of the log group for structured logs                                                                |
+| `PreAuthenticationLoginBanner`, `PostAuthenticationLoginBanner` | The text that clients show before and after they sign in                                                                           |
+| `WorkflowDetails`                                               | The workflow for a complete upload (`OnUpload`), and for one that broke off (`OnPartialUpload`)                                    |
+| `S3StorageOptions`                                              | Whether AWS speeds up lists of directories in S3                                                                                   |
+| `Tags`                                                          | An object                                                                                                                          |
+
+- **A new `HostKey` makes clients refuse the server**, because they remember the old key. To change it step by step, use a [`TransferFamilyHostKey`](#host-key) instead. Set `track` or `version` on the credential source, because deploy would otherwise send the key each time.
+- Deploy doesn't notice if someone changes the host key or the security groups outside your code.
+- AWS doesn't say how to remove most settings, so deploy refuses it. You can remove `State`, `IpAddressType`, `StructuredLogDestinations`, `OnUpload` and `Tags`.
+- Deploy refuses another `VpcId` or other `SecurityGroupIds` for a server in a VPC. It also refuses other `SubnetIds` for a server that has Elastic IP addresses. Declare another server with a new ID instead, and move your clients to it.
+
+## Directory access
+
+A server with the `IdentityProviderType` `"AWS_DIRECTORY_SERVICE"` lets users sign in with their account of a Microsoft Active Directory. They also need an access for one of their groups, which says what they see:
+
+```ts [infra/server.ts]
+import { TransferFamilyAccess } from "@notation/aws/resources/transfer";
+
+export const partners = new TransferFamilyAccess("transfer:partners", {
+  config: {
+    ServerId: "s-0123456789abcdef0",
+    ExternalId: "S-1-5-21-1111111111-2222222222-3333333333-1234", // <- the SID of the group
+    Role: "arn:aws:iam::123456789012:role/transfer-partners",
+    HomeDirectoryType: "LOGICAL",
+    HomeDirectoryMappings: [{ Entry: "/", Target: "/shop-uploads/partners" }],
+  },
+});
+```
+
+`HomeDirectoryType` is required, and each type has its own setting:
+
+| `HomeDirectoryType` | Setting                 | What users see                                   |
+| :------------------ | :---------------------- | :----------------------------------------------- |
+| `"PATH"`            | `HomeDirectory`         | The real paths in S3 or EFS, from this directory |
+| `"LOGICAL"`         | `HomeDirectoryMappings` | Only the paths that you map                      |
+
+You can change from one type to the other. AWS doesn't say how to clear the setting of the old type, and it might still return it. Deploy ignores it, because AWS doesn't use it with the new type.
+
+`Policy` limits the role further with an IAM policy as JSON, and `PosixProfile` has the user and group IDs for EFS. **Deploy refuses to remove either of them**, because AWS doesn't say how. If someone adds one outside your code, each update keeps it.
+
+Deploy refuses an access that already exists, and a change of `ServerId` or `ExternalId`. Deleting the access doesn't delete files, but the group can't sign in any more.
 
 ## AS2
 
@@ -100,7 +214,7 @@ export const archive = new TransferFamilyWorkflow("transfer:archive", {
 });
 ```
 
-`OnExceptionSteps` run if a step fails. To use the workflow, attach it to a server together with a role. Deploy doesn't do this.
+`OnExceptionSteps` run if a step fails. To use the workflow, set it in `WorkflowDetails` of a [server](#server), together with a role.
 
 **AWS can't change a workflow.** Only `Tags` can change. For other changes, declare a workflow with a new resource ID, attach it to your servers, then remove the old one. Deploy only checks that the workflow exists, and can't see whether its steps differ from your code.
 
@@ -186,12 +300,14 @@ export const hostKey2027 = new TransferFamilyHostKey("transfer:host-key", {
 
 Deploy needs these permissions:
 
-| Resource       | Permissions of `transfer`                                                                                                           |
-| :------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
-| Profile        | `CreateProfile`, `DescribeProfile`, `UpdateProfile`, `DeleteProfile`                                                                |
-| Agreement      | `CreateAgreement`, `DescribeAgreement`, `UpdateAgreement`, `DeleteAgreement`, and `iam:PassRole` for the access role                |
-| Workflow       | `CreateWorkflow`, `DescribeWorkflow`, `DeleteWorkflow`                                                                              |
-| Certificate    | `ImportCertificate`, `DescribeCertificate`, `UpdateCertificate`, `DeleteCertificate`                                                |
-| Connector      | `CreateConnector`, `DescribeConnector`, `UpdateConnector`, `DeleteConnector`, and `iam:PassRole` for its roles                      |
-| Host key       | `ImportHostKey`, `DescribeHostKey`, `UpdateHostKey`, `DeleteHostKey`, and `ExportHostKey` for an update of a key in Secrets Manager |
-| Every resource | `TagResource`, `UntagResource`                                                                                                      |
+| Resource         | Permissions of `transfer`                                                                                                                                                                                              |
+| :--------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server           | `CreateServer`, `DescribeServer`, `UpdateServer`, `StartServer`, `StopServer`, `DeleteServer`, and `iam:PassRole` for its roles. A server in a VPC also needs the permissions of `ec2` for VPC endpoints and addresses |
+| Directory access | `CreateAccess`, `DescribeAccess`, `UpdateAccess`, `DeleteAccess`, and `iam:PassRole` for the role                                                                                                                      |
+| Profile          | `CreateProfile`, `DescribeProfile`, `UpdateProfile`, `DeleteProfile`                                                                                                                                                   |
+| Agreement        | `CreateAgreement`, `DescribeAgreement`, `UpdateAgreement`, `DeleteAgreement`, and `iam:PassRole` for the access role                                                                                                   |
+| Workflow         | `CreateWorkflow`, `DescribeWorkflow`, `DeleteWorkflow`                                                                                                                                                                 |
+| Certificate      | `ImportCertificate`, `DescribeCertificate`, `UpdateCertificate`, `DeleteCertificate`                                                                                                                                   |
+| Connector        | `CreateConnector`, `DescribeConnector`, `UpdateConnector`, `DeleteConnector`, and `iam:PassRole` for its roles                                                                                                         |
+| Host key         | `ImportHostKey`, `DescribeHostKey`, `UpdateHostKey`, `DeleteHostKey`, and `ExportHostKey` for an update of a key in Secrets Manager                                                                                    |
+| Every resource   | `TagResource`, `UntagResource`                                                                                                                                                                                         |

@@ -25,6 +25,8 @@ const packages = path.join(repoDir, "packages");
 const refused: Record<string, string> = {
   "aws/auto-scaling/auto-scaling-group":
     "DescribeAutoScalingGroups sends AutoScalingGroupNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/auto-scaling/instance-attachment":
+    "AttachInstances sends InstanceIds[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/backup/vault-lock-configuration": "The blueprint has no read operation",
   "aws/batch/compute-environment":
     "UpdateComputeEnvironment sends context, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateComputeEnvironment leaves context unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateComputeEnvironment would",
@@ -203,6 +205,8 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // The read needs the ARN in a list.
+  "aws/batch/scheduling-policy": ["TS2769 No overload matches this call."],
   // A document can require other documents, so the draft imports
   // `SystemsManagerDocumentInstance`, which it also declares.
   "aws/ssm/document": ["TS2440 Import declaration conflicts"],
@@ -213,6 +217,12 @@ const typeErrors: Record<string, string[]> = {
   // `FolderArns` is a list, and the draft derives one ARN from the folder.
   "aws/quicksight/data-set": [
     "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
+  ],
+  // `DataReplicationPrimaryBrokerArn` names another broker, and the draft takes
+  // each ID of a list from one other resource.
+  "aws/mq/broker": [
+    "TS2440 Import declaration conflicts",
+    "TS2322 Type 'Promise<{ SecurityGroups: string; ",
   ],
   // The draft takes each ID of a list from one other resource.
   "aws/elasticache/cache-cluster": [

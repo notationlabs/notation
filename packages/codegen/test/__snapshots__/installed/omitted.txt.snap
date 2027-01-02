@@ -121,6 +121,9 @@ aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.Rem
 aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.MonitoringConfiguration.CloudWatchLoggingConfiguration.Enabled, which no field maps, though UpdateWorkGroup requires it
 aws/athena/workgroup update: UpdateWorkGroup leaves out ConfigurationUpdates.MonitoringConfiguration.CloudWatchLoggingConfiguration.LogTypes, which no field maps. Maps each Spark log type to a list of logging levels.
 aws/athena/workgroup update: UpdateWorkGroup leaves out State, since the create doesn't send State. The blueprint doesn't record whether UpdateWorkGroup keeps the value of a field that it leaves out
+aws/auto-scaling/warm-pool read: DescribeWarmPool leaves out MaxRecords, which no field maps. The maximum number of instances to return with this call.
+aws/auto-scaling/warm-pool read: DescribeWarmPool leaves out NextToken, which no field maps. The token for the next set of instances to return.
+aws/auto-scaling/warm-pool delete: DeleteWarmPool leaves out ForceDelete, which no field maps. Specifies that the warm pool is to be deleted along with all of its associated instances, without waiting for all instances to be terminated.
 aws/backup/backup-vault create: CreateBackupVault leaves out CreatorRequestId, which no field maps. A unique string that identifies the request and allows failed requests to be retried without the risk of running the operation twice.
 aws/backup/backup-vault read: DescribeBackupVault leaves out BackupVaultAccountId, which no field maps. The account ID of the specified backup vault.
 aws/batch/job-definition read: DescribeJobDefinitions leaves out jobDefinitions, which no field maps. Read up to 100 explicit revisions by ARN or name:revision. This selector cannot be combined with other request parameters.
@@ -131,6 +134,7 @@ aws/batch/job-definition read: DescribeJobDefinitions leaves out nextToken, whic
 aws/batch/job-queue read: DescribeJobQueues leaves out jobQueues, which no field maps. Filter by job queue name or ARN.
 aws/batch/job-queue read: DescribeJobQueues leaves out maxResults, which no field maps. The maximum number of results returned by DescribeJobQueues in paginated output.
 aws/batch/job-queue read: DescribeJobQueues leaves out nextToken, which no field maps. The nextToken value returned from a previous paginated DescribeJobQueues request where maxResults was used and the results exceeded the value of that parameter.
+aws/batch/scheduling-policy read: DescribeSchedulingPolicies leaves out arns, which no field maps, though DescribeSchedulingPolicies requires it. Supply the ARNs of the scheduling policies to describe.
 aws/cloudwatch-logs/log-anomaly-detector update: UpdateLogAnomalyDetector leaves out enabled, which no field maps, though UpdateLogAnomalyDetector requires it. Use this parameter to pause or restart the anomaly detector.
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupNamePrefix, which no field maps. Returns the log groups whose names begin with the prefix.
 aws/cloudwatch-logs/log-group read: DescribeLogGroups leaves out logGroupNamePattern, which no field maps. A case-sensitive substring of the name.
@@ -439,6 +443,8 @@ aws/lambda/resource-policy delete: DeleteResourcePolicy leaves out RevisionId, s
 aws/lambda/resource-policy update: PutResourcePolicy leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
+aws/mq/broker create: CreateBroker leaves out CreatorRequestId, which no field maps. The unique ID that the requester receives for the created broker.
+aws/mq/broker update: UpdateBroker leaves out ResourceShareArns, since the create doesn't send ResourceShareArns. The blueprint doesn't record whether UpdateBroker keeps the value of a field that it leaves out
 aws/mwaa-serverless/workflow create: CreateWorkflow leaves out ClientToken, which no field maps. Optional case-sensitive idempotency token of 1 to 128 printable ASCII characters excluding spaces.
 aws/mwaa-serverless/workflow read: GetWorkflow leaves out WorkflowVersion, which no field maps. Optional.
 aws/mwaa-serverless/workflow delete: DeleteWorkflow leaves out WorkflowVersion, which no field maps. Version to delete. Omit to delete the entire workflow and its versions.

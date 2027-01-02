@@ -255,7 +255,7 @@ export const handler: LambdaHandler<typeof lambda> = async (event) => {
 };
 ```
 
-## Archives, global endpoints and API destinations
+## Archives, global endpoints, connections and API destinations
 
 Import these low-level classes from `eventBridge` in `@notation/aws/resources`.
 
@@ -265,6 +265,7 @@ Import these low-level classes from `eventBridge` in `@notation/aws/resources`.
 | :--- | :--- | :--- |
 | [`EventBridgeArchive`](#archive) | Events of a bus that you can replay later | **Untested** |
 | [`EventBridgeEndpoint`](#global-endpoint) | An endpoint that fails over between two regions | **Untested** |
+| [`EventBridgeConnection`](#connection) | The credentials for an HTTPS API | **Untested** |
 | [`EventBridgeApiDestination`](#api-destination) | A URL that rules and pipes can send events to | **Untested** |
 
 Names are fixed, and deploy refuses a name that already exists. AWS doesn't document how an update clears `Description` and some other fields. An archive and an endpoint therefore require them, and need a description that isn't empty.
@@ -327,6 +328,47 @@ Create the health check, the role and the bus of the second region outside this 
 
 Deploy needs the permissions `CreateEndpoint`, `DescribeEndpoint`, `UpdateEndpoint` and `DeleteEndpoint` of `events`, and `iam:PassRole` for the role.
 
+### Connection
+
+A connection holds the credentials with which EventBridge calls an API. API destinations use it, and so do tasks of Step Functions that call an HTTP endpoint. Set the environment variable `CRM_API_KEY` to the key of the API:
+
+```ts [infra/crm-connection.ts]
+import { eventBridge } from "@notation/aws/resources";
+import { sources } from "@notation/std/resources";
+
+const apiKey = new sources.Env("crm-api-key", {
+  config: { key: "CRM_API_KEY", version: "1" },
+});
+
+export const crmConnection = new eventBridge.EventBridgeConnection("crm:connection", {
+  config: {
+    Name: "crm",
+    AuthorizationType: "API_KEY",
+    ApiKeyAuthParameters: { ApiKeyName: "x-api-key" },
+    ApiKeyValue: apiKey.credentials.value, // <- takes only a credential
+  },
+});
+```
+
+The `AuthorizationType` decides which two parameters the connection needs:
+
+| `AuthorizationType` | Parameters | Secret |
+| :--- | :--- | :--- |
+| `"API_KEY"` | `ApiKeyAuthParameters` | `ApiKeyValue` |
+| `"BASIC"` | `BasicAuthParameters` | `Password` |
+| `"OAUTH_CLIENT_CREDENTIALS"` | `OAuthParameters` | `ClientSecret` |
+
+Deploy waits until EventBridge has authorized the connection, and fails with the reason if it can't. Correct the cause and deploy again, and deploy sends the secret once more. The outputs are `ConnectionArn`, and `SecretArn` for the secret in Secrets Manager in which EventBridge keeps the credentials.
+
+- **Change the secret and its `version` together.** EventBridge takes a change of the authorization only with the secret, and deploy has the value only when the credential changes. To change `ApiKeyName`, for example, also set a new `version`. Without `version` or `track`, each deploy sends the secret again, and EventBridge authorizes the connection again.
+- **`InvocationHttpParameters` and `OAuthHttpParameters` can't have secrets.** They add headers, query parameters and fields of the body to each request. Notation would store their values in the state as plain text, so each entry needs `IsValueSecret: false`. Put the secret of the API in one of the three parameters above instead. If someone adds HTTP parameters outside your code, deploy refuses to change the authorization, because this could drop them.
+- **For a private API, set `InvocationConnectivityParameters`** to a resource configuration of VPC Lattice. For a private OAuth endpoint, set `ConnectivityParameters`. Remove them to use the public endpoint again. Private connections can take several minutes.
+- `Name` can't change. `Description`, `KmsKeyIdentifier` and the HTTP parameters can change but not be removed. `KmsKeyIdentifier` takes the ARN of a key.
+- Deploy refuses a name that already exists. It also refuses to change or delete a connection that someone deleted and created again outside your code.
+- **Deleting the connection deletes the credentials and loses its ARN.** API destinations that use it can't send events any more. Deploy and destroy ask you to approve this loss first.
+
+Deploy needs the permissions `CreateConnection`, `DescribeConnection`, `UpdateConnection` and `DeleteConnection` of `events`, permissions of `secretsmanager` to create, change and delete the secret, and `iam:CreateServiceLinkedRole` for the first connection of an account.
+
 ### API destination
 
 An API destination is an HTTP endpoint that a rule or a pipe can send events to. Set the environment variable `CRM_WEBHOOK_URL` to its URL:
@@ -334,6 +376,7 @@ An API destination is an HTTP endpoint that a rule or a pipe can send events to.
 ```ts [infra/crm.ts]
 import { eventBridge } from "@notation/aws/resources";
 import { sources } from "@notation/std/resources";
+import { crmConnection } from "./crm-connection";
 
 const crmUrl = new sources.Env("crm-url", {
   config: { key: "CRM_WEBHOOK_URL" },
@@ -343,8 +386,7 @@ export const crm = new eventBridge.EventBridgeApiDestination("crm", {
   config: {
     Name: "crm",
     Description: "Sends new orders to the CRM",
-    ConnectionArn:
-      "arn:aws:events:eu-north-1:123456789012:connection/crm/11111111-2222-3333-4444-555555555555",
+    ConnectionArn: crmConnection.outputRef("ConnectionArn"),
     InvocationEndpoint: crmUrl.credentials.value, // <- stays out of state
     HttpMethod: "POST",
     InvocationRateLimitPerSecond: 50,
@@ -356,7 +398,7 @@ The output `ApiDestinationArn` is the ARN for the target of a rule or a pipe.
 
 - **The URL can be a secret.** Anyone who has the URL of a webhook with a token can often send to it. Plans, logs and errors never show `InvocationEndpoint`, but **the state stores a URL that you write as plain text in your code**. Always pass the URL of a webhook from a [credential source](../../core/secrets.md#external-sources), as above.
 - Deploy can't see that someone changed the URL outside Notation.
-- Create the connection, which holds the credentials for the endpoint, outside Notation.
+- `ConnectionArn` is the output of a [connection](#connection), which holds the credentials for the endpoint.
 - `Description` and `InvocationRateLimitPerSecond` are optional. Once set, they can change but not be removed.
 - **Deleting the API destination loses its ARN**, and the rules and pipes that use the ARN can't send to it any more. Deploy and destroy ask you to approve this loss first.
 
