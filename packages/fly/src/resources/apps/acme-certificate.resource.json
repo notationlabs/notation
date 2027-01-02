@@ -1,0 +1,18 @@
+{
+  "blueprint": "fly/apps/certificate",
+  "level": "untested",
+  "name": "AcmeCertificate",
+  "deletes": "certificates, including one that was uploaded",
+  "createCall": "POST /v1/apps/{app_name}/certificates/acme",
+  "fields": {
+    "app_name": {
+      "external": true
+    },
+    "key_types": {
+      "required": true
+    }
+  },
+  "waitStates": {},
+  "notFoundEvidence": false,
+  "parentCall": "GET /v1/apps/{app_name}/certificates"
+}

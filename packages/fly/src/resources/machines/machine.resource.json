@@ -1,0 +1,74 @@
+{
+  "blueprint": "fly/machines/machine",
+  "level": "untested",
+  "name": "Machine",
+  "deletes": false,
+  "fields": {
+    "app_name": {
+      "external": true
+    },
+    "image_pins": {
+      "writeOnly": true,
+      "clearByOmission": true
+    },
+    "skip_secrets": {
+      "writeOnly": true,
+      "clearByOmission": true
+    },
+    "skip_launch": {
+      "writeOnly": true,
+      "clearByOmission": true
+    },
+    "min_secrets_version": {
+      "writeOnly": true,
+      "clearByOmission": true
+    },
+    "config": {
+      "external": true,
+      "writeOnly": true
+    }
+  },
+  "omitFields": ["lease_ttl", "skip_service_registration"],
+  "omitRequests": ["version", "include_leases", "current_version"],
+  "secrets": {
+    "incomplete_config.containers[].files[].secret_name": false,
+    "incomplete_config.containers[].secrets[].env_var": false,
+    "incomplete_config.containers[].secrets[].name": false,
+    "incomplete_config.files[].secret_name": false,
+    "incomplete_config.processes[].ignore_app_secrets": false,
+    "incomplete_config.processes[].secrets[].env_var": false,
+    "incomplete_config.processes[].secrets[].name": false,
+    "incomplete_config.services[].force_instance_key": false,
+    "private_ip": false
+  },
+  "sendValues": [
+    {
+      "call": "DELETE /v1/apps/{app_name}/machines/{machine_id}",
+      "path": "force",
+      "value": true,
+      "evidence": "Without it, the delete of a running Machine answers 412."
+    }
+  ],
+  "deletedStates": {
+    "state": ["destroyed"]
+  },
+  "waitStates": {
+    "state": [
+      "pending",
+      "creating",
+      "created",
+      "starting",
+      "restarting",
+      "updating",
+      "replacing",
+      "stopping",
+      "migrating"
+    ]
+  },
+  "failedStates": {
+    "state": ["failed", "launch_failed"]
+  },
+  "waitForDelete": true,
+  "notFoundEvidence": false,
+  "parentCall": "GET /v1/apps/{app_name}/machines"
+}

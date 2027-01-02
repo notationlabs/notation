@@ -1,0 +1,44 @@
+{
+  "blueprint": "fly/volumes/volume",
+  "level": "untested",
+  "name": "Volume",
+  "deletes": "data",
+  "updateCalls": [
+    "PUT /v1/apps/{app_name}/volumes/{volume_id}",
+    "PUT /v1/apps/{app_name}/volumes/{volume_id}/extend"
+  ],
+  "omitFields": ["compute_image", "source_volume_id"],
+  "deletedStates": {
+    "state": [
+      "scheduling_destroy",
+      "pending_destroy",
+      "destroying",
+      "destroyed"
+    ]
+  },
+  "waitStates": {
+    "state": ["creating", "extending", "restoring", "hydrating", "recovering"]
+  },
+  "failedStates": {
+    "state": ["failed"]
+  },
+  "fields": {
+    "app_name": {
+      "external": true
+    },
+    "auto_backup_enabled": {
+      "required": true
+    },
+    "snapshot_retention": {
+      "required": true
+    },
+    "size_gb": {
+      "required": true
+    },
+    "snapshot_id": {
+      "external": true
+    }
+  },
+  "notFoundEvidence": false,
+  "parentCall": "GET /v1/apps/{app_name}/volumes"
+}
