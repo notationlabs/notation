@@ -160,7 +160,12 @@ priv fn decide(
             }
         }
         certain = !may_disappear(change, params) || compare(kind, record, settled, false).decision != .Noop
-        if certain { settled = params.clone() }
+        if certain {
+            // Only this machine changes a code file or an archive, and the
+            // read of a file refuses content that the record doesn't have.
+            if is_file(record.instance()) { return change }
+            settled = params.clone()
+        }
     }
     let live = match options.observed {
         .Some(read) => read.output.clone(),
