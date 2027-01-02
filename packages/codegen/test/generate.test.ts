@@ -1157,6 +1157,66 @@ describe("a create that can return the resource with the same unique name", () =
     expect(() => generate(b, spec)).toThrow("No call lists the resources");
   });
 
+  it("searches with the read if that takes the name in place of the key", () => {
+    const cluster = loadBlueprint(
+      join(repo, `${awsInstalled}ecs/cluster.json`),
+    );
+    const required = { required: true };
+    const choose = (b = cluster, race = {}, more = {}) =>
+      generate(b, {
+        blueprint: b.id,
+        deletes: false,
+        tags: false,
+        acceptCreateRace: {
+          createEvidence: "The same arguments return the existing cluster.",
+          readEvidence: "The name is unique in the account and Region.",
+          ...race,
+        },
+        deletedStates: { status: ["INACTIVE"] },
+        missingReasons: { "failures[].reason": ["MISSING"] },
+        waitStates: { attachmentsStatus: ["UPDATE_IN_PROGRESS"] },
+        updateCalls: ["UpdateCluster", "PutClusterCapacityProviders"],
+        fields: {
+          clusterName: required,
+          settings: required,
+          configuration: { ...required, external: true },
+          capacityProviders: { ...required, external: true },
+          defaultCapacityProviderStrategy: { ...required, external: true },
+          serviceConnectDefaults: { ...required, external: true },
+        },
+        ...more,
+      }).code;
+    expect(() => choose()).toThrow(
+      "If DescribeClusters also finds a resource by its clusterName in place of clusterArn, set acceptCreateRace.readByNameEvidence",
+    );
+    const race = { readByNameEvidence: "It takes names or full ARNs." };
+    const search = /const findExisting = [^]+?\n\s*\};\n/.exec(
+      choose(cluster, race),
+    )![0];
+    expect(search).toMatch(/clusters: \[\s*params\.ClusterName,?\s*\]/);
+    expect(search).toContain("[entry.clusterName], [params.ClusterName]");
+    // A deleted cluster doesn't block a new one, and a failed read does.
+    expect(search).toContain('!["INACTIVE"].includes(String(entry.status))');
+    expect(search).toContain('!["MISSING"].includes(String(entry.reason))');
+
+    // The name alone doesn't say which of the resources it is.
+    const b = structuredClone(cluster);
+    b.identity.lookups![0]!.fields = ["clusterName", "settings"];
+    expect(() => choose(b, race)).toThrow("before the create.");
+    const listed = { ...spec.acceptCreateRace, ...race };
+    expect(() =>
+      generate(activity, { ...spec, acceptCreateRace: listed }),
+    ).toThrow("Leave out readByNameEvidence, because ListActivities lists");
+    b.identity.fields = ["clusterName"];
+    for (const call of b.calls) {
+      const key = call.sends.find(
+        (entry) => "field" in entry && entry.field === "clusterArn",
+      );
+      if (key) Object.assign(key, { field: "clusterName" });
+    }
+    expect(() => choose(b, race)).toThrow("because deploy reads the key");
+  });
+
   it("refuses a search that could miss a resource or print a secret", () => {
     const failing = structuredClone(activity);
     failing.calls
