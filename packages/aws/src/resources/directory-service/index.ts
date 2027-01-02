@@ -1,4 +1,6 @@
+export * from "./directory-service-ad-assessment";
 export * from "./directory-service-ca-enrollment-policy";
+export * from "./directory-service-certificate";
 export * from "./directory-service-client-authentication";
 export * from "./directory-service-conditional-forwarder";
 export * from "./directory-service-directory-data-access";

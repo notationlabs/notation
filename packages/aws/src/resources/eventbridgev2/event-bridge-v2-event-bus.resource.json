@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/eventbridgev2/event-bus",
+  "level": "untested",
+  "omitRequests": ["ClientToken"],
+  "deletes": "stored events",
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't say how to remove Description. Set it to another value instead."
+    },
+    "StorageConfiguration": {
+      "default": { "RetentionPeriodInDays": 1 },
+      "clear": { "RetentionPeriodInDays": 1 }
+    },
+    "EncryptionConfiguration": { "external": true }
+  }
+}

@@ -12,6 +12,8 @@ AWS Backup copies your data on a schedule and keeps the copies as recovery point
 | [`BackupRestoreTestingPlan`](#restore-testing-plan-and-selection)      | When restore tests run                    | **Untested** |
 | [`BackupRestoreTestingSelection`](#restore-testing-plan-and-selection) | What a restore test restores              | **Untested** |
 | [`BackupTieringConfiguration`](#tiering-configuration)                 | When backups of S3 move to a cheaper tier | **Untested** |
+| [`BackupSelection`](#backup-selection)                                 | The resources that a backup plan backs up | **Untested** |
+| [`BackupAccessPoint`](#backup-access-point)                            | Read-only access to a backup of S3        | **Untested** |
 
 AWS Backup is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -19,14 +21,14 @@ AWS Backup is an [optional service](./overview.md#optional-services), so install
 @pm.add("@notation/blueprints-aws-backup")
 ```
 
-Notation doesn't manage backup vaults, backup selections or legal holds. Create them outside Notation. A backup plan backs up nothing until you give it a backup selection.
+Notation doesn't manage backup vaults or legal holds. Create them outside Notation. A backup plan backs up nothing until you give it a [backup selection](#backup-selection).
 
 ## What the resources have in common
 
 Import the classes from the path of the service, `@notation/aws/resources/backup`.
 
 - **Names are fixed**, except the name of a backup plan. Deploy refuses a change of a name, and fails if the name already exists in the account and region.
-- **`Tags` is an object**, such as `{ team: "data" }`. Deploy removes a tag that isn't in your code. Restore testing selections have no tags.
+- **`Tags` is an object**, such as `{ team: "data" }`. Deploy removes a tag that isn't in your code. Backup selections and restore testing selections have no tags.
 - **Deploy compares each object or list as a whole** with what AWS returns. If AWS adds a value for a setting that your code leaves out, such as the schedule of a rule, deploy finds a difference every time and updates the resource again. Add the value to your code.
 
 ## Backup plan
@@ -56,7 +58,7 @@ export const daily = new BackupPlan("daily", {
 
 An update makes a new version of the plan, and AWS keeps up to 2,000 versions. A changed rule applies to later backups. It leaves existing recovery points as they were. A backup that moves to cold storage must be kept at least 90 days after the move.
 
-AWS refuses to delete a plan that has backup selections, so delete them first. Deleting the plan keeps its recovery points.
+AWS refuses to delete a plan that has backup selections. A selection that takes the plan's ID from `outputRef` is deleted first. Deleting the plan keeps its recovery points.
 
 | Parameter                | Description                                                                            |
 | :----------------------- | :------------------------------------------------------------------------------------- |
@@ -66,6 +68,43 @@ AWS refuses to delete a plan that has backup selections, so delete them first. D
 | `ScanSettings`           | Malware scans, with a `ScannerRoleArn`. When you remove it, deploy sends an empty list |
 
 Deploy needs the permissions `CreateBackupPlan`, `GetBackupPlan`, `UpdateBackupPlan`, `DeleteBackupPlan`, `ListTags`, `TagResource` and `UntagResource` of `backup`, and `iam:PassRole` for a scanner role.
+
+## Backup selection
+
+A backup selection says what a plan backs up, and with which role. This one picks the DynamoDB tables of one region with the tag `backup: daily`:
+
+```ts [infra/backup.ts]
+import { BackupSelection } from "@notation/aws/resources/backup";
+
+export const dailyTables = new BackupSelection("daily:tables", {
+  config: {
+    BackupPlanId: daily.outputRef("BackupPlanId"),
+    SelectionName: "shop-tables",
+    IamRoleArn: "arn:aws:iam::123456789012:role/backup",
+    Resources: ["arn:aws:dynamodb:eu-west-1:123456789012:table/*"],
+    Conditions: {
+      StringEquals: [
+        { ConditionKey: "aws:ResourceTag/backup", ConditionValue: "daily" },
+      ],
+    },
+  },
+});
+```
+
+| Parameter                                     | Description                                                              |
+| :-------------------------------------------- | :----------------------------------------------------------------------- |
+| `BackupPlanId`, `SelectionName`, `IamRoleArn` | Required                                                                 |
+| `Resources`, `NotResources`                   | ARNs to include and exclude. `*` can only be at the end of an ARN prefix |
+| `Conditions`                                  | Tags that a resource must have. All of them must match                   |
+| `ListOfTags`                                  | Tags of which one must match                                             |
+
+**Without `Resources` and conditions, the plan backs up everything that AWS Backup supports in the account.**
+
+**AWS can't change a selection**, so deploy refuses any change. Declare another selection with another ID, deploy, then remove the old one. Deploy can't see whether the settings in AWS differ from your code.
+
+Destroying a selection stops later backups of its resources. The existing recovery points stay.
+
+Deploy needs the permissions `CreateBackupSelection`, `GetBackupSelection` and `DeleteBackupSelection` of `backup`, and `iam:PassRole` for the role.
 
 ## Framework
 
@@ -228,3 +267,27 @@ Objects that already moved stay in the cheaper tier until their backups are dele
 | `ResourceSelection`        | Required. Up to 5 rules, each with `ResourceType`, `Resources` and `TieringDownSettingsInDays`, which is 60 or more |
 
 Deploy needs the permissions `CreateTieringConfiguration`, `GetTieringConfiguration`, `UpdateTieringConfiguration`, `DeleteTieringConfiguration`, `ListTags`, `TagResource` and `UntagResource` of `backup`.
+
+## Backup access point
+
+A backup access point lets you read the objects in a backup of an S3 bucket without a restore:
+
+```ts [infra/backup.ts]
+import { BackupAccessPoint } from "@notation/aws/resources/backup";
+
+export const inspect = new BackupAccessPoint("inspect", {
+  config: {
+    Name: "shop-inspect",
+    RecoveryPointArn:
+      "arn:aws:backup:eu-west-1:123456789012:recovery-point:1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+  },
+});
+```
+
+**AWS keeps the recovery point while it has an access point**, even after the end of its lifecycle. Destroy the access point to let AWS delete it. Don't delete the S3 access point that AWS makes for it, because the recovery point then stays protected.
+
+Only `Tags` can change. For a continuous backup, set the moment in `AccessPointMetadata`, as `AccessPointInTime`. `AccessPointPolicy` sets the first policy of the S3 access point. Deploy can't see whether these settings differ from your code.
+
+A name must be unique among the S3 access points of the account and region, and AWS can refuse to reuse one soon after a delete. Deploy waits until the access point is available, and until it is gone after a destroy.
+
+Deploy needs the permissions `CreateBackupAccessPoint`, `DescribeBackupAccessPoint`, `DeleteBackupAccessPoint`, `ListTags`, `TagResource` and `UntagResource` of `backup`, and `GetAccessPoint`, `CreateAccessPoint` and `DeleteAccessPoint` of `s3`. A policy also needs `s3:PutAccessPointPolicy`.

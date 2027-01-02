@@ -1,0 +1,72 @@
+{
+  "blueprint": "aws/codedeploy/deployment-group",
+  "level": "untested",
+  "key": ["applicationName", "deploymentGroupName"],
+  "tags": false,
+  "omitRequests": [
+    "newDeploymentGroupName",
+    "ec2TagSet",
+    "ec2TagSet.ec2TagSetList",
+    "ec2TagSet.ec2TagSetList[][].Key",
+    "ec2TagSet.ec2TagSetList[][].Value",
+    "ec2TagSet.ec2TagSetList[][].Type",
+    "onPremisesTagSet",
+    "onPremisesTagSet.onPremisesTagSetList",
+    "onPremisesTagSet.onPremisesTagSetList[][].Key",
+    "onPremisesTagSet.onPremisesTagSetList[][].Value",
+    "onPremisesTagSet.onPremisesTagSetList[][].Type"
+  ],
+  "deletes": "deployment history",
+  "fields": {
+    "autoScalingGroups": { "external": true, "writeOnly": true },
+    "applicationName": { "external": true },
+    "deploymentConfigName": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove deploymentConfigName. Set it to another value instead."
+    },
+    "ec2TagFilters": {
+      "rejectClear": "AWS doesn't say how to remove ec2TagFilters. Set it to another value instead."
+    },
+    "onPremisesInstanceTagFilters": {
+      "rejectClear": "AWS doesn't say how to remove onPremisesInstanceTagFilters. Set it to another value instead."
+    },
+    "serviceRoleArn": { "external": true },
+    "triggerConfigurations": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove triggerConfigurations. Set it to another value instead."
+    },
+    "alarmConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove alarmConfiguration. Set it to another value instead."
+    },
+    "autoRollbackConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove autoRollbackConfiguration. Set it to another value instead."
+    },
+    "outdatedInstancesStrategy": {
+      "rejectClear": "AWS doesn't say how to remove outdatedInstancesStrategy. Set it to another value instead."
+    },
+    "deploymentStyle": {
+      "rejectClear": "AWS doesn't say how to remove deploymentStyle. Set it to another value instead."
+    },
+    "blueGreenDeploymentConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove blueGreenDeploymentConfiguration. Set it to another value instead."
+    },
+    "loadBalancerInfo": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove loadBalancerInfo. Set it to another value instead."
+    },
+    "ecsServices": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove ecsServices. Set it to another value instead."
+    },
+    "ec2DeploymentOptions": {
+      "rejectClear": "AWS doesn't say how to remove ec2DeploymentOptions. Set it to another value instead."
+    },
+    "deploymentQueue": {
+      "rejectClear": "AWS doesn't say how to remove deploymentQueue. Set it to another value instead."
+    },
+    "terminationHookEnabled": {
+      "rejectClear": "AWS doesn't say how to remove terminationHookEnabled. Set it to another value instead."
+    }
+  }
+}
