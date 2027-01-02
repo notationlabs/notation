@@ -7788,8 +7788,24 @@ function operationBodies(
         `throw mapToStandardError(error, { known: matchError(error, ${client.method(operation.call)}) });`,
       ];
     }
+    const known = `matchError(error, ${client.method(operation.call)})`;
+    const missing = '{ kind: "not found" as const }';
+    // The blueprint can list a 404 without saying what it means. Then the
+    // evidence of the decisions counts, and not the kind of that error.
+    const hasVague404 =
+      isSharedLayout(context.layout) &&
+      context.blueprint.errors.some(
+        ({ kind, status, calls }) =>
+          status === 404 &&
+          kind !== "not found" &&
+          (!calls || namesCall(calls, operation.call.name)),
+      );
     return [
-      `const known = matchError(error, ${client.method(operation.call)})${isStrict || handlesNotFound(context, operation) ? "" : ' ?? (errorMetadata(error)?.status === 404 ? { kind: "not found" as const } : undefined)'};`,
+      isStrict || handlesNotFound(context, operation)
+        ? `const known = ${known};`
+        : hasVague404
+          ? `const known = errorMetadata(error)?.status === 404 ? ${missing} : ${known};`
+          : `const known = ${known} ?? (errorMetadata(error)?.status === 404 ? ${missing} : undefined);`,
       ...notFound,
     ];
   };
