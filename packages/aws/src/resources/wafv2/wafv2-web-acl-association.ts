@@ -1,17 +1,21 @@
 // Checking level: untested
 import * as v from "valibot";
-import {
-  resource,
-  ResourceNotFoundError,
-  ResourceOperationPendingError,
-} from "@notation/resource";
+import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import {
   mapToStandardCreateError,
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { wafv2Client } from "./client";
+import { notReady } from "./shared";
 import { WAFV2WebACL } from "./wafv2-web-acl";
+
+/** What a new association waits for. */
+const parts = {
+  what: "the web ACL and the resource",
+  advice:
+    "Check that both ARNs exist, and that the web ACL has the scope REGIONAL and is in the region of the resource.",
+};
 
 export type WAFV2WebACLAssociationKey = {
   ResourceArn: string;
@@ -87,7 +91,7 @@ export const WAFV2WebACLAssociation =
     // resource that is reported as existing.
     create: async ({ ResourceArn, WebACLArn }) => {
       const current = await currentWebACL(ResourceArn).catch((error) => {
-        throw notReady(error) ?? error;
+        throw notReady(error, parts) ?? error;
       });
       if (current === WebACLArn) {
         throw new Error(
@@ -104,7 +108,9 @@ export const WAFV2WebACLAssociation =
         await waf.associateWebACL({ ResourceArn, WebACLArn });
       } catch (error) {
         const known = matchError(error, waf.associateWebACL);
-        throw notReady(error) ?? mapToStandardCreateError(error, { known });
+        throw (
+          notReady(error, parts) ?? mapToStandardCreateError(error, { known })
+        );
       }
     },
 
@@ -151,27 +157,3 @@ const notFound = (cause: unknown) =>
         cause,
       })
     : undefined;
-
-/**
- * Returns the error that makes deploy try again while the web ACL or the
- * resource is new. AWS says that a new web ACL can take several minutes until
- * an association can use it.
- */
-function notReady(cause: unknown): ResourceOperationPendingError | undefined {
-  const code = matchError(cause)?.code;
-  if (
-    code !== "WAFNonexistentItemException" &&
-    code !== "WAFUnavailableEntityException"
-  ) {
-    return undefined;
-  }
-  return new ResourceOperationPendingError(
-    "Waiting for AWS WAF to find the web ACL and the resource",
-    {
-      retryAfterMs: 15_000,
-      cause,
-      advice:
-        "Check that both ARNs exist, and that the web ACL has the scope REGIONAL and is in the region of the resource.",
-    },
-  );
-}

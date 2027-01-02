@@ -99,7 +99,7 @@ export const shop = new OpenSearchDomain("search:shop", {
 });
 ```
 
-Deploy refuses a password as plain text, because the state would contain it. It stores `MasterUserName` in the state, but hides it in plans. A new user name needs a new password too.
+Deploy refuses a password as plain text. The state has only a [hash](../../core/state.md#secret-values) of `MasterUserName`, and plans hide it. A new user name needs a new password too.
 
 AWS never returns the master user, nor the `MasterUserName` and `MasterBackendRole` of `SAMLOptions`. So deploy can't see a change that was made outside your code.
 

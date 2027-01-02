@@ -75,7 +75,7 @@ Destroy, and a deploy without the account in your code, refuse to delete the acc
 ### Limits of an account
 
 - **Email and name** – Deploy can only set `Email`, `Name`, `RoleName` and `IamUserAccessToBilling` when it creates the account. It doesn't see a later change in the account, so leave the values in your code as they are.
-- **Personal data** – Plans, logs and errors hide `Email` and `Name`, but the [state](../../core/state.md) stores them as plain text.
+- **Personal data** – Plans, logs and errors hide `Email` and `Name`. The [state](../../core/state.md#secret-values) has only a salted hash of each, but someone who reads it can guess the value and check the guess.
 - **Interrupted deploys** – If a deploy stops while AWS creates the account, the next one can fail because the email address is taken. Look for the account in AWS Organizations. Notation doesn't take it over.
 - **Existing accounts** – Notation doesn't invite accounts, and doesn't create GovCloud accounts.
 

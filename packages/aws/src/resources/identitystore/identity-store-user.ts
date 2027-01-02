@@ -199,7 +199,7 @@ const identityStoreUserSchema = identityStoreUser.defineSchema({
 /**
  * Untested. Replacement is disabled. A person who signs in through IAM Identity
  * Center. Create fails if another user has the name. Plans and errors hide the
- * personal data, but the state has it as text.
+ * personal data, and the state has only hashes of it.
  *
  * Follows the blueprint `aws/identitystore/user` at version 1.0.0.
  */

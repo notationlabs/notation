@@ -30,6 +30,7 @@ import {
   type Tags,
 } from "src/resources/utils/tags";
 import { keepContext } from "src/resources/utils/wait";
+import { waitingLong } from "src/resources/utils/wait-long";
 import { amazonOpenSearchServiceClient } from "./client";
 import {
   knownMembers,
@@ -42,7 +43,6 @@ import {
   removedMessage,
   removedSetting,
   STALE_READS,
-  waitingLong,
   waitsSince,
   withLive,
   type Context,
