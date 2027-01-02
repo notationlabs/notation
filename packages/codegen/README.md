@@ -37,6 +37,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                                                                                                                       |
 | `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                                                                                                                        |
 | `deletedStates`                                      | For AWS, the values of a state that mean the resource is gone, such as `{ "State": ["deleted"] }`, if the blueprint doesn't say. Use `{}` if the read never returns a deleted resource                                                                                                    |
+| `missingReasons`                                     | For AWS, the reason with which a read lists a missing resource among its failures, such as `{ "failures[].reason": ["MISSING"] }`. See [reads](#reads-of-aws-resources)                                                                                                                   |
 | `waitStates`                                         | For AWS, the values of a state that mean the resource is still changing, such as `{ "State": ["creating"] }`, if codegen can't tell. Use `{}` to wait for no state                                                                                                                        |
 | `waitForDelete`                                      | For AWS, whether deploy waits after a delete until a read no longer finds the resource, if the blueprint doesn't say. See [waits](#waits-for-aws-resources)                                                                                                                               |
 | `readLagsCreate`, `readLagSeconds`                   | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                                                                                                                                                                |
@@ -67,6 +68,8 @@ Codegen refuses a list whose entries lack the key, or whose next page it can't f
 
 A read can return each kind of resource in its own list, as `DescribeAlarms` does for metric, composite and log alarms. Set `readList` to the list of the kind that the resource has, and choose the calls of the same kind in `createCall` and `updateCalls`. The read asks for every kind, and fails if the key belongs to another kind. An update and a delete read the resource first, and fail if another kind has the key by then. Codegen can send only a list option that has known values, such as `AlarmTypes`. Check that the service needs no other option to return every list. Check its permissions too, and cover them in `readEvidence`. For example, `DescribeAlarms` returns composite alarms only to a role that may call it on `*`. With less, the read might miss a composite alarm, and the create might overwrite it. Say in the resource's docs which permission the read needs.
 
+A read that takes a list can answer without an error and list what it couldn't read, such as `failures` of `DescribeServices`. Codegen then asks for `missingReasons`, the values that mean that the resource doesn't exist. With any other failure, the read throws, because deploy would otherwise take the resource for missing and create it again. Use only a value that the provider's docs give this meaning. If a value is missing here, a read of a deleted resource throws, and a delete can't finish. Use `{}` if the service leaves a missing resource out of the failures, or doesn't say how it reports one.
+
 An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
 
 An idempotency token that a call requires gets a new random value for each request.
@@ -75,9 +78,7 @@ An idempotency token that a call requires gets a new random value for each reque
 
 Some calls take a list of resources, such as `RegisterTargets` with `Targets`. Each request then sends a list with only this resource.
 
-Calls such as `AddListenerCertificates` and `RemoveTags` change only the entries that they get. Another call could replace the whole list, and remove entries that deploy didn't create. Codegen asks for `listEvidence` that a call such as `SetRulePriorities` keeps the entries that the request leaves out. Write the resource by hand if the call replaces the list.
-
-Codegen refuses such a resource if its read lists failures, such as `errors` of `BatchGetField`. Deploy can't tell there whether the resource is missing or can't be read.
+Calls such as `AddListenerCertificates` and `RemoveTags` change only the entries that they get. Another call could replace the whole list, and remove entries that deploy didn't create. Codegen asks for `listEvidence` that a call such as `SetRulePriorities` keeps the entries that the request leaves out, and names every call that needs it. Write the resource by hand if the call replaces the list.
 
 ## Several calls for an operation
 
@@ -119,7 +120,7 @@ Many AWS calls return before the service has finished. If the blueprint gives th
 
 The state can be inside an object, such as `State.Code` of a load balancer. Name it that way in `waitStates` and `deletedStates`.
 
-If the blueprint waits after a delete for a state such as `INACTIVE` or `unused`, codegen asks for `deletedStates`, because a resource that still exists can have that state too. Name a value that only a deleted resource has. For example, a target that isn't registered has the `TargetHealth.Reason` `Target.NotRegistered`, but a registered one can also be `unused`.
+If the blueprint waits after a delete for a state such as `INACTIVE` or `unused`, codegen asks for `deletedStates`, because a resource that still exists can have that state too. Name a value that only a deleted resource has. For example, a target that isn't registered has the `TargetHealth.Reason` `Target.NotRegistered`, but a registered one can also be `unused`. In the same way, `OutOfService` of `DescribeInstanceHealth` can mean that a registered instance fails its health check, so it is a wrong answer for an instance of a Classic Load Balancer.
 
 Codegen leaves out a state that another resource or a person has to end, such as `PENDING_ACCEPTANCE`. It takes a state such as `FAILED` for a failure of the create or the update, even if the blueprint only lists the value. Check the `changing` and `failed` lists in the generated code, and set `waitStates` if they are wrong.
 

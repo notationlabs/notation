@@ -840,7 +840,10 @@ describe("an AWS resource that the calls take in a list", () => {
   };
 
   it("sends a list with only this resource", () => {
-    const { code } = generate(certificate, spec);
+    // The default certificate of the listener is in the list too.
+    const deletedStates = { IsDefault: ["true"] };
+    const { code } = generate(certificate, { ...spec, deletedStates });
+    expect(code).toContain('!["true"].includes(String(entry.IsDefault))');
     const list = (source: string) =>
       `Certificates: [{ CertificateArn: ${source}.CertificateArn, }]`;
     expect(code).toContain(list("params"));
@@ -863,12 +866,42 @@ describe("an AWS resource that the calls take in a list", () => {
     );
   });
 
-  it("refuses a read that can list why it failed", () => {
+  it("refuses evidence that no call needs", () => {
+    expect(() =>
+      generate(certificate, { ...spec, listEvidence: "It adds." }),
+    ).toThrow("No call needs listEvidence");
+  });
+
+  it("fails a read that lists another failure than a missing resource", () => {
     const b = structuredClone(certificate);
     b.calls
       .find((call) => call.name === "DescribeListenerCertificates")!
+      .returns.push(
+        { path: "errors[].code" } as never,
+        { path: "unprocessed[].Arn" } as never,
+      );
+    expect(() => generate(b, spec)).toThrow(
+      "lists what it can't read in errors and unprocessed. Set missingReasons",
+    );
+    const code = (missingReasons: Record<string, string[]>) =>
+      generate(b, { ...spec, missingReasons }).code;
+    expect(code({ "errors[].code": ["NotFound"] })).toContain(
+      'failures: [...(page.errors ?? []).filter((entry) => !["NotFound"].includes(String(entry.code))), ...(page.unprocessed ?? [])]',
+    );
+    expect(code({})).toContain("failures: [...(page.errors ?? []), ...");
+    // The failures of the read aren't about the delete.
+    b.calls
+      .find((call) => call.name === "RemoveListenerCertificates")!
       .returns.push({ path: "errors[].code" } as never);
-    expect(() => generate(b, spec)).toThrow("lists failures in errors");
+    expect(code({})).toContain(
+      'checkFailures("RemoveListenerCertificates", output.errors);',
+    );
+    expect(() => code({ "errors[].reason": ["NotFound"] })).toThrow(
+      "missingReasons needs one member of the entries in errors",
+    );
+    expect(() =>
+      generate(certificate, { ...spec, missingReasons: {} }),
+    ).toThrow("lists no failures for missingReasons");
   });
 });
 
@@ -1234,10 +1267,6 @@ describe("what an AWS service does without a word", () => {
     expect(choose(b, required)).not.toContain(check);
     b.fields.push({ ...named(b, "Arn"), name: "Failures" });
     remove.returns = [{ path: "Failures", field: "Failures" }];
-    expect(choose(b, required)).toContain(check);
-    // The failures of the read aren't about the delete.
-    called(b, "GetScheduleGroup").returns.push({ path: "Failures" } as never);
-    remove.returns = [{ path: "Failures" } as never];
     expect(choose(b, required)).toContain(check);
     // Some blueprints have only the members of the list's entries. One of them
     // can be the key, which the read returns too.

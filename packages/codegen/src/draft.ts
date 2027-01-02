@@ -708,6 +708,41 @@ export function generate(
   } else if (shape.list !== undefined || read.call.pageParameter) {
     unsupported("Need a direct read by key");
   }
+  const failed = failurePaths(blueprint, read, read);
+  const reason = Object.entries(spec.missingReasons ?? {});
+  if (spec.missingReasons && !failed.length) {
+    unsupported(`${read.call.name} lists no failures for missingReasons`);
+  }
+  if (failed.length) {
+    const lists = failed.join(" and ");
+    if (shape.list === undefined) {
+      unsupported(
+        `${read.call.name} lists failures in ${lists}, so deploy could take a resource that it can't read for missing`,
+      );
+    }
+    if (!spec.missingReasons) {
+      unsupported(
+        `${read.call.name} lists what it can't read in ${lists}. Set missingReasons to the values that mean that the resource doesn't exist, such as { "${failed[0]}[].reason": ["MISSING"] }, or to {} if it never lists a missing resource`,
+      );
+    }
+    const [[path, values] = []] = reason;
+    const list = failed.find((list) => path?.startsWith(`${list}[].`));
+    if (
+      reason.length > 1 ||
+      (path &&
+        (!list || !read.call.returns.some((entry) => entry.path === path)))
+    ) {
+      unsupported(
+        `missingReasons needs one member of the entries in ${lists} that ${read.call.name} returns`,
+      );
+    }
+    shape.failures = failed.map((name) => ({
+      list: name,
+      ...(name === list && {
+        missing: { path: path!.slice(`${name}[].`.length), values: values! },
+      }),
+    }));
+  }
   for (const op of [read, ...updates, remove]) {
     if (op === read && shape.list !== undefined) continue;
     const sent = sentFields(index, op.call);
@@ -2319,6 +2354,12 @@ type ReadShape = {
   /** The member whose given values mean that the resource is deleted. */
   deleted?: { path: string; values: string[] };
 
+  /**
+   * The lists of what the call couldn't read. An entry whose member has one of
+   * the `missing` values says that the resource doesn't exist.
+   */
+  failures?: { list: string; missing?: { path: string; values: string[] } }[];
+
   waits?: Waits;
 };
 
@@ -2516,21 +2557,21 @@ function entryProblem(
       list,
     })),
   );
-  if (!inLists.length) return undefined;
-  const read = operations.read.call;
-  const failures = read.returns
-    .map(({ path }) => path.replace(/\[\].*$/, ""))
-    .find((path) => FAILURES.test(path) || /errorDetails$/i.test(path));
-  if (failures) {
-    return `${read.name} lists failures in ${failures}, so deploy could take a resource that it can't read for missing`;
-  }
   const changesListed =
     /^(Batch)?(Add|Append|Associate|Attach|Authorize|Create|Delete|Deregister|Detach|Disassociate|Register|Remove|Tag|Untag)[A-Z]/;
-  const unsure = inLists.find(
-    ({ lifecycle, name }) => lifecycle !== "read" && !changesListed.test(name),
-  );
-  return unsure && !evidence
-    ? `${unsure.name} sends the resource as an entry of ${unsure.list}. Set listEvidence to the evidence that the call doesn't change or remove the entries that the request leaves out`
+  const unsure = inLists
+    .filter(
+      ({ lifecycle, name }) =>
+        lifecycle !== "read" && !changesListed.test(name),
+    )
+    .map(
+      ({ name, list }) => `${name} sends the resource as an entry of ${list}`,
+    );
+  if (evidence) {
+    return unsure.length ? undefined : "No call needs listEvidence";
+  }
+  return unsure.length
+    ? `${[...new Set(unsure)].join(", and ")}. Set listEvidence to the evidence that no such call changes or removes the entries that the request leaves out`
     : undefined;
 }
 
@@ -3754,7 +3795,7 @@ function tokenReplayProblem(
 
 /** Matches a list of the entries that a call failed for. */
 const FAILURES =
-  /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures))$/i;
+  /^(un(successful|processed)\w*|fail(ures|ed)\w*|errors|errorEntries|invalid\w+s|\w+(errors|failures|errordetails))$/i;
 
 /** A mapping whose path is in the method's input, with the blueprint's path. */
 type SentMapping = Mapping & { blueprintPath: string };
@@ -4797,7 +4838,7 @@ function findInList(
   client: ClientWriter,
   call: Call,
   request: string,
-  { list, others, members, deleted }: ReadShape,
+  { list, others, members, deleted, failures }: ReadShape,
   keys: Param[],
 ): string {
   const page = pageOf(call);
@@ -4817,8 +4858,12 @@ function findInList(
   });
   const keyOf = `(entry) => [${own.map(([entry]) => entry).join(", ")}]`;
   const taken = others?.map((list) => `...(${at(list)} ?? []).map(${keyOf})`);
+  const failed = failures?.map(
+    ({ list, missing }) =>
+      `...(${at(list)} ?? [])${missing ? `.filter((entry) => !${isDeleted("entry", missing)})` : ""}`,
+  );
   const input = page ? `{ ...${request}, ${page.sent}: token }` : request;
-  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""}${taken ? `, others: [${taken.join(", ")}]` : ""} }; }, ${keyOf}, [${own.map(([, key]) => key).join(", ")}])`;
+  return `findEntry(async (${page ? "token" : ""}) => { const page = await ${client.method(call)}(${input}); return { entries: ${entries}${deleted ? `?.filter((entry) => !${isDeleted("entry", deleted)})` : ""}${page ? `, next: page.${page.returned}` : ""}${taken ? `, others: [${taken.join(", ")}]` : ""}${failed ? `, failures: [${failed.join(", ")}]` : ""} }; }, ${keyOf}, [${own.map(([, key]) => key).join(", ")}])`;
 }
 
 /** The code that reads and changes a resource's tags. */
