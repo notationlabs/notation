@@ -12,8 +12,7 @@
       "clear": "ENABLED"
     },
     "Targets": {
-      "external": true,
-      "writeOnly": true
+      "external": true
     },
     "EventTypeIds": {
       "writeOnly": true

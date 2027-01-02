@@ -13,6 +13,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { codestarNotificationsClient } from "src/resources/codestar-notifications/client";
+import { withoutOutputs } from "src/resources/utils/without-outputs";
 import { replaceTags, tagMap, tagsOfMap } from "src/resources/utils/tags";
 
 const values = (
@@ -191,6 +192,7 @@ const keyRequest = (key: CodestarNotificationsNotificationRuleKey) => ({
 
 const readParams = (output: NonNullable<DescribeNotificationRuleOutput>) => ({
   Name: output.Name,
+  Targets: withoutOutputs(output.Targets, ["[].TargetStatus"]),
   DetailType: output.DetailType,
   Status: output.Status,
 });
