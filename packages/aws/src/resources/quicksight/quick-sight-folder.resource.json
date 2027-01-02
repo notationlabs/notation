@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/quicksight/folder",
+  "level": "untested",
+  "outputs": ["Arn"],
+  "deletes": "links to the assets in it",
+  "readCall": "DescribeFolder",
+  "updateCalls": ["UpdateFolder"],
+  "fields": {
+    "Permissions": {
+      "rejectReplace": "Change the permissions in QuickSight instead, and leave them in the code as they are"
+    }
+  }
+}

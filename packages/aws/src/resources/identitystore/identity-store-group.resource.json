@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/identitystore/group",
+  "level": "untested",
+  "deletes": "memberships, and the access that they give",
+  "omitRequests": ["Revision"],
+  "fields": {
+    "IdentityStoreId": {
+      "external": true
+    },
+    "DisplayName": {
+      "required": true,
+      "rejectReplace": "Deploy can only set this when it creates the group. Change it in IAM Identity Center instead, and leave this value in the code as it is"
+    },
+    "Description": {
+      "rejectReplace": "Deploy can only set this when it creates the group. Change it in IAM Identity Center instead, and leave this value in the code as it is"
+    }
+  }
+}

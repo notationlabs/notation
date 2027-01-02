@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/networkmanager/link-association",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "deletedStates": {
+    "LinkAssociationState": ["DELETED"]
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The request has only the three parts of the key. A link can have many devices and a device many links, so another association stays as it is.",
+    "readEvidence": "The read takes the same three IDs, and each of them has only one form."
+  },
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "DeviceId": {
+      "external": true
+    },
+    "LinkId": {
+      "external": true
+    }
+  }
+}

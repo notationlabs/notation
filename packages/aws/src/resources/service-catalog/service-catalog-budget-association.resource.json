@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/service-catalog/budget-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "AssociateBudgetWithResource links one budget to one product or portfolio, and the blueprint's identity has exactly these two values. It changes no other link, and can refuse a duplicate with DuplicateResourceException.",
+    "readEvidence": "ListBudgetsForResource takes the same ResourceId as the create and returns the budgets by name. BudgetName is the plain name of the budget, which has no other form."
+  },
+  "fields": {
+    "BudgetName": {
+      "external": true
+    }
+  }
+}

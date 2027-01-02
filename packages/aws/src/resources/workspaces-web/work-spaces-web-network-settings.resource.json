@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/workspaces-web/network-settings",
+  "level": "untested",
+  "name": "WorkSpacesWebNetworkSettings",
+  "deletes": false,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "vpcId": {
+      "external": true
+    },
+    "subnetIds": {
+      "external": true
+    },
+    "securityGroupIds": {
+      "external": true
+    }
+  }
+}

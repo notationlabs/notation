@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/dataexchange/revision",
+  "level": "untested",
+  "deletes": "assets",
+  "updateCall": "UpdateRevision",
+  "fields": {
+    "DataSetId": {
+      "external": true
+    },
+    "Comment": {
+      "clear": ""
+    }
+  },
+  "omitRequests": ["Finalized"]
+}

@@ -31,7 +31,11 @@ export const decisions = z.strictObject({
   newKeyEvidence: text.optional(),
   replayToken: text.optional(),
   acceptCreateRace: z
-    .strictObject({ createEvidence: text, readEvidence: text })
+    .strictObject({
+      createEvidence: text,
+      readEvidence: text,
+      readByNameEvidence: text.optional(),
+    })
     .optional(),
   listEvidence: text.optional(),
   tags: z

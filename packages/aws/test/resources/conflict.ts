@@ -68,7 +68,13 @@ export async function expectConflict({ prefix, first, second }: Conflict) {
         record.params,
       );
     const before = await read();
-    expect(before).toMatchObject(record.params);
+    // A generated read leaves out the inputs that can't change, except the key.
+    const { schema } = owner.subject;
+    const readable = Object.entries(record.params).filter(([name]) => {
+      const item = schema[name]!;
+      return !("immutable" in item && item.immutable) || name in before;
+    });
+    expect(before).toMatchObject(Object.fromEntries(readable));
 
     const other = await open(`${prefix}-other`, () => second(record.params));
     try {
