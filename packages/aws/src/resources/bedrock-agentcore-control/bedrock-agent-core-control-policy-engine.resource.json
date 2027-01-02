@@ -16,5 +16,8 @@
     }
   },
   "omitFields": ["policyInformationProviderConfiguration"],
+  "omitEvidence": {
+    "policyInformationProviderConfiguration": "AWS documents for UpdatePolicyEngine that only the providers and fields in the request change. To remove a provider, a request must name it."
+  },
   "waitForDelete": true
 }

@@ -5,6 +5,9 @@
   "deletes": "apps, tests and results of test runs",
   "newKeyEvidence": "The blueprint says that CreateProject returns the new resource, including its ARN. It records no unique name and no idempotency token.",
   "omitFields": ["environmentVariables"],
+  "omitEvidence": {
+    "environmentVariables": "Not known. AWS doesn't say whether an update keeps the variables, and nobody has tested it. The docs warn that an update might remove variables set outside Notation."
+  },
   "secrets": {
     "environmentVariables[].value": true
   },

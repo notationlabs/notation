@@ -240,7 +240,7 @@ With `EnforcementMode: "LOG_ONLY"`, AWS records the decision but doesn't block t
 
 **When you remove a policy, its rule stops at once**, also if it forbids something. Remove all policies of an engine before the engine.
 
-Deploy can't see whether `ValidationMode` differs from your code. It doesn't manage the guardrail providers of an engine, in `policyInformationProviderConfiguration`, and an update might remove those that you add outside Notation.
+Deploy can't see whether `ValidationMode` differs from your code. It doesn't manage the guardrail providers of an engine, in `policyInformationProviderConfiguration`, and an update keeps those that you add outside Notation.
 
 ## Browser and code interpreter
 

@@ -23,5 +23,8 @@
       "clear": 0
     }
   },
-  "omitFields": ["hostConfiguration"]
+  "omitFields": ["hostConfiguration"],
+  "omitEvidence": {
+    "hostConfiguration": "Not known. AWS doesn't say whether an update keeps the script, and nobody has tested it. The docs warn that an update might remove a script set outside Notation."
+  }
 }

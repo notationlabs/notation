@@ -6,6 +6,9 @@
   "deletes": "hosted configuration versions",
   "newKeyEvidence": "The blueprint records Id as the identifier of a configuration profile that CreateConfigurationProfile returns, with HTTP status 201. It records no unique name and no idempotency token.",
   "omitFields": ["Validators"],
+  "omitEvidence": {
+    "Validators": "Not known. AWS doesn't say whether an update keeps the validators, and nobody has tested it. The docs warn that an update might remove validators set outside Notation."
+  },
   "fields": {
     "ApplicationId": {
       "external": true
