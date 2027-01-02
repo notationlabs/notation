@@ -1,6 +1,6 @@
 Review the diff from `base.sha` to `HEAD`. If your input has a `task`, do only what it says.
 
-The hub runs the live tests, the typecheck and GitHub Actions while you review, and the change merges only if they pass. Don't run or wait for them, and don't ask for their results.
+The hub runs the live tests and the typecheck while you review, and GitHub checks the types and the generated files before the merge. The change merges only if they pass. Don't run or wait for them, and don't ask for their results.
 
 For `New resource` or `Update resources`, use `skills/implementing-a-blueprint/SKILL.md`. Check the level against the issue. Default to Standard. Reply with `fix` for a bug, a wrong level, a missing required check, or an unsafe change.
 
