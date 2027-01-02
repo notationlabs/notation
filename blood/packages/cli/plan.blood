@@ -112,11 +112,10 @@ pub struct PlanError {
 }
 
 /// The second plan of a placeholder doesn't read it again. Adds the drift that
-/// the first one found, unless deploy is sure to make another change, which
-/// leaves the drift to the next deploy.
-priv fn add_first_drift(mut change: Change, first: PlanNode, params: Map<str, std.json.Value>) {
+/// the first one found, which the update sets back.
+priv fn add_first_drift(mut change: Change, first: PlanNode) {
     change.ignored_drift = united(change.ignored_drift, first.ignored_drift)
-    if first.decision != .DriftUpdate || !(change.decision == .Noop || (change.decision == .Update && may_disappear(change, params))) {
+    if first.decision != .DriftUpdate || !(change.decision == .Noop || change.decision == .Update) {
         return
     }
     let diff = first.diff.clone() ?? Diff {}
@@ -443,13 +442,24 @@ priv fn read_step(
         fill_names(raw, mut node.params)
         node.params = Cloud.hide(node.id, node.kind, node.params)?
         let recovering = record.last_operation == .Creating
+        let detect_drift = !step.full && !recovering && !applying && options.detect_drift
+        let observed: Option<Observation> = .None
+        if detect_drift && record.needs_read {
+            // Only deploy can finish this read and record the outputs, and it
+            // stops before any change if the read fails. So plan goes on
+            // without the read if the provider is down.
+            match (try look(record.instance())) {
+                .Ok(.Some(live)) => { observed = .Some(Observation { output: live, invalid_fields: [] }) },
+                .Ok(.None) => {},
+                .Err(_) => { detect_drift = false },
+            }
+        }
         let change = decide(kind, record, node.params, Comparison {
             requested: options.replaces(node.id),
-            // Only deploy can finish an outstanding read and commit its outputs.
-            detect_drift: !step.full && !recovering && !record.needs_read && !applying && options.detect_drift,
+            detect_drift, observed,
             placeholder: is_placeholder(step), override: options.override_loss_protection.contains(node.id), may_keep: true,
         })?
-        if replacing is .Some(at) { add_first_drift(mut change, state.nodes[at], node.params) }
+        if replacing is .Some(at) { add_first_drift(mut change, state.nodes[at]) }
         if recovering {
             node.may_take_over = .Some(true)
             if change.decision == .Replace && can_recover(kind, record) {

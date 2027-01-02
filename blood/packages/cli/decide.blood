@@ -115,9 +115,9 @@ priv struct Comparison {
     priv observed: Option<Observation> = .None
 }
 
-/// TypeScript: decideDriftAction and paramsWithoutChange in plan.ts. Deploy
-/// reads an unchanged resource. Plan also reads one whose only changes may
-/// disappear when deploy learns the real values.
+/// TypeScript: decideDriftAction, paramsWithoutChange and withUndoneDrift in
+/// plan.ts. Plan and deploy read a resource that stays or gets an update, so
+/// that plan shows which changes from outside deploy the update sets back.
 priv fn decide(
     kind: notation.Kind,
     record: Record,
@@ -160,10 +160,7 @@ priv fn decide(
             }
         }
         certain = !may_disappear(change, params) || compare(kind, record, settled, false).decision != .Noop
-        if certain {
-            if !placeholder { return change }
-            settled = params.clone()
-        }
+        if certain { settled = params.clone() }
     }
     let live = match options.observed {
         .Some(read) => read.output.clone(),
@@ -185,7 +182,25 @@ priv fn decide(
     observed.pending_update = .None
     let desired: Map<str, std.json.Value> = Map.new()
     let read_at = now_millis()
+    let pending = match record.pending_update {
+        .Some(update) => update.fields.clone(),
+        .None => [],
+    }
     for (name, actual) in entries(live) {
+        if certain {
+            // The update doesn't touch a fixed field, so the next deploy
+            // handles it. A placeholder is replaced before its update.
+            if !placeholder && (kind.primary == name || kind.secondary.contains(name) || kind.fixed.contains(name)) {
+                continue
+            }
+            // A param that changed in code differs from the cloud anyway.
+            // Someone changed it only if the cloud differs from the record.
+            if pending.contains(name) { continue }
+            if change.names.contains(name) {
+                let recorded = record.params.get_cloned(name) ?? kind.defaults.get_cloned(name) ?? .Null
+                if notation.same(without_nulls(actual), without_nulls(recorded)) { continue }
+            }
+        }
         if !settled.contains(name) && !kind.defaults.contains(name) {
             continue
         }
@@ -207,12 +222,13 @@ priv fn decide(
         check_untested(record.id, kind)?
     }
     drift.decision = if drift.decision == .Replace { .DriftReplace } else { .DriftUpdate }
-    if certain && drift.decision == .DriftUpdate {
-        // The update leaves the drift to the next deploy.
-        return change
-    }
     if change.decision == .Update {
-        // The plan includes both changes. A real update skips the drift read.
+        // Shows the live value of a param that changed in both places.
+        for name in drift.names {
+            let _ = change.diff.added.remove(name)
+            let _ = change.diff.updated.remove(name)
+            let _ = change.diff.deleted.remove(name)
+        }
         for name in change.names {
             if !drift.names.contains(name) {
                 drift.names.push(name.clone())

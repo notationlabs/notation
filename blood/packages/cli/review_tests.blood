@@ -621,18 +621,18 @@ test "plan shows both the drift of a resource in a cycle and the change that a r
         let (decision, shown, left) = drifted_cycle(false, false, { mut q => q.path = 1 })
         assert decision == .Update && shown.contains("Links") && !shown.contains("Size")
         assert left == ""
-        // Plan can't know if the links will change. If they do, the drift waits.
+        // Plan can't know if the links will change. Deploy repairs the drift anyway.
         let (decision, shown, left) = drifted_cycle(true, false, { mut q => q.path = 1 })
         assert decision == .DriftUpdate && shown.contains("Links") && shown.contains("Size")
-        assert left == "p has an old size"
+        assert left == ""
         // The link of `q` stays the same, so deploy repairs the drift.
         let (decision, shown, left) = drifted_cycle(true, false, { mut q => q.size = 2 })
         assert decision == .DriftUpdate && !shown.contains("Links") && shown.contains("Size")
         assert left == ""
-        // The code changes the links, so the drift is sure to wait.
+        // The code changes the links, and the same update repairs the drift.
         let (decision, shown, left) = drifted_cycle(true, true, { mut _q => {} })
-        assert decision == .Update && shown.contains("Links") && !shown.contains("Size")
-        assert left == "p has an old size"
+        assert decision == .DriftUpdate && shown.contains("Links") && shown.contains("Size")
+        assert left == ""
     }
 }
 

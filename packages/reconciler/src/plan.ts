@@ -718,6 +718,18 @@ export function decideDriftAction(opts: {
   return { decision: "noop", ...lag };
 }
 
+function omitFromDiff(diff: PlanDiff, names: string[]): PlanDiff {
+  const omit = (values: Record<string, unknown> = {}) =>
+    Object.fromEntries(
+      Object.entries(values).filter(([name]) => !names.includes(name)),
+    );
+  return {
+    added: omit(diff.added),
+    deleted: omit(diff.deleted),
+    updated: omit(diff.updated),
+  } as PlanDiff;
+}
+
 /**
  * Adds what a read of the remote shows to an update that is sure to happen:
  * the params that someone changed outside deploy, which the update sets back,
@@ -771,7 +783,7 @@ export function withUndoneDrift(
   return {
     ...drift,
     patch: { ...update.patch, ...patch },
-    diff: mergeDiffs(update.diff, {
+    diff: mergeDiffs(omitFromDiff(update.diff, Object.keys(patch)), {
       added: keep(drift.diff.added),
       deleted: keep(drift.diff.deleted),
       updated: keep(drift.diff.updated),

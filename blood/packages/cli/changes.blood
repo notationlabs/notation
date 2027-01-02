@@ -140,6 +140,8 @@ priv fn changes_of(resource: notation.Resource, record: Record, change: Change,
         let new = params.get_cloned(name)
         let drift = (change.decision == .DriftUpdate || change.decision == .DriftReplace)
             && actual.is_some() && (old == new || !has_unknown(new.clone() ?? .Null))
+            // A param that only the code changed still has its recorded value.
+            && (old == new || !(old is .Some(a) && actual is .Some(b) && notation.same(a, b)))
         change_at(mut out, name, if drift { "cloud" } else { "state" }, if drift { actual } else { old }, new, fields.get_cloned(name))
     }
     out

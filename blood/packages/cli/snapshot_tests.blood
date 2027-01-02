@@ -6,11 +6,15 @@ test "plan leaves every reader of an unfinished update uncertain while the provi
         let app: Vec<Part> = [part("a", .Given, []), part("child", .Given, [Use { id: "a", taken: .Serial }])]
         assert settle(app) == ""
         let world = Lab.world()
-        world.unreadable = "a"
+        world.omitted = "Revision"
         Lab.put(world)
         app[0].size = 2
-        assert run_deploy(app).contains("cannot read a")
+        assert run_deploy(app).contains("Revision")
         assert Lab.world().records[0].needs_read
+        world = Lab.world()
+        world.omitted = ""
+        world.unreadable = "a"
+        Lab.put(world)
         app.push(part("note", .Given, []))
         let wanted = code_of(app)
         wanted.resources[2].params.insert("Seen", notation.value(notation.state_output("a", "Serial")))

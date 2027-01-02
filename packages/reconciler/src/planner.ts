@@ -445,7 +445,7 @@ export async function planRecords(
     if (decided.decision === "update") {
       if (replacesPlaceholder) action = withDrift(decided, detected);
       else if (unchangedParams) action = withPossibleDrift(decided, detected);
-      else if (!updatesPlaceholder && detectDrift && resource.read) {
+      else if (detectDrift && resource.read) {
         const driftRead = await readRemote(resource, stateNode!);
         action = withUndoneDrift(decided, {
           resource,
@@ -934,9 +934,7 @@ export async function planRecords(
   // state. When deploy changes a member, it updates the placeholder with the
   // new outputs, so the placeholder is planned again, before the resources
   // outside the cycle that need it. The first plan read it for drift, so the
-  // second plan doesn't, and gets the drift from the first node. As for any
-  // resource, an update that is sure to happen leaves the drift to the next
-  // deploy.
+  // second plan doesn't, and gets the drift from the first node.
   const planFullPlaceholder = async (
     placeholder: BaseResource,
     unit: DeployUnit,
@@ -963,7 +961,7 @@ export async function planRecords(
       ...(mayDisappear && first.ignoredDrift
         ? { ignoredDrift: first.ignoredDrift }
         : {}),
-      ...(drifted && mayDisappear
+      ...(drifted && keepsResource(again.decision)
         ? {
             decision: "drift-update",
             changes: mergeChanges(first.changes, again.changes),
