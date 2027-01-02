@@ -1041,15 +1041,18 @@ function generatedParams(
       continue;
     }
     if (tags?.path === path) {
-      if (clears(field, path)) {
-        unsupported(`Cannot tell whether an update without ${path} clears it`);
-      }
+      const needed = senders(path).find(({ call }) =>
+        isRequiredBy(field, call.name),
+      );
+      if (needed) unsupported(`${needed.call.name} requires ${path}`);
+      tags.restore = clears(field, path);
       params.push({
         path,
         field,
         name: paramName(blueprint, path),
         propertyType: "param",
-        required: false,
+        // Deploy can restore only the tags that it knows.
+        required: tags.restore,
         immutable: false,
         tags,
         todos: [],
@@ -3563,7 +3566,16 @@ function schemaItems(
 
 // Returns the field with the default to document. The default in the decisions
 // replaces the blueprint's `readWhenNeverSet`. A required field has no default.
-function documented({ field, required }: Param, unset: unknown): Field {
+function documented({ field, required, tags }: Param, unset: unknown): Field {
+  if (tags?.restore) {
+    const warning =
+      "Each update removes the tags that aren't in the config, also those that someone else added.";
+    return {
+      ...field,
+      description: [field.description, warning].filter(Boolean).join(" "),
+      readWhenNeverSet: undefined,
+    };
+  }
   if (required) return { ...field, readWhenNeverSet: undefined };
   if (unset === undefined) return field;
   const value =
@@ -4881,7 +4893,9 @@ ${checkState(wait)}        }`
 
   function tagUpdate(tags: TagsCode): string[] {
     return [
-      `      if (!("${tags.name}" in patch)) return;`,
+      ...(tags.restore
+        ? ["      // The update might have removed the tags."]
+        : [`      if (!("${tags.name}" in patch)) return;`]),
       ...(tags.needsOutput
         ? ["      const output = await readOutput(key);"]
         : []),
@@ -4966,6 +4980,9 @@ type TagsCode = {
   /** Whether the update needs the read's `output` for these expressions. */
   needsOutput: boolean;
 
+  /** Whether every update sets the tags, as another call might remove them. */
+  restore: boolean;
+
   /** The call that reads the tags of the `target`, if the read doesn't. */
   list?: { call: Call; code: string };
   tag: string;
@@ -5029,6 +5046,7 @@ function tagsCode(
     target,
     current: plan.list ? "await readTags(target)" : inRead,
     needsOutput: !key || !plan.list,
+    restore: plan.restore ?? false,
     list,
     tag: request(plan.tag, [
       [
