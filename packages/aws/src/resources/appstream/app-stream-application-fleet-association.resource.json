@@ -1,0 +1,17 @@
+{
+  "blueprint": "aws/appstream/application-fleet-association",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The association consists only of FleetName and ApplicationArn, which are its whole key, so a repeated create has nothing to change. The request names no other resource.",
+    "readEvidence": "DescribeApplicationFleetAssociations returns FleetName and ApplicationArn in the form that the create takes."
+  },
+  "fields": {
+    "FleetName": {
+      "external": true
+    },
+    "ApplicationArn": {
+      "external": true
+    }
+  }
+}

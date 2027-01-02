@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/appstream/user",
+  "level": "untested",
+  "deletes": "user account",
+  "updateCalls": []
+}
