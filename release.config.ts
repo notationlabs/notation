@@ -5,6 +5,7 @@ import type { ReleaseOptions, ReleasePackage } from "pok-plugins";
 const build = "pnpm exec turbo run build";
 
 const framework: ReleasePackage[] = [
+  { file: "packages/boat/package.json", build },
   { file: "packages/1password/package.json", build },
   { file: "packages/aws/package.json", build },
   { file: "packages/cli/package.json", build },

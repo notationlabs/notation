@@ -1,0 +1,70 @@
+{
+  "blueprint": "boat/sandboxes/sandbox",
+  "level": "untested",
+  "name": "Sandbox",
+  "deletes": "disk and snapshots",
+  "updateCalls": ["PATCH /sandboxes/{sandboxId}"],
+  "omitRequests": [
+    "subdomain",
+    "extendOnly",
+    "Idempotency-Key",
+    "X-Boat-Org",
+    "requireDiskRetention",
+    "failFast",
+    "count",
+    "teamId",
+    "include"
+  ],
+  "waitForDelete": true,
+  "fields": {
+    "type": {
+      "replace": true
+    },
+    "env": {
+      "replace": true
+    },
+    "environment": {
+      "replace": true,
+      "external": true
+    },
+    "noEnv": {
+      "replace": true
+    },
+    "visibility": {
+      "replace": true
+    },
+    "from": {
+      "external": true,
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "ttlSeconds": {
+      "required": true
+    },
+    "labels": {
+      "default": {},
+      "clear": {}
+    },
+    "name": {
+      "required": true
+    }
+  },
+  "omitFields": ["network", "hostedPorts", "files", "setupScript"],
+  "waitStates": {
+    "state": ["init", "provisioning", "provisioned", "cloning", "archiving"]
+  },
+  "secrets": {
+    "sandboxes[].desktopUrl": false,
+    "sandboxes[].network.apiBound": false,
+    "sandboxes[].createdByApiKey": false,
+    "sandboxes[].createdByApiKey.id": false,
+    "sandboxes[].createdByApiKey.name": false,
+    "sandboxes[].madePrivate": false,
+    "desktopUrl": false,
+    "createdByApiKey.id": false,
+    "createdByApiKey.name": false,
+    "madePrivate": false
+  },
+  "failedStates": {
+    "state": ["error", "cancelled"]
+  }
+}

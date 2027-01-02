@@ -1,0 +1,12 @@
+{
+  "blueprint": "boat/webhooks/webhook",
+  "level": "untested",
+  "name": "Webhook",
+  "deletes": false,
+  "fields": {
+    "name": {
+      "required": true
+    }
+  },
+  "notFoundEvidence": "boat documents that webhooks belong to the account of the key, and the call has no parent. So a 404 means that this account has no such webhook."
+}

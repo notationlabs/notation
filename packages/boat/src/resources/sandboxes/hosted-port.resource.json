@@ -1,0 +1,28 @@
+{
+  "blueprint": "boat/sandboxes/hosted-port",
+  "level": "untested",
+  "name": "HostedPort",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "Boat documents that hosting a port again changes only that port: it keeps the URL and token of an active port.",
+    "readEvidence": "The list has every port that the sandbox hosts, except 6080 and 8190, which boat uses itself."
+  },
+  "completeList": "Boat documents that the call returns the ports the sandbox hosts, and it takes no parameter and returns no cursor.",
+  "fields": {
+    "sandboxId": {
+      "external": true
+    },
+    "public": {
+      "default": false,
+      "clear": false,
+      "writeOnly": true
+    },
+    "localhost": {
+      "default": false,
+      "clear": false
+    },
+    "title": {
+      "required": true
+    }
+  }
+}
