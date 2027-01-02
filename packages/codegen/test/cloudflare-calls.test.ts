@@ -54,7 +54,7 @@ describe("the update of a Cloudflare resource", () => {
     route.operations
       .find((op) => op.name === "update")!
       .steps.push({ oneOfCalls: [put], when: "the comment changes" });
-    const { plan } = generate(route, {
+    const { code: source, plan } = generate(route, {
       blueprint: route.id,
       deletes: "the route",
       newKeyEvidence: "Cloudflare refuses a route that exists.",
@@ -66,6 +66,7 @@ describe("the update of a Cloudflare resource", () => {
       },
     });
     expect(plan.operations.laterUpdates).toHaveLength(1);
+    expect(source).toContain("const updateRouteCommentRequest = (");
     expect(() => bloodCode([{ source: "route", plan }], [route])).toThrow(
       "several updates",
     );
