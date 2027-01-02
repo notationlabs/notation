@@ -7,10 +7,6 @@
     "app_name": {
       "external": true
     },
-    "image_pins": {
-      "writeOnly": true,
-      "clearByOmission": true
-    },
     "skip_secrets": {
       "writeOnly": true,
       "clearByOmission": true
