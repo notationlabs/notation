@@ -3,6 +3,7 @@
   "level": "standard",
   "cost": true,
   "deletes": false,
+  "rejectReplacement": "Replacing this DocDBInstance would cut off its clients. Declare another one with its own ID and name, deploy, then remove this one.",
   "name": "DocDBInstance",
   "updateCalls": ["ModifyDBInstance"],
   "omitRequests": [

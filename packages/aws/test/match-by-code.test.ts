@@ -17,6 +17,19 @@ it("recognises an error whose status differs from the blueprint", () => {
   );
 });
 
+it("recognises an error whose code has another ending than in the blueprint", () => {
+  const error = new AwsError({
+    service: "redshift",
+    call: "DescribeClusters",
+    // The blueprint has `ClusterNotFound`.
+    code: "ClusterNotFoundFault",
+    status: 404,
+    message: "Cluster test not found.",
+  });
+  matchByCode("redshift", error);
+  expect(error.matched).toMatchObject({ kind: "not found" });
+});
+
 it("leaves other errors unknown", () => {
   // The blueprint doesn't list this code for the call.
   expect(kindOf("DescribeClusters", "SubnetGroupNotFoundFault", 400)).toBe(

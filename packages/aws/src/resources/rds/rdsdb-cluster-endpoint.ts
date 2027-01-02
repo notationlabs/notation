@@ -322,6 +322,11 @@ export const RDSDBClusterEndpoint = rdsdbClusterEndpoint
           deleting: true,
         });
       }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this RDSDBClusterEndpoint would cut off its clients. Declare another one with its own ID and name, move the clients to it, then remove this one."
+        : undefined,
   });
 
 export type RDSDBClusterEndpointInstance = InstanceType<

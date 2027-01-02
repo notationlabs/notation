@@ -226,7 +226,7 @@ const daxClusterSchema = daxCluster.defineSchema({
  * Follows the blueprint `aws/dax/cluster` at version 1.0.0.
  */
 export const DAXCluster = daxClusterSchema.defineOperations({
-  create: async (params, context) => {
+  create: async (params) => {
     const { ClusterName } = params;
     if (await findCluster(ClusterName)) {
       throw new Error(
@@ -255,7 +255,8 @@ export const DAXCluster = daxClusterSchema.defineOperations({
             retryAfterMs: 2_000,
             cause: error,
             advice: "Check that dax.amazonaws.com can assume the role.",
-            callbackContext: { ...context },
+            // Without a callback context, because that would tell the engine
+            // that the cluster may exist.
           },
         );
       }

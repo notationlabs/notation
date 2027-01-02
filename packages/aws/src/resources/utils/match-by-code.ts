@@ -22,13 +22,15 @@ const entriesOf = new Map<string, Entry[]>();
 
 /**
  * Sets what an error of a Blueprints client means, if the client doesn't know
- * it because the status differs from the one in the blueprint.
+ * it because the status or the ending of the code differs from the blueprint.
  *
  * The blueprints take the status from AWS's documentation, and the client only
  * recognises an error with the same code and status. But DAX, MemoryDB and
  * other services with a JSON protocol answer with 400 where the documentation
- * says 404, and OpenSearch answers with 404 where it says 409. Without this,
- * deploy would take a missing resource for a failure and could never create it.
+ * says 404, and OpenSearch answers with 404 where it says 409. The blueprints of
+ * RDS, Neptune, Redshift and CloudFormation have codes such as `ClusterNotFound`
+ * where the SDK has `ClusterNotFoundFault`. Without this, deploy would take a
+ * missing resource for a failure and could never create it.
  */
 export function matchByCode(service: string, error: unknown): void {
   const failure = error as Failure | undefined;
@@ -41,9 +43,13 @@ export function matchByCode(service: string, error: unknown): void {
   ) {
     return;
   }
-  const entries = blueprintErrors(service).filter(
-    ({ code, calls }) => code === failure.code && calls?.includes(failure.call),
+  const ofCall = blueprintErrors(service).filter(
+    ({ code, calls }) => code && calls?.includes(failure.call),
   );
+  const exact = ofCall.filter(({ code }) => code === failure.code);
+  const entries = exact.length
+    ? exact
+    : ofCall.filter(({ code }) => stem(code!) === stem(failure.code!));
   // The error stays unknown if the meaning of its code depends on its status or
   // message. Deploy could otherwise take an existing resource for a missing one.
   const [entry] = entries;
@@ -54,6 +60,8 @@ export function matchByCode(service: string, error: unknown): void {
     failure.matched = entry;
   }
 }
+
+const stem = (code: string) => code.replace(/(Fault|Exception)$/, "");
 
 /** Returns the errors of all blueprints of a service. */
 function blueprintErrors(service: string): Entry[] {

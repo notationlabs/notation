@@ -449,6 +449,11 @@ export const RDSDBProxy = rdsdbProxy
           deleting: true,
         });
       }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this RDSDBProxy would cut off its clients. Declare another one with its own ID and name, move the clients to it, then remove this one."
+        : undefined,
   });
 
 export type RDSDBProxyInstance = InstanceType<typeof RDSDBProxy>;

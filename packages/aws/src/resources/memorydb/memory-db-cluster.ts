@@ -5,7 +5,7 @@ import {
   ResourceNotFoundError,
   isUnknownAfterApply,
 } from "@notation/resource";
-import { matchError } from "@notation/blueprints-core";
+import { errorMetadata, matchError } from "@notation/blueprints-core";
 import type {
   CreateClusterInput,
   UpdateClusterInput,
@@ -18,6 +18,7 @@ import {
 } from "src/resources/utils/errors";
 import { memoryDBClient } from "src/resources/memorydb/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { waitingLong } from "src/resources/utils/wait-long";
 import { findEntry } from "src/resources/utils/find-entry";
 import {
   replaceTags,
@@ -379,11 +380,7 @@ function updateSteps(
   params: MemoryDBClusterUpdateParams,
   live: LiveCluster,
 ): Step[] {
-  const replicas = live.Shards?.[0]?.NumberOfNodes;
-  const current: Partial<MemoryDBClusterUpdateParams> = {
-    ...readParams(live),
-    NumReplicasPerShard: replicas === undefined ? undefined : replicas - 1,
-  };
+  const current: Partial<MemoryDBClusterUpdateParams> = readParams(live);
   const changed = (name: keyof MemoryDBClusterUpdateParams) =>
     name in patch &&
     params[name] !== undefined &&
@@ -444,11 +441,17 @@ const keyRequest = (key: MemoryDBClusterKey) => ({
   ClusterName: key.ClusterName,
 });
 
+const replicasOf = (output: LiveCluster) => {
+  const nodes = output.Shards?.[0]?.NumberOfNodes;
+  return nodes === undefined ? undefined : nodes - 1;
+};
+
 const readParams = (output: LiveCluster) => ({
   NodeType: output.NodeType,
   ParameterGroupName: output.ParameterGroupName,
   Description: output.Description,
   NumShards: output.NumberOfShards,
+  NumReplicasPerShard: replicasOf(output),
   MaintenanceWindow: output.MaintenanceWindow,
   SnsTopicArn: output.SnsTopicArn,
   SnapshotRetentionLimit: output.SnapshotRetentionLimit,
@@ -477,7 +480,8 @@ const readOutput = async (key: MemoryDBClusterKey) => {
     );
   } catch (error) {
     const known = matchError(error, memoryDB.describeClusters);
-    if (known?.kind !== "not found") {
+    // A missing service-linked role is "not found" too, but the cluster can exist.
+    if (known?.code !== "ClusterNotFoundFault") {
       throw mapToStandardError(error, { known });
     }
   }
@@ -511,6 +515,10 @@ export const MemoryDBCluster = memoryDBCluster
     create: async (params) => {
       const existing = await readOutput(params).catch((error) => {
         if (ResourceNotFoundError.is(error)) return undefined;
+        // The first cluster in an account creates this role.
+        if (errorMetadata(error)?.code === "ServiceLinkedRoleNotFoundFault") {
+          return undefined;
+        }
         throw error;
       });
       if (existing) {
@@ -550,12 +558,13 @@ export const MemoryDBCluster = memoryDBCluster
         const memoryDB = memoryDBClient();
         if (Object.keys(patch).some((name) => name !== "Tags")) {
           const live = await readOutput(key);
-          checkState(
-            "MemoryDBCluster",
-            live.Status,
-            { changing: BUSY, failed: [] },
-            context,
-          );
+          // All steps share one limit of attempts, and a step can take long.
+          if (BUSY.includes(live.Status ?? "")) {
+            throw waitingLong(
+              `MemoryDBCluster, which is ${live.Status}`,
+              context,
+            );
+          }
           const made = (context?.made ?? []) as string[];
           const step = updateSteps(patch, params, live).find(
             ([name]) => !made.includes(name),
@@ -577,7 +586,7 @@ export const MemoryDBCluster = memoryDBCluster
               }
               throw mapToStandardError(error, { known });
             }
-            throw waiting(
+            throw waitingLong(
               `the service to update ${name} of MemoryDBCluster`,
               context,
               { made: [...made, name], refusals: 0 },
@@ -624,7 +633,7 @@ export const MemoryDBCluster = memoryDBCluster
           await memoryDB.deleteCluster(keyRequest(key));
         } catch (error) {
           const known = matchError(error, memoryDB.deleteCluster);
-          if (known?.kind === "not found") return;
+          if (known?.code === "ClusterNotFoundFault") return;
           throw mapToStandardError(error, { known });
         }
         throw waiting("the service to delete MemoryDBCluster", context, {

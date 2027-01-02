@@ -12,6 +12,7 @@ let cluster: Record<string, any> | undefined;
 /** The states that the next reads return before `available`. */
 let states: string[];
 let refused: Error[];
+let readError: Error | undefined;
 let tags: any[];
 let fake: ReturnType<typeof fakeDeploys>;
 
@@ -25,6 +26,7 @@ beforeEach(() => {
   cluster = undefined;
   states = [];
   refused = [];
+  readError = undefined;
   fake = fakeDeploys(
     sdkClient("memorydb", "MemoryDBClient"),
     [MemoryDBCluster],
@@ -35,6 +37,7 @@ beforeEach(() => {
         states = ["creating"];
       },
       DescribeClusters() {
+        if (readError) throw readError;
         const { NumShards, NumReplicasPerShard = 1, ...rest } = live();
         return {
           Clusters: [
@@ -181,4 +184,28 @@ it("refuses to remove a setting that AWS can't reset", async () => {
   const { Description: _, ...config } = base;
   await expect(deploy(config)).rejects.toThrow("how to remove Description");
   expect(updates()).toEqual([]);
+});
+
+it("doesn't take a cluster for missing if only the service-linked role is", async () => {
+  readError = awsError("ServiceLinkedRoleNotFoundFault", "", 400);
+  // The first cluster of an account creates the role.
+  const create = deploy(base).catch(() => {});
+  await create;
+  expect(fake.takeWrites().map(([call]) => call)).toEqual(["CreateCluster"]);
+  readError = undefined;
+  await deploy(base);
+  fake.takeWrites();
+  readError = awsError("ServiceLinkedRoleNotFoundFault", "", 400);
+  await expect(fake.destroy()).rejects.toThrow();
+  readError = undefined;
+  await fake.destroy();
+  expect(fake.takeWrites().map(([call]) => call)).toEqual(["DeleteCluster"]);
+});
+
+it("restores the number of replicas if it changed", async () => {
+  await deploy({ ...base, NumReplicasPerShard: 1 });
+  fake.takeWrites();
+  cluster!.NumReplicasPerShard = 0;
+  await deploy({ ...base, NumReplicasPerShard: 1 });
+  expect(updates()).toEqual([{ ReplicaConfiguration: { ReplicaCount: 1 } }]);
 });

@@ -3,6 +3,7 @@
   "level": "standard",
   "cost": true,
   "deletes": false,
+  "rejectReplacement": "Replacing this EC2NatGateway would cut off the subnets that use it. Declare another one with its own ID, move the routes to it, then remove this one.",
   "omitRequests": [
     "DryRun",
     "Filter",

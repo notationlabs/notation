@@ -463,7 +463,8 @@ export const DocDBInstance = docDBInstance
       }),
 
     rejectChange: (previous, desired, { replace }) => {
-      if (replace) return undefined;
+      if (replace)
+        return "Replacing this DocDBInstance would cut off its clients. Declare another one with its own ID and name, deploy, then remove this one.";
       if (!desired || isUnknownAfterApply(desired)) return undefined;
       if (
         previous.PreferredMaintenanceWindow !== undefined &&

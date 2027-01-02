@@ -330,6 +330,11 @@ export const EC2NatGateway = ec2NatGateway
           deleting: true,
         });
       }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this EC2NatGateway would cut off the subnets that use it. Declare another one with its own ID, move the routes to it, then remove this one."
+        : undefined,
   });
 
 export type EC2NatGatewayInstance = InstanceType<typeof EC2NatGateway>;

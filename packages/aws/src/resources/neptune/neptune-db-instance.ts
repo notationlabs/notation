@@ -103,7 +103,7 @@ const MONITORING = asOne(["MonitoringInterval", "MonitoringRoleArn"]);
 const RESETS = ["MonitoringRoleArn", "PubliclyAccessible", "Tags"];
 
 const fixed = (name: string) => () =>
-  `Neptune can't change ${name} of a DB instance, and deploy doesn't replace an untested resource. Keep the value. To change it, declare an instance with another ID and name, deploy, and then remove the old one. The data stays in the cluster.`;
+  `Neptune can't change ${name} of a DB instance, and a replacement would cut off its clients. Keep the value. To change it, declare an instance with another ID and name, deploy, and then remove the old one. The data stays in the cluster.`;
 
 const neptuneDBInstance = resource<NeptuneDBInstanceSchema>({
   type: "aws/neptune/NeptuneDBInstance",

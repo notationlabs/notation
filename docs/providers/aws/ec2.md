@@ -870,7 +870,7 @@ export const nat = new EC2NatGateway("shop-nat", {
 
 **AWS bills a NAT gateway for every hour that it exists**, and for its traffic. Destroying it keeps the Elastic IP address, which AWS also bills. Routes to the gateway stay too, and drop their traffic.
 
-Every parameter except `Tags` is fixed:
+Every parameter except `Tags` is fixed. Deploy refuses a change, because replacing the gateway would cut off the subnets that use it. Declare another gateway with its own ID, move the routes to it, and then remove the old one.
 
 | Parameter | Description |
 | :--- | :--- |

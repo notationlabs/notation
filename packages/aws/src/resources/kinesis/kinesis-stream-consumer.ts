@@ -177,6 +177,11 @@ export const KinesisStreamConsumer =
         }
         throw waiting(reason, context, { deleting: true });
       }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this KinesisStreamConsumer would stop the program that reads with it. Declare another one with its own ID and name, move the program to it, then remove this one."
+        : undefined,
   });
 
 export type KinesisStreamConsumerInstance = InstanceType<

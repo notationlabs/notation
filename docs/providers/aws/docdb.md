@@ -116,7 +116,7 @@ export const writer = new DocDBInstance("docdb:writer", {
 
 **Deploy makes changes at once**, and doesn't wait for the maintenance window. It also applies changes that were waiting for the window. A change such as a new `DBInstanceClass` interrupts the instance.
 
-`Engine`, `DBClusterIdentifier` and `AvailabilityZone` can't change. Use the ARN of the key in `PerformanceInsightsKMSKeyId`. Once you have set one of the other parameters, deploy refuses to remove it. Set it to another value instead.
+`Engine`, `DBClusterIdentifier` and `AvailabilityZone` can't change. Declare another instance with its own ID and name instead, deploy, and then remove the old one. The data stays in the cluster. Use the ARN of the key in `PerformanceInsightsKMSKeyId`. Once you have set one of the other parameters, deploy refuses to remove it. Set it to another value instead.
 
 A delete removes the server. The data stays in the cluster, but without an instance nothing can read it. Start a stopped cluster before you delete an instance.
 
