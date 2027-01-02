@@ -1,0 +1,660 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateConnectionInput,
+  UpdateConnectionInput,
+  GetConnectionOutput,
+} from "@notation/blueprints-aws-glue";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { glueClient } from "src/resources/glue/client";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+
+const values = (
+  await optionalPackage(
+    "glue",
+    () => import("@notation/blueprints-aws-glue/connection"),
+  )
+).values;
+
+export type GlueConnectionKey = {
+  CatalogId: string;
+  Name: string;
+};
+
+export type GlueConnectionCreateParams = {
+  CatalogId: string;
+  Name: string;
+  Description?: string;
+  ConnectionType: (typeof values)["ConnectionType"][number];
+  MatchCriteria?: Array<string>;
+  ConnectionProperties: Record<string, string>;
+  SparkProperties?: Record<string, string>;
+  AthenaProperties?: Record<string, string>;
+  PythonProperties?: Record<string, string>;
+  PhysicalConnectionRequirements?: v.InferOutput<
+    (typeof glueConnectionItems)["PhysicalConnectionRequirements"]["value"]
+  >;
+  AuthenticationConfiguration?: v.InferOutput<
+    (typeof glueConnectionItems)["AuthenticationConfiguration"]["value"]
+  >;
+  Tags?: Record<string, string>;
+};
+
+export type GlueConnectionUpdateParams = {
+  Description?: string;
+  ConnectionType: (typeof values)["ConnectionType"][number];
+  MatchCriteria?: Array<string>;
+  ConnectionProperties: Record<string, string>;
+  SparkProperties?: Record<string, string>;
+  AthenaProperties?: Record<string, string>;
+  PythonProperties?: Record<string, string>;
+  PhysicalConnectionRequirements?: v.InferOutput<
+    (typeof glueConnectionItems)["PhysicalConnectionRequirements"]["value"]
+  >;
+  AuthenticationConfiguration?: v.InferOutput<
+    (typeof glueConnectionItems)["AuthenticationConfiguration"]["value"]
+  >;
+};
+
+export type GlueConnectionReadResult = {
+  Status?: (typeof values)["Status"][number];
+  CreationTime?: Date;
+  LastUpdatedTime?: Date;
+  LastUpdatedBy?: string;
+  StatusReason?: string;
+  LastConnectionValidationTime?: Date;
+  ConnectionSchemaVersion?: number;
+  CompatibleComputeEnvironments?: Array<
+    (typeof values)["CompatibleComputeEnvironments"][number]
+  >;
+  ConnectionArn?: string;
+};
+
+export type GlueConnectionSchema = {
+  Key: GlueConnectionKey;
+  CreateParams: GlueConnectionCreateParams;
+  UpdateParams: GlueConnectionUpdateParams;
+  ReadResult: GlueConnectionReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type GlueConnectionDependencies = {
+  subnet: EC2SubnetInstance;
+  securityGroup: EC2SecurityGroupInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/glue/catalog, which has no resource in the package yet.
+// TODO: depend on aws/glue/connection-type, which has no resource in the
+//   package yet.
+const glueConnection = resource<GlueConnectionSchema>({
+  type: "aws/glue/GlueConnection",
+  provider: "@notation/aws/resources/glue",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const glueConnectionItems = {
+  // TODO: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: derive CatalogId, or leave it a param that the user sets.
+  /**
+   * The ID of the Data Catalog in which to create the connection.
+   *
+   * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+   */
+  CatalogId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /**
+   * The name of the connection.
+   *
+   * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2048 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$.
+  /**
+   * The description of the connection.
+   *
+   * Constraint: 0 to 2048 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\r\n\t]*$
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The type of the connection. */
+  ConnectionType: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.ConnectionType),
+  },
+  // TODO: check: 0 to 10 entries, each entry 1 to 255 characters, each entry
+  //   matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /**
+   * A list of criteria that can be used in selecting this connection.
+   *
+   * Constraint: 0 to 10 entries, each entry 1 to 255 characters, each entry matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+   */
+  MatchCriteria: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 100 entries.
+  // TODO: JDBC requires either a JDBC URL or the host, port and engine
+  //   properties. Supply authentication as required by the connection type. For
+  //   Kafka TLS and SASL settings, use the KAFKA connection properties.
+  /**
+   * These key-value pairs define parameters for the connection.
+   *
+   * Constraint: 0 to 100 entries
+   */
+  ConnectionProperties: {
+    propertyType: "param",
+    presence: "required",
+    value: v.record(v.string(), v.string()),
+  },
+  /** Connection properties specific to the Spark compute environment. */
+  SparkProperties: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** Connection properties specific to the Athena compute environment. */
+  AthenaProperties: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** Connection properties specific to the Python compute environment. */
+  PythonProperties: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: PhysicalConnectionRequirements.SubnetId: check: 1 to 255 characters,
+  //   matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: PhysicalConnectionRequirements.SecurityGroupIdList: check: 0 to 50
+  //   entries, each entry 1 to 255 characters, each entry matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: PhysicalConnectionRequirements.AvailabilityZone: check: 1 to 255
+  //   characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  /** The physical connection requirements, such as virtual private cloud (VPC) and SecurityGroup, that are needed to successfully make this connection. */
+  PhysicalConnectionRequirements: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The subnet ID used by the connection.
+       *
+       * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      SubnetId: v.optional(v.string()),
+      /**
+       * The security group ID list used by the connection.
+       *
+       * Constraint: 0 to 50 entries, each entry 1 to 255 characters, each entry matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      SecurityGroupIdList: v.optional(v.array(v.string())),
+      /**
+       * The connection's Availability Zone.
+       *
+       * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+       */
+      AvailabilityZone: v.optional(v.string()),
+    }),
+  },
+  // TODO:
+  //   AuthenticationConfiguration.OAuth2Properties.OAuth2ClientApplication.UserManagedClientApplicationClientId:
+  //   check: 0 to 2048 characters, matching ^\S+$.
+  // TODO:
+  //   AuthenticationConfiguration.OAuth2Properties.OAuth2ClientApplication.AWSManagedClientApplicationReference:
+  //   check: 0 to 2048 characters, matching ^\S+$.
+  // TODO: AuthenticationConfiguration.OAuth2Properties.TokenUrl: check: 0 to
+  //   256 characters, matching
+  //   ^(https?)://[-a-zA-Z0-9+&@#/%?=~_|!:,.;]*[-a-zA-Z0-9+&@#/%=~_|]$.
+  // TODO:
+  //   AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties.AuthorizationCode:
+  //   check: 1 to 4096 characters, matching ^\S+$.
+  // TODO:
+  //   AuthenticationConfiguration.OAuth2Properties.AuthorizationCodeProperties.RedirectUri:
+  //   check: 0 to 512 characters, matching ^(https?):\/\/[^\s/$.?#].[^\s]*$.
+  // TODO:
+  //   AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials.UserManagedClientApplicationClientSecret:
+  //   check: 0 to 512 characters, matching ^[\x20-\x7E]*$.
+  // TODO:
+  //   AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials.AccessToken:
+  //   check: 0 to 4096 characters, matching ^[\x20-\x7E]*$.
+  // TODO:
+  //   AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials.RefreshToken:
+  //   check: 0 to 4096 characters, matching ^[\x20-\x7E]*$.
+  // TODO:
+  //   AuthenticationConfiguration.OAuth2Properties.OAuth2Credentials.JwtToken:
+  //   check: 0 to 8000 characters, matching
+  //   ^([a-zA-Z0-9_=]+)\.([a-zA-Z0-9_=]+)\.([a-zA-Z0-9_\-\+\/=]*)$.
+  // TODO: AuthenticationConfiguration.SecretArn: check: matching
+  //   ^arn:aws(-(cn|us-gov|iso(-[bef])?))?:secretsmanager:.*$.
+  // TODO: AuthenticationConfiguration.KmsKeyArn: check: matching
+  //   ^$|arn:aws[a-z0-9-]*:kms:.
+  // TODO:
+  //   AuthenticationConfiguration.CredentialBrokerProperties.CredentialProviderArn:
+  //   check: matching
+  //   ^arn:aws[a-z0-9-]*:credentialbroker:[a-z0-9-]{1,64}:[0-9]{12}:credentialproviderpool/[a-z0-9]{1,64}/credentialprovider/[a-z0-9]{1,64}$.
+  // TODO: AuthenticationConfiguration.CredentialBrokerProperties.Scopes: check:
+  //   1 to 20 entries, each entry 1 to 256 characters.
+  // TODO: AuthenticationConfiguration.BasicAuthenticationCredentials.Username:
+  //   check: 0 to 512 characters, matching ^\S+$.
+  // TODO: AuthenticationConfiguration.BasicAuthenticationCredentials.Password:
+  //   check: 0 to 512 characters, matching .*.
+  /** The authentication properties of the connection. */
+  AuthenticationConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** A structure containing the authentication configuration in the CreateConnection request. */
+      AuthenticationType: v.optional(
+        v.picklist(values["AuthenticationConfiguration.AuthenticationType"]),
+      ),
+      /** The properties for OAuth2 authentication in the CreateConnection request. */
+      OAuth2Properties: v.optional(
+        v.object({
+          /** The OAuth2 grant type in the CreateConnection request. */
+          OAuth2GrantType: v.optional(
+            v.picklist(
+              values[
+                "AuthenticationConfiguration.OAuth2Properties.OAuth2GrantType"
+              ],
+            ),
+          ),
+          /** The client application type in the CreateConnection request. */
+          OAuth2ClientApplication: v.optional(
+            v.object({
+              /**
+               * The client application clientID if the ClientAppType is USER_MANAGED.
+               *
+               * Constraint: 0 to 2048 characters, matching ^\S+$
+               */
+              UserManagedClientApplicationClientId: v.optional(v.string()),
+              /**
+               * The reference to the SaaS-side client app that is Amazon Web Services managed.
+               *
+               * Constraint: 0 to 2048 characters, matching ^\S+$
+               */
+              AWSManagedClientApplicationReference: v.optional(v.string()),
+            }),
+          ),
+          /**
+           * The URL of the provider's authentication server, to exchange an authorization code for an access token.
+           *
+           * Constraint: 0 to 256 characters, matching ^(https?)://[-a-zA-Z0-9+&@#/%?=~_|!:,.;]*[-a-zA-Z0-9+&@#/%=~_|]$
+           */
+          TokenUrl: v.optional(v.string()),
+          /** A map of parameters that are added to the token GET request. */
+          TokenUrlParametersMap: v.optional(v.record(v.string(), v.string())),
+          /** The set of properties required for the the OAuth2 AUTHORIZATION_CODE grant type. */
+          AuthorizationCodeProperties: v.optional(
+            v.object({
+              /**
+               * An authorization code to be used in the third leg of the AUTHORIZATION_CODE grant workflow.
+               *
+               * Constraint: 1 to 4096 characters, matching ^\S+$
+               */
+              AuthorizationCode: v.optional(v.string()),
+              /**
+               * The redirect URI where the user gets redirected to by authorization server when issuing an authorization code.
+               *
+               * Constraint: 0 to 512 characters, matching ^(https?):\/\/[^\s/$.?#].[^\s]*$
+               */
+              RedirectUri: v.optional(v.string()),
+            }),
+          ),
+          /** The credentials used when the authentication type is OAuth2 authentication. */
+          OAuth2Credentials: v.optional(
+            v.object({
+              /**
+               * The client application client secret if the client application is user managed.
+               *
+               * Constraint: 0 to 512 characters, matching ^[\x20-\x7E]*$
+               */
+              UserManagedClientApplicationClientSecret: v.optional(v.string()),
+              /**
+               * The access token used when the authentication type is OAuth2.
+               *
+               * Constraint: 0 to 4096 characters, matching ^[\x20-\x7E]*$
+               */
+              AccessToken: v.optional(v.string()),
+              /**
+               * The refresh token used when the authentication type is OAuth2.
+               *
+               * Constraint: 0 to 4096 characters, matching ^[\x20-\x7E]*$
+               */
+              RefreshToken: v.optional(v.string()),
+              /**
+               * The JSON Web Token (JWT) used when the authentication type is OAuth2.
+               *
+               * Constraint: 0 to 8000 characters, matching ^([a-zA-Z0-9_=]+)\.([a-zA-Z0-9_=]+)\.([a-zA-Z0-9_\-\+\/=]*)$
+               */
+              JwtToken: v.optional(v.string()),
+            }),
+          ),
+        }),
+      ),
+      /**
+       * The secret manager ARN to store credentials in the CreateConnection request.
+       *
+       * Constraint: matching ^arn:aws(-(cn|us-gov|iso(-[bef])?))?:secretsmanager:.*$
+       */
+      SecretArn: v.optional(v.string()),
+      /**
+       * The ARN of the KMS key used to encrypt the connection.
+       *
+       * Constraint: matching ^$|arn:aws[a-z0-9-]*:kms:
+       */
+      KmsKeyArn: v.optional(v.string()),
+      /** Credential broker settings used to obtain OAuth tokens for this connection. */
+      CredentialBrokerProperties: v.optional(
+        v.object({
+          /**
+           * The Amazon Resource Name (ARN) of the credential broker OAuth credential provider used to obtain credentials for this connection.
+           *
+           * Constraint: matching ^arn:aws[a-z0-9-]*:credentialbroker:[a-z0-9-]{1,64}:[0-9]{12}:credentialproviderpool/[a-z0-9]{1,64}/credentialprovider/[a-z0-9]{1,64}$
+           */
+          CredentialProviderArn: v.optional(v.string()),
+          /** The OAuth2 grant type the credential broker uses to obtain tokens. */
+          OAuth2GrantType: v.optional(
+            v.picklist(
+              values[
+                "AuthenticationConfiguration.CredentialBrokerProperties.OAuth2GrantType"
+              ],
+            ),
+          ),
+          /**
+           * The list of OAuth scopes requested from the credential broker.
+           *
+           * Constraint: 1 to 20 entries, each entry 1 to 256 characters
+           */
+          Scopes: v.optional(v.array(v.string())),
+        }),
+      ),
+      /** The credentials used when the authentication type is basic authentication. */
+      BasicAuthenticationCredentials: v.optional(
+        v.object({
+          /**
+           * The username to connect to the data source.
+           *
+           * Constraint: 0 to 512 characters, matching ^\S+$
+           */
+          Username: v.optional(v.string()),
+          /**
+           * The password to connect to the data source.
+           *
+           * Constraint: 0 to 512 characters, matching .*
+           */
+          Password: v.optional(v.string()),
+        }),
+      ),
+      /** The credentials used when the authentication type is custom authentication. */
+      CustomAuthenticationCredentials: v.optional(
+        v.record(v.string(), v.string()),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/glue/resource-tags, UntagResource of aws/glue/resource-tags, which the
+  //   update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: GetConnection doesn't return it.
+  /**
+   * The tags you assign to the connection.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** The status of the connection creation request. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.Status),
+  },
+  /** The timestamp of the time that this connection definition was created. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The timestamp of the last time the connection definition was updated. */
+  LastUpdatedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The user, group, or role that last updated this connection definition. */
+  LastUpdatedBy: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The reason for the connection status. */
+  StatusReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A timestamp of the time this connection was last validated. */
+  LastConnectionValidationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The version of the connection schema for this connection. */
+  ConnectionSchemaVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** A list of compute environments compatible with the connection. */
+  CompatibleComputeEnvironments: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.picklist(values.CompatibleComputeEnvironments)),
+  },
+  // TODO: GetConnection doesn't return it.
+  /** ARN of the resource in its catalog. */
+  ConnectionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: GlueConnectionCreateParams,
+): CreateConnectionInput => ({
+  CatalogId: params.CatalogId,
+  ConnectionInput: {
+    Name: params.Name,
+    Description: params.Description,
+    ConnectionType: params.ConnectionType,
+    MatchCriteria: params.MatchCriteria,
+    ConnectionProperties: params.ConnectionProperties,
+    SparkProperties: params.SparkProperties,
+    AthenaProperties: params.AthenaProperties,
+    PythonProperties: params.PythonProperties,
+    PhysicalConnectionRequirements: params.PhysicalConnectionRequirements,
+    AuthenticationConfiguration: params.AuthenticationConfiguration,
+  },
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: GlueConnectionKey,
+  params: GlueConnectionUpdateParams,
+): UpdateConnectionInput => ({
+  CatalogId: key.CatalogId,
+  Name: key.Name,
+  ConnectionInput: {
+    Name: key.Name,
+    Description: params.Description,
+    ConnectionType: params.ConnectionType,
+    MatchCriteria: params.MatchCriteria,
+    ConnectionProperties: params.ConnectionProperties,
+    SparkProperties: params.SparkProperties,
+    AthenaProperties: params.AthenaProperties,
+    PythonProperties: params.PythonProperties,
+    PhysicalConnectionRequirements: params.PhysicalConnectionRequirements,
+    AuthenticationConfiguration: params.AuthenticationConfiguration,
+  },
+});
+
+const readRequest = (key: GlueConnectionKey) => ({
+  CatalogId: key.CatalogId,
+  Name: key.Name,
+});
+
+const deleteRequest = (key: GlueConnectionKey) => ({
+  CatalogId: key.CatalogId,
+  ConnectionName: key.Name,
+});
+
+const readParams = (output: GetConnectionOutput) => ({
+  Description: output.Connection?.Description,
+  ConnectionType: output.Connection?.ConnectionType,
+  MatchCriteria: output.Connection?.MatchCriteria,
+  ConnectionProperties: output.Connection?.ConnectionProperties,
+  SparkProperties: output.Connection?.SparkProperties,
+  AthenaProperties: output.Connection?.AthenaProperties,
+  PythonProperties: output.Connection?.PythonProperties,
+  PhysicalConnectionRequirements:
+    output.Connection?.PhysicalConnectionRequirements,
+  AuthenticationConfiguration: output.Connection?.AuthenticationConfiguration,
+  Status: output.Connection?.Status,
+  CreationTime: output.Connection?.CreationTime,
+  LastUpdatedTime: output.Connection?.LastUpdatedTime,
+  LastUpdatedBy: output.Connection?.LastUpdatedBy,
+  StatusReason: output.Connection?.StatusReason,
+  LastConnectionValidationTime: output.Connection?.LastConnectionValidationTime,
+  ConnectionSchemaVersion: output.Connection?.ConnectionSchemaVersion,
+  CompatibleComputeEnvironments:
+    output.Connection?.CompatibleComputeEnvironments,
+});
+
+/**
+ * A stored connection definition for a Glue data source.
+ *
+ * Follows the blueprint `aws/glue/connection` at version 1.0.0.
+ */
+export const GlueConnection = glueConnection
+  .defineSchema(glueConnectionItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   AlreadyExistsException already exists.
+    // TODO: Some authentication methods take time to create, including OAuth
+    //   token exchange over a VPC. Connections used to create federated resources
+    //   require glue:PassConnection.
+    // TODO: the request of CreateConnection leaves out
+    //   ConnectionInput.ValidateCredentials, which no field maps. A flag to
+    //   validate the credentials during create connection.
+    // TODO: the request of CreateConnection leaves out
+    //   ConnectionInput.ValidateForComputeEnvironments, which no field maps. The
+    //   compute environments that the specified connection properties are
+    //   validated against.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const glue = glueClient();
+      try {
+        await glue.createConnection(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: Use HidePassword to read the connection without its password, for
+    //   example when the caller cannot decrypt the password with KMS.
+    // TODO: the request of GetConnection leaves out HidePassword, which no
+    //   field maps. Allows you to retrieve the connection metadata without
+    //   returning the password.
+    // TODO: the request of GetConnection leaves out
+    //   ApplyOverrideForComputeEnvironment, which no field maps. For connections
+    //   that may be used in multiple services, specifies returning properties for
+    //   the specified compute environment.
+    read: async (key) => {
+      let output: GetConnectionOutput | undefined;
+      const glue = glueClient();
+      try {
+        output = await glue.getConnection(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, glue.getConnection);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("GlueConnection was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Send a ConnectionInput definition for the existing connection.
+    // TODO: the request of UpdateConnection leaves out
+    //   ConnectionInput.ValidateCredentials, which no field maps. A flag to
+    //   validate the credentials during create connection.
+    // TODO: the request of UpdateConnection leaves out
+    //   ConnectionInput.ValidateForComputeEnvironments, which no field maps. The
+    //   compute environments that the specified connection properties are
+    //   validated against.
+    update: async (key, _patch, params) => {
+      const glue = glueClient();
+      try {
+        await glue.updateConnection(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: BatchDeleteConnection can make the step instead of
+    //   DeleteConnection.
+    delete: async (key) => {
+      const glue = glueClient();
+      try {
+        await glue.deleteConnection(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, glue.deleteConnection);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<GlueConnectionDependencies>()
+  .deriveParams(async () => ({}));
+
+export type GlueConnectionInstance = InstanceType<typeof GlueConnection>;

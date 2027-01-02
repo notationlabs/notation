@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import type {
@@ -103,7 +103,7 @@ const MONITORING = asOne(["MonitoringInterval", "MonitoringRoleArn"]);
 const RESETS = ["MonitoringRoleArn", "PubliclyAccessible", "Tags"];
 
 const fixed = (name: string) => () =>
-  `Neptune can't change ${name} of a DB instance, and deploy doesn't replace an untested resource. Keep the value. To change it, declare an instance with another ID and name, deploy, and then remove the old one. The data stays in the cluster.`;
+  `Neptune can't change ${name} of a DB instance, and a replacement would cut off its clients. Keep the value. To change it, declare an instance with another ID and name, deploy, and then remove the old one. The data stays in the cluster.`;
 
 const neptuneDBInstance = resource<NeptuneDBInstanceSchema>({
   type: "aws/neptune/NeptuneDBInstance",
@@ -111,7 +111,6 @@ const neptuneDBInstance = resource<NeptuneDBInstanceSchema>({
   deletes: "a server of the cluster, but not the data",
   requireCreateResult: true,
   readLagsCreate: true,
-  untested: true,
 });
 
 const neptuneDBInstanceSchema = neptuneDBInstance.defineSchema({
@@ -233,8 +232,8 @@ const neptuneDBInstanceSchema = neptuneDBInstance.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. A server of a Neptune cluster. The cluster
- * keeps the data, and decides the network, the backups and the version.
+ * A server of a Neptune cluster. The cluster keeps the data, and decides the
+ * network, the backups and the version.
  *
  * Create fails when an instance has the name, and deploy doesn't take it over.
  * A delete leaves the data in the cluster, but nothing can read it without an
@@ -340,8 +339,12 @@ export const NeptuneDBInstance = neptuneDBInstanceSchema.defineOperations({
       );
     }),
 
-  rejectChange: (previous, desired) =>
-    desired && rejectDatabaseChange(KIND, previous, desired, RESETS),
+  rejectChange: (previous, desired, { replace }) => {
+    if (replace) {
+      return "Replacing this DB instance would cut off its clients. Declare another one with its own ID and name, deploy, then remove this one.";
+    }
+    return desired && rejectDatabaseChange(KIND, previous, desired, RESETS);
+  },
 
   deriveParams: ({ config }) => {
     const on = (value: unknown) => Number(value) > 0;

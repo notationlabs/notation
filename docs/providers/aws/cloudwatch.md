@@ -9,6 +9,8 @@ Amazon CloudWatch collects metrics, and its alarms tell you when one crosses a l
 | [`CloudWatchAlarmMuteRule`](#alarm-mute-rule)                               | When alarms don't run their actions                       | **Untested** |
 | [`CloudWatchAnomalyDetector`](#anomaly-detector)                            | A model of the normal values of a metric                  | **Untested** |
 | [`CloudWatchMetricStream`](#metric-stream)                                  | The metrics that CloudWatch sends to Firehose             | **Untested** |
+| [`CloudWatchDashboard`](#dashboard)                                         | A dashboard with widgets                                  | **Untested** |
+| [`CloudWatchInsightRule`](#contributor-insights-rule)                       | Which contributors CloudWatch counts in your logs         | **Untested** |
 
 CloudWatch is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -202,3 +204,90 @@ export const archive = new CloudWatchMetricStream("archive", {
 - Deleting the stream stops the sending. The metrics that it already sent stay where Firehose put them.
 
 The outputs are `Arn` and `State`. Deploy needs the permissions `PutMetricStream`, `GetMetricStream`, `DeleteMetricStream`, `ListTagsForResource`, `TagResource` and `UntagResource` of `cloudwatch`, and `iam:PassRole` for the role.
+
+## Dashboard
+
+A dashboard shows metrics, alarms and text on one page of the CloudWatch console.
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production dashboards first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+```ts [infra/dashboard.ts]
+import { CloudWatchDashboard } from "@notation/aws/resources/cloudwatch";
+
+export const overview = new CloudWatchDashboard("overview", {
+  config: {
+    DashboardName: "shop-overview",
+    DashboardBody: {
+      widgets: [
+        {
+          type: "metric",
+          width: 12,
+          height: 6,
+          properties: {
+            title: "Errors",
+            region: "eu-west-1",
+            stat: "Sum",
+            metrics: [
+              [
+                "AWS/Lambda",
+                "Errors",
+                "FunctionName",
+                orders.fn.outputRef("FunctionName"),
+              ],
+            ],
+          },
+        },
+      ],
+    },
+    Tags: { team: "shop" },
+  },
+});
+```
+
+`DashboardBody` is an object in the form of AWS's [dashboard body](https://docs.aws.amazon.com/AmazonCloudWatch/latest/APIReference/CloudWatch-Dashboard-Body-Structure.html). To start from a dashboard that you made in the console, copy its source from there.
+
+- **Deploy undoes changes that someone makes in the console.** It replaces the whole body, so copy a change that you want to keep into your code first.
+- `DashboardName` can't change. It is unique in the account, and not only in a region, so put the stage into the name.
+- Deploy refuses a name that is taken. If someone creates a dashboard with the name between Notation's check and its create, deploy overwrites it.
+- If a deploy stops while it creates a dashboard, check the dashboard in CloudWatch. Delete it if that deploy made it, then deploy again.
+- CloudWatch can save a dashboard although it has warnings about it. Deploy doesn't show them, so look at the dashboard after the first deploy.
+- **Don't put a secret in the body.** Notation saves it in its state as plain text, and everyone who can read the dashboard sees it. Deploy refuses a credential of another resource there, but it can't recognise a secret that you type.
+
+The output is `DashboardArn`. Deploy needs the permissions `PutDashboard`, `GetDashboard`, `DeleteDashboards`, `ListTagsForResource`, `TagResource` and `UntagResource` of `cloudwatch`.
+
+## Contributor Insights rule
+
+A Contributor Insights rule reads log groups and counts who or what occurs most, such as the IP addresses with the most requests.
+
+> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production rules first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still change it in place or destroy it.
+
+```ts [infra/insights.ts]
+import { CloudWatchInsightRule } from "@notation/aws/resources/cloudwatch";
+
+export const callers = new CloudWatchInsightRule("callers", {
+  config: {
+    Name: "shop-top-callers",
+    State: "ENABLED",
+    Definition: {
+      Schema: { Name: "CloudWatchLogRule", Version: 1 },
+      LogGroupNames: ["/shop/api"],
+      LogFormat: "JSON",
+      Contribution: { Keys: ["$.ip"], Filters: [] },
+      AggregateOn: "Count",
+    },
+  },
+});
+```
+
+`Definition` is an object in the form of AWS's [rule syntax](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/ContributorInsights-RuleSyntax.html), with at most 8,192 ASCII characters as JSON.
+
+- **Deleting a rule can lose its historical data**, also if you create a rule with the same name again. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve that first. To only stop the rule, set `State` to `"DISABLED"`.
+- `State` is required, because an enabled rule costs money for each log event that matches.
+- `Name` can't change. It can have letters, digits and `. _ - @ + = ,`. CloudWatch allows more characters, but deploy couldn't find the tags then.
+- `ApplyOnTransformedLogs: true` makes the rule read log events after their transformation. If your code leaves it out, deploy keeps what someone else has set. If you remove it from your code, deploy turns it off.
+- Deploy refuses a name that is taken. If someone creates a rule with the name between Notation's check and its create, deploy overwrites it. If a deploy stops while it creates a rule, delete the rule if that deploy made it, then deploy again.
+- **Notation doesn't create managed rules**, which AWS offers for resources such as a VPC endpoint service.
+- If CloudWatch returns the definition with members that you didn't write, every deploy shows a change. Add them to your code then.
+- Don't put a secret in the definition, because Notation saves it in its state as plain text. Deploy refuses a credential of another resource there.
+
+Deploy needs the permissions `PutInsightRule`, `DescribeInsightRules`, `EnableInsightRules`, `DisableInsightRules`, `DeleteInsightRules`, `ListTagsForResource`, `TagResource` and `UntagResource` of `cloudwatch`.

@@ -21,12 +21,12 @@ These classes manage instances. To keep several instances running, use an [Auto 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`EC2LaunchTemplate`](#launch-template) | The settings for new instances, in versions | Tested |
-| [`EC2Instance`](#instance) | One virtual server | **Untested** |
+| [`EC2Instance`](#instance) | One virtual server | Tested |
 | [`EC2Volume`](#volume) | A disk that outlives the instance that uses it | **Untested** |
 | [`EC2ElasticIp`](#elastic-ip) | A public IPv4 address that stays the same | **Untested** |
 | [`EC2ElasticIpAssociation`](#elastic-ip-association) | Which instance or network interface uses an Elastic IP | **Untested** |
 
-These classes manage less common parts of EC2, and are [Untested](#untested-resources):
+These classes manage less common parts of EC2. All of them but the NAT gateway are [Untested](#untested-resources):
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
@@ -108,7 +108,7 @@ These classes manage less common parts of EC2, and are [Untested](#untested-reso
 | [`EC2PublicIpv4Pool`](#public-ipv4-pool) | A pool for your own public IPv4 addresses | **Untested** |
 | [`EC2NetworkInsightsPath`](#network-analysis) | A path for Reachability Analyzer to test | **Untested** |
 | [`EC2NetworkInsightsAccessScope`](#network-analysis) | The traffic for Network Access Analyzer to look for | **Untested** |
-| [`EC2NatGateway`](#nat-gateway) | Access to other networks for instances without a public address | **Untested** |
+| [`EC2NatGateway`](#nat-gateway) | Access to other networks for instances without a public address | Tested |
 | [`EC2SecurityGroupVpcAssociation`](#security-group-in-another-vpc) | The use of a security group in another VPC | **Untested** |
 | [`EC2RouteServerAssociation`](#route-server) | Which VPC a route server works in | **Untested** |
 | [`EC2RouteServerPropagation`](#route-server) | Which route table gets the routes of a route server | **Untested** |
@@ -192,7 +192,7 @@ These resources are free. AWS charges for some things that you can put in them, 
 
 **Changing a fixed parameter replaces the resource and everything in it.** For example, a new `CidrBlock` for the VPC deletes its subnets, route tables, gateway and security groups, and then creates them again. The network is down meanwhile. The [reference](#reference) marks these parameters as fixed.
 
-EC2 refuses to delete a VPC, subnet or security group that is still in use, such as by an instance. The deploy then stops, so remove what uses it first.
+EC2 refuses to delete a VPC, subnet or security group that is still in use, such as by an instance. Deploy waits for up to 7 minutes until a subnet, a security group or an internet gateway is free, because AWS can keep the addresses of a deleted load balancer for a while. If it is still in use after that, the deploy stops, so remove what uses it first.
 
 **Deploy never takes over an existing resource.** It fails if the route, the rule or the subnet's route table already exists. If a deploy is interrupted while it creates a VPC, subnet, gateway, route table or rule, the next deploy can't find it and may create another. It prints a warning, so look for the first one in EC2.
 
@@ -319,7 +319,7 @@ export const s3 = new EC2VpcEndpoint("shop-s3", {
 });
 ```
 
-**A `"Gateway"` endpoint is free, and the other types cost money for each hour.** Notation is only tested with a gateway endpoint without route tables.
+**A `"Gateway"` endpoint is free, and the other types cost money for each hour.** Notation is tested with a gateway endpoint without route tables and with an interface endpoint. The other types are untested.
 
 The outputs are `VpcEndpointId`, `State`, `DnsEntries` and `NetworkInterfaceIds`.
 
@@ -419,7 +419,9 @@ Deploy repairs user data that someone changed outside your code, unless it comes
 
 ### Instance
 
-> **`EC2Instance`, `EC2Volume` and `EC2ElasticIp` are Untested.** They only follow AWS's documentation, because an instance, a volume and a public address cost money, so no test of Notation creates them. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`.
+`EC2Instance` was tested on AWS with a launch template. Deploy never replaces it.
+
+> **`EC2Volume` and `EC2ElasticIp` are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`.
 
 ```ts [infra/bastion.ts]
 import { EC2Instance } from "@notation/aws/resources/ec2";
@@ -551,7 +553,7 @@ An instance profile also needs `iam:PassRole` for its role. An image from Parame
 
 ## Untested resources
 
-> **These resources are Untested.** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and update the parameters that aren't fixed.
+> **These resources are Untested, except for the [NAT gateway](#nat-gateway).** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them, and update the parameters that aren't fixed.
 
 A **fixed** parameter can't change after the resource is created. Deploy can't see a change that someone made to it outside your code.
 
@@ -851,6 +853,8 @@ EC2 doesn't make a second customer gateway or VPN connection with the same setti
 
 ### NAT gateway
 
+`EC2NatGateway` was tested on AWS as a public zonal gateway. A regional gateway and a private one are untested.
+
 A NAT gateway lets instances without a public address connect to the internet. Create its [Elastic IP address](#elastic-ip) first:
 
 ```ts [infra/nat.ts]
@@ -866,7 +870,7 @@ export const nat = new EC2NatGateway("shop-nat", {
 
 **AWS bills a NAT gateway for every hour that it exists**, and for its traffic. Destroying it keeps the Elastic IP address, which AWS also bills. Routes to the gateway stay too, and drop their traffic.
 
-Every parameter except `Tags` is fixed:
+Every parameter except `Tags` is fixed. Deploy refuses a change, because replacing the gateway would cut off the subnets that use it. Declare another gateway with its own ID, move the routes to it, and then remove the old one.
 
 | Parameter | Description |
 | :--- | :--- |

@@ -2,12 +2,14 @@
 
 Amazon MemoryDB is a database that keeps its data in memory and works with Valkey and Redis OSS clients.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+`MemoryDBCluster` was tested on AWS with Valkey and a single shard.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`MemoryDBSubnetGroup`](#subnet-group) | The subnets that a cluster can use | **Untested** |
-| [`MemoryDBCluster`](#cluster) | A database in one region | **Untested** |
+| [`MemoryDBCluster`](#cluster) | A database in one region | Tested |
 | [`MemoryDBParameterGroup`](#parameter-group) | Settings of the engine for clusters | **Untested** |
 | [`MemoryDBACL`](#access-control-list) | Which users can connect to a cluster | **Untested** |
 | [`MemoryDBMultiRegionCluster`](#multi-region-cluster) | A group of clusters that copy data between regions | **Untested** |
@@ -26,7 +28,7 @@ Notation doesn't manage snapshots. Create them outside Notation and use their na
 Import the classes from the path of the service, `@notation/aws/resources/memorydb`.
 
 - **Names are in lowercase and can't change.** Deploy refuses to take over an existing resource.
-- **Most settings are required.** An update keeps a setting that the request leaves out, so deploy couldn't clear it.
+- **Deploy refuses to remove most settings of a cluster once they are set.** An update keeps a setting that the request leaves out, so deploy couldn't clear it. Set another value instead.
 - **`Tags` is an object**, such as `{ team: "shop" }`. Deploy removes a tag that isn't in your code.
 
 ## Subnet group
@@ -68,11 +70,8 @@ export const sessions = new MemoryDBCluster("memorydb:sessions", {
     NumReplicasPerShard: 1,
     SubnetGroupName: `${app}-${stage}`,
     SecurityGroupIds: ["sg-0a1b2c3d4e5f60001"],
-    IpDiscovery: "ipv4",
     MaintenanceWindow: "sun:03:00-sun:04:00",
-    SnapshotWindow: "01:00-02:00",
     SnapshotRetentionLimit: 7,
-    SnsTopicArn: "arn:aws:sns:eu-west-1:123456789012:alerts",
   },
 });
 ```
@@ -84,8 +83,8 @@ export const sessions = new MemoryDBCluster("memorydb:sessions", {
 These settings can't change: `SubnetGroupName`, `Port`, `TLSEnabled`, `KmsKeyId`, `NetworkType`, `DataTiering`, `AutoMinorVersionUpgrade`, `SnapshotName` and `SnapshotArns`. The last two restore a backup into the new cluster. To change one, declare another cluster and move your data to it.
 
 - `EngineVersion` has no patch number. MemoryDB can't go back to an earlier version. If AWS upgrades the cluster itself, change the version in your code too.
-- Deploy doesn't notice if someone changes `NumReplicasPerShard` or `SecurityGroupIds` in AWS.
-- AWS might refuse a deploy that changes several settings at once, such as the node type and the number of shards. Deploy them one after the other.
+- Deploy doesn't notice if someone changes `SecurityGroupIds` in AWS.
+- MemoryDB accepts only some changes together. Deploy makes the others one after the other, such as a new ACL, node type and number of replicas, so a deploy with several changes can take longer.
 
 **Leave out `MultiRegionClusterName`.** It adds the cluster to a multi-region cluster, but deploy can't delete such a cluster again, because AWS asks for this name in the delete.
 

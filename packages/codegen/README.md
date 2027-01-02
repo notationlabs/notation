@@ -20,6 +20,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `blueprint`                                          | Required installed ID, such as `cloudflare/flagship/app`                                                                                                                                                                                                                                  |
 | `deletes`                                            | Required. Name the data lost on delete, or use `false` for no loss                                                                                                                                                                                                                        |
 | `level`                                              | `standard` by default, `core` or `untested`. Untested disables replacement and has no live test                                                                                                                                                                                           |
+| `cost`                                               | Use `true` if the live test makes something that the provider bills for. The test then gets the tag `cost`, and no command runs it                                                                                                                                                        |
 | `name`                                               | Class name, by default the service and blueprint name together                                                                                                                                                                                                                            |
 | `key`                                                | For AWS, other fields that identify the resource, such as `["UserName"]`, if the service gives it an ID that the calls don't take. See [ownership](#ownership-and-changes)                                                                                                                |
 | `newKeyEvidence`                                     | Evidence that a successful create always returns a fresh ID. Codegen asks for it when the blueprint doesn't say what a conflict does, and a unique alternate lookup or uncertain create note exists, an AWS create takes a name, or its own name doesn't say that it makes a new resource |
@@ -36,7 +37,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `omitFields`                                         | The fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                                 |
 | `omitEvidence`                                       | For each whole field in `omitFields`, the evidence that an update keeps its value, if the blueprint doesn't say. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                      |
 | `sendBack`                                           | For AWS, each whole field in `omitFields` that an update reads and sends back, with the evidence that the read returns all of it. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                     |
-| `exclusive`                                          | For AWS, pairs of settings that an update can't send together. See [settings that the config leaves out](#settings-that-the-config-leaves-out)                                                                                                                                            |
+| `exclusive`                                          | Pairs of settings that an update can't send together. See [settings that the config leaves out](#settings-that-the-config-leaves-out)                                                                                                                                                     |
 | `emptyWhenUnset`                                     | For AWS, each object in which a read returns `{}` for a member that isn't set, with the evidence. The read then leaves out such members                                                                                                                                                   |
 | `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
 | `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
@@ -267,7 +268,7 @@ So codegen asks about each of these inputs. If the service accepts any JSON, say
 
 Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
 
-## JSON that a read returns URL-encoded
+## JSON that a read returns in another form
 
 IAM returns a policy URL-encoded, and `GetRole` also removes the white space between its tokens. Without a decision, each deploy would take that for a change. Codegen asks for `urlEncoded` if the blueprint says in a note that the read returns the field in this form. It can't recognise every such note, so you can also set it yourself:
 
@@ -281,7 +282,23 @@ IAM returns a policy URL-encoded, and `GetRole` also removes the white space bet
 
 The config takes the document as a string, which deploy sends unchanged. The read decodes the document. If it differs from the config only in the white space between tokens, deploy finds no change. It finds every other difference, such as another order of the members or white space inside a string.
 
-Use `false` if the note is about something else. Codegen accepts `urlEncoded` only for a top-level AWS string that an update can change.
+Some services return the text unencoded, but with white space of their own. For example, `GetKeyPolicy` of KMS puts each member on a line. Set `reformatted` to the evidence, which has the same effect.
+
+Use `"urlEncoded": false` if the note is about something else. Codegen accepts both only for a top-level AWS string that an update can change.
+
+## Members that AWS fills in
+
+AWS can return an object with more members than the create sent. For example, RDS adds `ClientPasswordAuthType` to the `Auth` of a proxy. Without a decision, each deploy would take that for a change and update the resource again. Set `filledIn` to the evidence:
+
+```json
+"fields": {
+  "Auth": {
+    "filledIn": "The live test shows that DescribeDBProxies returns ClientPasswordAuthType for a proxy that was created without it."
+  }
+}
+```
+
+The read then leaves out the members that the config doesn't have. Deploy can't see it if someone sets one of them outside deploy, so say so in the docs. Codegen accepts `filledIn` only for a top-level object or list of AWS.
 
 ## Objects with a member that the resource can't manage
 
@@ -321,15 +338,15 @@ Cloudflare takes an entry of a list without its ID for a new entry. If the entri
 
 ## Settings that the config leaves out
 
-Deploy compares only the settings that the config has, or that have a `default`. If someone sets another one outside deploy, the plan doesn't show it, and an update would remove it without a sign. So an AWS update reads the resource first, and sends back each setting that:
+Deploy compares only the settings that the config has, or that have a `default`. If someone sets another one outside deploy, the plan doesn't show it, and an update would remove it without a sign. So an update reads the resource first, and sends back each setting that:
 
 - the config doesn't have,
 - the last deploy didn't have either, and no interrupted one might have set, and
-- AWS returns with a value.
+- the service returns with a value.
 
 Codegen does this by itself for each update, unless the blueprint says `onOmittedFields: "kept"`. It never does it for a setting with a secret inside, with a part that the blueprint doesn't say the read returns, or with a part in `omitFields` that the update might take. The description of the resource then names the setting.
 
-If AWS refuses the update, the error names the settings that were sent back, and hides their values. Two decisions avoid a refusal that you can foresee:
+If the service refuses the update, the error names the settings that were sent back, and hides their values. Two decisions avoid a refusal that you can foresee:
 
 ```json
 "exclusive": [["WorkerType", "MaxCapacity"]],
@@ -338,7 +355,15 @@ If AWS refuses the update, the error names the settings that were sent back, and
 }
 ```
 
-`exclusive` has pairs that AWS refuses together. The update leaves out the one that the config doesn't have. If the config has neither, and AWS returns both, it sends only the first. If the config has just removed one of them, it sends neither, because AWS can derive the other from it. `notSentBack` has the reason why an update can't send the setting back. Look for a setting that AWS has deprecated, that repeats another one, that a read returns in an old state while a change waits, or that AWS accepts only with some values of another one. If the blueprint has that condition in `acceptedWhen`, codegen checks it by itself.
+`exclusive` has pairs that the service refuses together. The update leaves out the one that the config doesn't have. If the config has neither, and the service returns both, it sends only the first. If the config has just removed one of them, it sends neither, because the service can derive the other from it. `notSentBack` has the reason why an update can't send the setting back. Look for a setting that is deprecated, that repeats another one, that a read returns in an old state while a change waits, or that the service accepts only with some values of another one. If the blueprint has that condition in `acceptedWhen`, codegen checks it by itself.
+
+The meaning of a setting can depend on another one. For example, the method of a health monitor depends on its type. Set `sentBackWith` to the path of that other setting. The update then leaves the value out if it changes the other setting, and the description of the resource says so:
+
+```json
+"fields": {
+  "method": { "sentBackWith": "type" }
+}
+```
 
 ## Lists without an order
 
@@ -522,7 +547,7 @@ export function example(prefix: string) {
 
 For a resource that accepts an ID in config, pass an output reference such as `app.outputRef("AppId")`. The test deploys and destroys the whole graph. Each prerequisite needs a read by key. The subject must have no `find`. A resource without an update needs a change that can safely replace the test instance. If it refuses to be replaced, set `refusesReplace` to part of its error. The test then checks that deploy refuses `changed` and keeps the resource. If a read can miss a new resource for a while, even after another read found it, set `createLag` to that number of seconds. The test then waits before it deploys again.
 
-Supply `drift` to exercise repair. Set `recreate: false` if deleting the subject outside deploy is unsafe. List unreadable mutable inputs by public name in `writeOnly`. The test waits up to 75 seconds per read check for changes to appear. If cleanup fails, inspect the reported state directory before retrying.
+Supply `drift` to exercise repair. Set `recreate: false` if deleting the subject outside deploy is unsafe. List unreadable mutable inputs by public name in `writeOnly`. The test waits up to 75 seconds for each create, update and delete, and for changes to appear in a read. Set `timeout` to another number of seconds for a slow resource. If the change replaces a resource whose loss needs approval, set `approveLoss: true`. If cleanup fails, inspect the reported state directory before retrying.
 
 ## Measure coverage
 

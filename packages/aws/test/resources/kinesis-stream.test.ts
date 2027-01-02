@@ -292,7 +292,7 @@ describe("loss protection", () => {
     await kinesis.deploy(base);
     await expect(
       kinesis.deploy({ ...base, StreamName: "other" }),
-    ).rejects.toThrow("Cannot replace an untested resource");
+    ).rejects.toThrow("would delete its records");
     expect([...streams.keys()]).toEqual([StreamName]);
   });
 });

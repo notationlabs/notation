@@ -11,6 +11,10 @@ import { values } from "@notation/blueprints-cloudflare/load-balancers/user-pool
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { loadBalancers } from "src/api/load-balancers";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type UserLoadBalancerPoolKey = {
   UserPoolId: string;
@@ -344,9 +348,30 @@ const readParams = (output: NonNullable<GetUserPoolOutput>) => ({
   Origins: withoutOutputs(output.origins, ["[].disabled_at"]),
 });
 
+const readOutput = async (key: UserLoadBalancerPoolKey) => {
+  let output: GetUserPoolOutput | undefined;
+  try {
+    output = await loadBalancers.getUserPool(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, loadBalancers.getUserPool) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("UserLoadBalancerPool was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Groups origins under the user-scoped Load
- * Balancing API.
+ * Balancing API. An update might remove a value that someone sets outside
+ * deploy for NotificationEmail, if the config leaves it out.
  *
  * Follows the blueprint `cloudflare/load-balancers/user-pool` at version 1.0.0.
  */
@@ -372,30 +397,39 @@ export const UserLoadBalancerPool = userLoadBalancerPool
     },
 
     read: async (key) => {
-      let output: GetUserPoolOutput | undefined;
-      try {
-        output = await loadBalancers.getUserPool(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, loadBalancers.getUserPool) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("UserLoadBalancerPool was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(
+        patch,
+        params,
+        readParams(current),
+        [
+          "CheckRegions",
+          "Description",
+          "Enabled",
+          "HealthSources",
+          "Latitude",
+          "LoadShedding",
+          "Longitude",
+          "MinimumOrigins",
+          "Monitor",
+          "MonitorGroup",
+          "Networks",
+          "NotificationFilter",
+          "OriginSteering",
+        ],
+        [["Monitor", "MonitorGroup"]],
+      );
       try {
-        await loadBalancers.replaceUserPool(updateRequest(key, params));
+        await loadBalancers.replaceUserPool(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

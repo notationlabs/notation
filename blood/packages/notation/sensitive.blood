@@ -214,7 +214,8 @@ priv fn SensitiveValues.hide_at(
     mut held: SensitiveValues, rule: SensitivePath, salt: Vec<str>, depth: u64, value: std.json.Value,
 ) -> std.json.Value fails { HashError } {
     if is_absent(value) || value.get_view("$$unknown").is_some() { return value.clone() }
-    if depth == rule.path.len() || value.get_view("$$credential").is_some() || value.get_view("$$sensitive").is_some() {
+    let filled_later = value.get_view("$$credential").is_some() || value.get_view("~physicalName").is_some()
+    if depth == rule.path.len() || filled_later || value.get_view("$$sensitive").is_some() {
         return held.hide_value(salt, value)?
     }
     if value is .List { .. } {

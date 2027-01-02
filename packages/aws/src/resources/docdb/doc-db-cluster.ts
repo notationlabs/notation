@@ -110,7 +110,6 @@ const docDBCluster = resource<DocDBClusterSchema>({
   provider: "@notation/aws/resources/docdb",
   deletes: "database and its automated backups",
   requireCreateResult: true,
-  untested: true,
 });
 
 const docDBClusterItems = {
@@ -472,11 +471,11 @@ const readTags = async (target: string) => {
 };
 
 /**
- * Untested. Replacement is disabled. A regional Amazon DocumentDB storage
- * volume and the configuration shared by its database instances. An update
- * might remove a value that someone sets outside deploy for
- * VpcSecurityGroupIds, MasterUserPassword, ManageMasterUserPassword,
- * MasterUserSecretKmsKeyId, if the config leaves it out.
+ * A regional Amazon DocumentDB storage volume and the configuration shared by
+ * its database instances. An update might remove a value that someone sets
+ * outside deploy for VpcSecurityGroupIds, MasterUserPassword,
+ * ManageMasterUserPassword, MasterUserSecretKmsKeyId, if the config leaves it
+ * out.
  *
  * Follows the blueprint `aws/docdb/db-cluster` at version 1.0.0.
  */

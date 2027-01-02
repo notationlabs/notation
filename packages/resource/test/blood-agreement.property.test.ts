@@ -258,6 +258,7 @@ function hidden() {
   ];
   // Each hash takes about 20 ms, so there are fewer of these cases.
   values.push(...times(45, () => json(2)));
+  values.push({ a: { "~physicalName": "Name" } });
   return values.map((value, index) => {
     const sensitive = [paths[index % paths.length]!];
     if (index % 4 === 0) sensitive.push(choose(paths));

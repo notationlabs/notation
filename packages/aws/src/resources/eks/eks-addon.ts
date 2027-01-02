@@ -68,7 +68,6 @@ const eksAddon = resource<EKSAddonSchema>({
   provider: "@notation/aws/resources/eks",
   deletes: "software in the cluster",
   requireCreateResult: true,
-  untested: true,
 });
 
 const eksAddonItems = {
@@ -208,9 +207,9 @@ const readOutput = async (key: EKSAddonKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. An EKS-managed installation of operational
- * software on a cluster. An update might remove a value that someone sets
- * outside deploy for PodIdentityAssociations, if the config leaves it out.
+ * An EKS-managed installation of operational software on a cluster. An update
+ * might remove a value that someone sets outside deploy for
+ * PodIdentityAssociations, if the config leaves it out.
  *
  * Follows the blueprint `aws/eks/addon` at version 1.0.0.
  */

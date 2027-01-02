@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -155,7 +155,6 @@ const elasticLoadBalancingV2ListenerRule =
     type: "aws/elastic-load-balancing-v2/ElasticLoadBalancingV2ListenerRule",
     provider: "@notation/aws/resources/elastic-load-balancing-v2",
     deletes: "the routing of the requests that the rule matches",
-    untested: true,
     readLagsCreate: true,
     blocksDeleteOf: [
       ElasticLoadBalancingV2Listener.type,
@@ -231,10 +230,9 @@ const elasticLoadBalancingV2ListenerRuleSchema =
   } as const);
 
 /**
- * Untested. Replacement is disabled. A rule of a listener, which sends the
- * requests that match its conditions somewhere else than the default actions.
- * Create fails when the priority is taken, and deploy doesn't take over the rule
- * that has it.
+ * A rule of a listener, which sends the requests that match its conditions
+ * somewhere else than the default actions. Create fails when the priority is
+ * taken, and deploy doesn't take over the rule that has it.
  *
  * Follows the blueprint `aws/elastic-load-balancing-v2/listener-rule` at version 1.0.0.
  */

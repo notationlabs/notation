@@ -12,7 +12,8 @@
       "external": true
     },
     "canonical": {
-      "clearByOmission": true
+      "clearByOmission": true,
+      "notSentBack": "Cloudflare refuses false, and keeps the status if an update leaves it out."
     },
     "hostname": {
       "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"

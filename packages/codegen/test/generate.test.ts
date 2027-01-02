@@ -2036,6 +2036,28 @@ describe("an AWS resource with several calls for an operation", () => {
   });
 });
 
+it("leaves out the members that AWS fills in", () => {
+  const proxy = loadBlueprint(join(repo, `${awsInstalled}rds/db-proxy.json`));
+  const tags = loadBlueprint(join(repo, `${awsInstalled}rds/tags.json`));
+  const related = new Map([[tags.id, tags]]);
+  const file = "packages/aws/src/resources/rds/rdsdb-proxy.resource.json";
+  const proxySpec = JSON.parse(readFileSync(join(repo, file), "utf8"));
+  const choose = (name: string, choice: object) => ({
+    ...proxySpec,
+    fields: {
+      ...proxySpec.fields,
+      [name]: { ...proxySpec.fields[name], ...choice },
+    },
+  });
+  const filledIn = "The live test.";
+  expect(generate(proxy, choose("Auth", { filledIn }), related).code).toMatch(
+    /withoutFilledIn\(\{[^]+\}, params, \["Auth"\]\)/,
+  );
+  expect(() =>
+    generate(proxy, choose("RequireTLS", { filledIn }), related),
+  ).toThrow("Leave out filledIn for RequireTLS");
+});
+
 describe("an IAM role", () => {
   const role = loadBlueprint(join(repo, `${awsInstalled}iam/role.json`));
   const encoded = { urlEncoded: "GetRole returns it URL-encoded." };
@@ -2068,6 +2090,16 @@ describe("an IAM role", () => {
       /return withDecodedJson\(\{[^]+\}, params, \["AssumeRolePolicyDocument"\]\)/,
     );
     expect(code).toContain("PolicyDocument: params.AssumeRolePolicyDocument");
+  });
+
+  it("accepts a policy that a read returns with other white space", () => {
+    const answer = { urlEncoded: undefined, reformatted: "The live test." };
+    expect(
+      generate(role, withField("AssumeRolePolicyDocument", answer)).code,
+    ).toContain("return withDecodedJson(");
+    expect(() =>
+      generate(role, withField("MaxSessionDuration", answer)),
+    ).toThrow("Leave out reformatted for MaxSessionDuration");
   });
 
   it("asks whether a policy is URL-encoded, and never assumes it", () => {
@@ -3507,6 +3539,23 @@ describe("what an AWS service does without a word", () => {
         const b = sized();
         called(b, "UpdateGroup").onOmittedFields = "kept";
         expect(choose(b, choices)).not.toContain("unsetSettings");
+      });
+
+      it("leaves out a setting when the one that it depends on changes", () => {
+        const config = (Size: object) => ({
+          fields: { ...choices.fields, Size: { ...reject, ...Size } },
+        });
+        expect(
+          sentBack(choose(sized(), config({ sentBackWith: "Color" }))),
+        ).toBe('["Size","Color"],[],{"Size":["Color",null]}');
+        expect(() =>
+          choose(sized(), config({ sentBackWith: "Shape" })),
+        ).toThrow("Shape is none");
+        const b = sized();
+        called(b, "UpdateGroup").onOmittedFields = "kept";
+        expect(() => choose(b, config({ sentBackWith: "Color" }))).toThrow(
+          "Remove sentBackWith from fields.Size",
+        );
       });
 
       it("leaves a setting with a default to the plan", () => {

@@ -866,6 +866,35 @@ describe("FSxVolume", () => {
     });
   });
 
+  it("sends back the SnapLock settings that the config doesn't have", async () => {
+    const SnaplockType = "ENTERPRISE";
+    const days = (Value: number) => ({ Type: "DAYS" as const, Value });
+    await deploy(
+      sized({
+        SnaplockConfiguration: { SnaplockType, AutocommitPeriod: days(1) },
+      }),
+    );
+    fake.takeWrites();
+    const RetentionPeriod = {
+      DefaultRetention: days(30),
+      MinimumRetention: days(10),
+      MaximumRetention: days(90),
+    };
+    Object.assign(volumes[0]!.OntapConfiguration.SnaplockConfiguration, {
+      RetentionPeriod,
+      AuditLogVolume: false,
+      PrivilegedDelete: "PERMANENTLY_DISABLED",
+    });
+    await deploy(
+      sized({
+        SnaplockConfiguration: { SnaplockType, AutocommitPeriod: days(2) },
+      }),
+    );
+    expect(fake.takeWrites()[0]![1].OntapConfiguration).toEqual({
+      SnaplockConfiguration: { AutocommitPeriod: days(2), RetentionPeriod },
+    });
+  });
+
   it("leaves the quotas of others, and refuses to remove its own", async () => {
     await deploy(openZFS);
     fake.takeWrites();

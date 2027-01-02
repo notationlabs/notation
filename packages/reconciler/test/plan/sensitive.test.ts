@@ -1,5 +1,5 @@
 import { credentialSourceResource, resource } from "../helpers/resources";
-import { text } from "@notation/resource";
+import { all, text } from "@notation/resource";
 import { MemoryStateBackend } from "@notation/state";
 import * as v from "valibot";
 import { expect, it } from "vitest";
@@ -313,25 +313,36 @@ it("removes a short value from a message only as a whole word", () => {
   );
 });
 
-it("removes the values that a ref is combined with, and no word of the ref itself", () => {
-  const { declare } = defineResource();
-  const ref = declare()[0]!.outputRef("name");
-  const scrub = messageScrubber(
-    {
-      Secret: { propertyType: "param", presence: "required", sensitive: true },
-    } as never,
-    {
-      Secret: [
-        ref,
-        text`${ref}:${"private-part"}`,
-        { "~physicalName": "name" },
-      ],
-    },
-  );
-  expect(scrub("The output name must be a param, not private-part")).toBe(
-    `The output name must be a param, not ${SCRUBBED}`,
-  );
-});
+it.each([
+  { sensitive: true, at: (value: unknown) => value },
+  { sensitive: { path: ["*"] }, at: (value: unknown) => value },
+  {
+    sensitive: { path: ["Variables", "*"] },
+    at: (value: unknown) => ({ Variables: value }),
+  },
+])(
+  "removes the values that a ref is combined with, and no word of the ref itself: $sensitive",
+  ({ sensitive, at }) => {
+    const { declare } = defineResource();
+    const ref = declare()[0]!.outputRef("name");
+    const scrub = messageScrubber(
+      {
+        Secret: { propertyType: "param", presence: "required", sensitive },
+      } as never,
+      { Secret: at(ref) },
+      { Secret: at({ "~physicalName": "name" }) },
+      { Secret: at(all([ref, text`${"private-whole"}`])) },
+      { Secret: at([ref, text`${ref}:${"private-part"}`]) },
+    );
+    expect(
+      scrub(
+        "The output name of app must be a param, not private-whole or private-part",
+      ),
+    ).toBe(
+      `The output name of app must be a param, not ${SCRUBBED} or ${SCRUBBED}`,
+    );
+  },
+);
 
 it("reads saved URLs and the last known group without loading the app", async () => {
   const { declare } = defineResource();

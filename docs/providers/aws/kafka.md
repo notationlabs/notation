@@ -1,16 +1,19 @@
 # Amazon MSK
 
-Amazon Managed Streaming for Apache Kafka (MSK) runs Kafka clusters. Notation manages the clusters and their topics, who can sign in, and private connections from other networks.
+Amazon Managed Streaming for Apache Kafka (MSK) runs Kafka clusters. Notation manages the clusters and their topics, who can sign in, private connections from other networks, and the replication between clusters.
 
-> **These resources are Untested.** They only follow AWS's documentation, and no test of Notation runs them against AWS. Try them on a test account first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a test account first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+
+The cluster, the topic and the cluster policy were tested on AWS with two provisioned brokers and sign-in with IAM. Serverless clusters, Express brokers and an upgrade of Kafka are untested.
 
 | Class                                   | Manages                                                   | Status       |
 | :-------------------------------------- | :-------------------------------------------------------- | :----------- |
-| [`KafkaCluster`](#cluster) | A cluster, with brokers that you choose or serverless | **Untested** |
-| [`KafkaTopic`](#topic) | A topic of a cluster | **Untested** |
+| [`KafkaCluster`](#cluster) | A cluster, with brokers that you choose or serverless | Tested |
+| [`KafkaTopic`](#topic) | A topic of a cluster | Tested |
 | [`KafkaScramSecretAssociation`](#sign-in-with-a-password) | The secrets with the user names and passwords that clients use | **Untested** |
-| [`KafkaClusterPolicy`](#cluster-policy) | Which other accounts and services can connect to a cluster | **Untested** |
+| [`KafkaClusterPolicy`](#cluster-policy) | Which other accounts and services can connect to a cluster | Tested |
 | [`KafkaVpcConnection`](#vpc-connection) | A private connection from a VPC to a cluster              | **Untested** |
+| [`KafkaReplicator`](#replicator) | A copy of topics and consumer groups from one cluster to another | **Untested** |
 | [`KafkaAssessment`](#assessment)        | A report on whether a cluster can move to Express brokers | **Untested** |
 
 MSK is an [optional service](./overview.md#optional-services), so install its package first:
@@ -25,7 +28,7 @@ A **fixed** parameter can't change after the resource is created. Deploy refuses
 
 ## Cluster
 
-`KafkaCluster` is **Untested**, and deploy never replaces it. A **broker** is a server that stores messages. This cluster has one broker in each of two Availability Zones, and clients sign in with IAM:
+Deploy never replaces `KafkaCluster`. A **broker** is a server that stores messages. This cluster has one broker in each of two Availability Zones, and clients sign in with IAM:
 
 ```ts [infra/events.ts]
 import { KafkaCluster } from "@notation/aws/resources/kafka";
@@ -123,7 +126,7 @@ Serverless clusters take only `ClusterName`, `Serverless` and `Tags`.
 | Parameter | Description |
 | :--- | :--- |
 | `ClusterName` | Required, fixed. At most 64 characters |
-| `BrokerNodeGroupInfo` | Required. `InstanceType`, `ClientSubnets`, and optionally `SecurityGroups`, `BrokerAZDistribution` and `StorageInfo` with the size of the disks in GiB |
+| `BrokerNodeGroupInfo` | Required. `InstanceType`, `ClientSubnets`, and optionally `SecurityGroups`, `BrokerAZDistribution` and `StorageInfo` with the size of the disks in GiB. MSK grows them by at least 10 GiB, and at most once in six hours |
 | `NumberOfBrokerNodes` | Required. A multiple of the number of Availability Zones |
 | `KafkaVersion` | Required. Such as `"3.8.x"` |
 | `ClientAuthentication` | Required. How clients sign in. `Tls` needs `CertificateAuthorityArnList` when it is on |
@@ -140,7 +143,7 @@ Notation can't set `ZookeeperAccess`, `ZoneIds`, or the connectivity of a server
 
 ## Topic
 
-`KafkaTopic` is **Untested**, and deploy never replaces it. The cluster must have brokers that you choose, and run Kafka 3.6.0 or later:
+Deploy never replaces `KafkaTopic`. The cluster must have brokers that you choose, and run Kafka 3.6.0 or later:
 
 ```ts [infra/events.ts]
 import { KafkaTopic } from "@notation/aws/resources/kafka";
@@ -242,6 +245,85 @@ export const orders = new KafkaVpcConnection("orders", {
 
 Deploy waits until the connection is available. Clients lose their connection when you destroy it. The output is `VpcConnectionArn`.
 
+## Replicator
+
+`KafkaReplicator` is **Untested**, and deploy never replaces it. A replicator copies messages from a source cluster to a target, such as a cluster in another Region. The target must be an MSK cluster:
+
+```ts [infra/events.ts]
+import { KafkaReplicator } from "@notation/aws/resources/kafka";
+
+const source = "arn:aws:kafka:eu-west-1:123456789012:cluster/orders/abcd1234-5678-90ab-cdef-1234567890ab-1";
+const target = "arn:aws:kafka:us-east-1:123456789012:cluster/orders/dcba4321-8765-09ba-fedc-0987654321ba-2";
+
+export const copy = new KafkaReplicator("orders-copy", {
+  config: {
+    ReplicatorName: "orders-copy",
+    ServiceExecutionRoleArn: "arn:aws:iam::123456789012:role/orders-copy",
+    KafkaClusters: [
+      {
+        AmazonMskCluster: { MskClusterArn: source },
+        VpcConfig: {
+          SubnetIds: ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"],
+        },
+      },
+      {
+        AmazonMskCluster: { MskClusterArn: target },
+        VpcConfig: {
+          SubnetIds: ["subnet-0aaaaaaaaaaaaaaa0", "subnet-0bbbbbbbbbbbbbbb0"],
+        },
+      },
+    ],
+    ReplicationInfoList: [
+      {
+        SourceKafkaClusterArn: source,
+        TargetKafkaClusterArn: target,
+        TargetCompressionType: "NONE",
+        TopicReplication: {
+          TopicsToReplicate: ["orders.*"], // ← regular expressions
+          TopicsToExclude: [],
+          CopyTopicConfigurations: true,
+          CopyAccessControlListsForTopics: true,
+          DetectAndCopyNewTopics: true,
+          StartingPosition: { Type: "EARLIEST" }, // ← also copies older messages
+        },
+        ConsumerGroupReplication: {
+          ConsumerGroupsToReplicate: [".*"],
+          ConsumerGroupsToExclude: [],
+          DetectAndCopyNewConsumerGroups: true,
+          SynchroniseConsumerGroupOffsets: true,
+        },
+      },
+    ],
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `ReplicatorName` | Required, fixed. Up to 128 letters, digits and hyphens |
+| `Description` | Fixed |
+| `KafkaClusters` | Required, fixed. The clusters, and the subnets and security groups with which MSK reaches them |
+| `ServiceExecutionRoleArn` | Required, fixed. The role that reads the source and writes to the target |
+| `ReplicationInfoList` | Required. What is copied from which cluster to which |
+| `LogDelivery` | Where MSK writes the logs: `CloudWatchLogs`, `Firehose` and `S3` |
+| `Tags` | The tags as an object. Deploy removes a tag that isn't here |
+
+The output is `ReplicatorArn`.
+
+**Deploy can change only the topics and consumer groups, the logs and the tags.** In `ReplicationInfoList`, it refuses to change the clusters, `TargetCompressionType`, `StartingPosition`, `TopicNameConfiguration` and `ConsumerGroupOffsetSyncMode`, because MSK uses them only for a new replicator. It also can't see a change to any of these that was made outside your code.
+
+Deploy makes one change after another, and waits for each. If it stops waiting, deploy again and it goes on. It keeps the log destinations that your code never had. To stop a destination, set its `Enabled` to `false`, because deploy refuses to remove one from your code.
+
+If the replicator has the state `FAILED`, deploy stops with the reason. You can then only destroy it and deploy again.
+
+### Apache Kafka as the source
+
+Use `ApacheKafkaCluster` for a cluster that isn't in MSK, with `ClientAuthentication` for how MSK signs in to it. **Notation takes only the ARNs of secrets in Secrets Manager**, and never the user names, passwords or keys themselves. It refuses a `TokenEndpointUrl` with credentials or a query, and a `RootCaCertificate` with a private key. Don't put a secret in any other parameter, because Notation keeps them as plain text in its state.
+
+### Delete a replicator
+
+Destroying the replicator stops the copying. The messages in both clusters stay. **The position of the replication is lost**, so a new replicator starts at its `StartingPosition`. With `LATEST`, the default, it skips the messages that came in between.
+
 ## Assessment
 
 An assessment checks once whether a Standard cluster can be upgraded to Express brokers:
@@ -271,8 +353,9 @@ Deploy needs these permissions of `kafka`, and `TagResource` and `UntagResource`
 | `KafkaScramSecretAssociation` | `BatchAssociateScramSecret`, `ListScramSecrets`, `BatchDisassociateScramSecret` |
 | `KafkaClusterPolicy` | `PutClusterPolicy`, `GetClusterPolicy`, `DeleteClusterPolicy` |
 | `KafkaVpcConnection` | `CreateVpcConnection`, `DescribeVpcConnection`, `DeleteVpcConnection` |
+| `KafkaReplicator` | `CreateReplicator`, `DescribeReplicator`, `UpdateReplicationInfo`, `DeleteReplicator`, `DescribeClusterV2`, `GetBootstrapBrokers`, `ListTagsForResource`, and `iam:PassRole` for the role |
 | `KafkaAssessment`    | `CreateAssessment`, `DescribeAssessment`, `DeleteAssessment`          |
 
 `KafkaTopic` needs permissions of `kafka-cluster` instead: `Connect`, `CreateTopic`, `DescribeTopic`, `DescribeTopicDynamicConfiguration`, `AlterTopic`, `AlterTopicDynamicConfiguration` and `DeleteTopic`.
 
-A cluster also needs the permissions of EC2, KMS and IAM that AWS lists for creating one.
+A cluster and a replicator also need the permissions of EC2, KMS and IAM that AWS lists for creating one.

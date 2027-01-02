@@ -2,11 +2,13 @@
 
 Secrets Manager stores passwords, tokens and other secrets that your apps read while they run.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production secrets first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update and destroy them.
+> **The resources marked Untested only follow AWS's documentation.** Try them on a stage without production secrets first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still update and destroy them.
+
+`SecretsManagerSecret` was tested on AWS with changes of its description and tags.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
-| [`SecretsManagerSecret`](#secret) | A secret without its value | **Untested** |
+| [`SecretsManagerSecret`](#secret) | A secret without its value | Tested |
 | [`SecretsManagerSecretVersion`](#secret-value) | The value of a secret | **Untested** |
 | [`SecretsManagerRotation`](#rotation) | When a Lambda function changes the value | **Untested** |
 | [`SecretsManagerResourcePolicy`](#resource-policy) | Who else can use a secret | **Untested** |
@@ -151,7 +153,7 @@ The secret needs a value before its first rotation. If you store it with a [`Sec
 - Deploy fails if the secret already has a rotation. It puts back a schedule or a function that someone changed, and turns a canceled rotation on again. **Don't let another tool set up a rotation during a deploy.**
 - **Deploy and destroy refuse to change or cancel a rotation while one is running**, or after one that failed. The database could already have a password that only the version with the label `AWSPENDING` contains. Wait, or finish the rotation yourself and remove the label.
 - After destroy, the secret keeps its value, and nothing changes it anymore.
-- Once `Duration` is set, deploy can change it but not remove it. Without it, deploy can't see a duration that someone else set.
+- Once `Duration` is set, deploy can change it but not remove it. Without it, deploy can't see a duration that someone else set. Deploy keeps that duration while the schedule in your code stays the same. With a new schedule, AWS might reset it.
 - If a deploy is interrupted during the create, the next one refuses the rotation that it finds. Cancel it if it is yours, then deploy again.
 
 The resource only supports rotation by a Lambda function. It doesn't support secrets that a partner rotates, or that an AWS service such as RDS manages.

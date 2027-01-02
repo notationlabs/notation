@@ -14,6 +14,7 @@ import {
 } from "src/resources/utils/calls";
 import { mapToStandardCreateError } from "src/resources/utils/errors";
 import { canonical } from "src/resources/utils/live-form";
+import { withLiveMembers } from "src/resources/utils/live-members";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { refuseCredentials } from "src/resources/utils/refuse-credentials";
 import { hideSentBack } from "src/resources/utils/sent-back";
@@ -285,7 +286,7 @@ export const AWSConfigRemediationConfiguration = refuseCredentials(
         };
       },
 
-      update: async ({ ConfigRuleName: name }, patch, params) => {
+      update: async ({ ConfigRuleName: name }, patch, params, state) => {
         if (Object.keys(patch).length === 0) return;
         const removed = KEPT.find(
           (param) => param in patch && params[param] === undefined,
@@ -299,6 +300,13 @@ export const AWSConfigRemediationConfiguration = refuseCredentials(
           if (params[param] !== undefined) continue;
           Object.assign(sent, { [param]: live[param] });
           sentBack.push(live[param]);
+        }
+        if (params.ExecutionControls) {
+          sent.ExecutionControls = withLiveMembers<Params["ExecutionControls"]>(
+            live.ExecutionControls,
+            state.ExecutionControls,
+            params.ExecutionControls,
+          );
         }
         try {
           const problem = await change(() =>

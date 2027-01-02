@@ -807,3 +807,4 @@
 {"section":"hidden","id":"test:item:a","paths":[{"path":["a","*"]},{"path":["*"],"except":["a","b"]}],"value":{"":["😀",true],"name":{}},"hidden":{"":{"$sensitive":"scrypt:db4c5d101d044e7922279d2c04cf09b5"},"name":{"$sensitive":"scrypt:b86d81b795f0703e4539f43dd8a10282"}}}
 {"section":"hidden","id":"test:item:a","paths":[{"path":["*","name"]}],"value":[["b",null],[]],"hidden":[[{"$sensitive":"scrypt:88e32796715ec5f6de5c2bde26c635d5"},null],[]]}
 {"section":"hidden","id":"test:item:a","paths":[{"path":["*"],"except":["a","b"]}],"value":1e+21,"hidden":{"$sensitive":"scrypt:0d3920390bbb2c41041a1286ef4df457"}}
+{"section":"hidden","id":"test:item:a","paths":[{"path":["a","*"],"except":["name"]}],"value":{"a":{"~physicalName":"Name"}},"hidden":{"a":{"~physicalName":"Name"}}}

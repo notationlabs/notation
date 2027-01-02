@@ -1,0 +1,180 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateLFTagInput,
+  UpdateLFTagInput,
+  GetLFTagOutput,
+} from "@notation/blueprints-aws-lakeformation";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { lakeFormationClient } from "src/resources/lakeformation/client";
+
+export type LakeFormationLFTagKey = {
+  CatalogId: string;
+  TagKey: string;
+};
+
+export type LakeFormationLFTagCreateParams = {
+  CatalogId: string;
+  TagKey: string;
+  TagValues: Array<string>;
+};
+
+export type LakeFormationLFTagUpdateParams = {
+  TagValues: Array<string>;
+};
+
+export type LakeFormationLFTagReadResult = {};
+
+export type LakeFormationLFTagSchema = {
+  Key: LakeFormationLFTagKey;
+  CreateParams: LakeFormationLFTagCreateParams;
+  UpdateParams: LakeFormationLFTagUpdateParams;
+  ReadResult: LakeFormationLFTagReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/glue/catalog, which has no resource in the package yet.
+const lakeFormationLFTag = resource<LakeFormationLFTagSchema>({
+  type: "aws/lakeformation/LakeFormationLFTag",
+  provider: "@notation/aws/resources/lakeformation",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const lakeFormationLFTagItems = {
+  // TODO: check: 1 to 255 characters, matching
+  //   ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$.
+  // TODO: derive CatalogId, or leave it a param that the user sets.
+  /**
+   * The identifier for the Data Catalog.
+   *
+   * Constraint: 1 to 255 characters, matching ^[\u0020-\uD7FF\uE000-\uFFFD\uD800\uDC00-\uDBFF\uDFFF\t]*$
+   */
+  CatalogId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:\/=+\-@%]*)$.
+  /**
+   * The key-name for the LF-tag.
+   *
+   * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:\/=+\-@%]*)$
+   */
+  TagKey: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 50 entries, each entry 0 to 256 characters, each entry
+  //   matching ^([\p{L}\p{Z}\p{N}_.:\*\/=+\-@%]*)$.
+  /**
+   * A list of possible values an attribute can take.
+   *
+   * Constraint: 1 to 50 entries, each entry 0 to 256 characters, each entry matching ^([\p{L}\p{Z}\p{N}_.:\*\/=+\-@%]*)$
+   */
+  TagValues: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: LakeFormationLFTagCreateParams,
+): CreateLFTagInput => ({
+  CatalogId: params.CatalogId,
+  TagKey: params.TagKey,
+  TagValues: params.TagValues,
+});
+
+const updateRequest = (
+  key: LakeFormationLFTagKey,
+  params: LakeFormationLFTagUpdateParams,
+): UpdateLFTagInput => ({
+  CatalogId: key.CatalogId,
+  TagKey: key.TagKey,
+  TagValuesToDelete: params.TagValues,
+  TagValuesToAdd: params.TagValues,
+});
+
+const keyRequest = (key: LakeFormationLFTagKey) => ({
+  CatalogId: key.CatalogId,
+  TagKey: key.TagKey,
+});
+
+const readParams = (output: GetLFTagOutput) => ({
+  TagValues: output.TagValues,
+});
+
+/**
+ * Defines a Data Catalog tag key and the values available for assignment and
+ * permission policies.
+ *
+ * Follows the blueprint `aws/lakeformation/lf-tag` at version 1.0.0.
+ */
+export const LakeFormationLFTag = lakeFormationLFTag
+  .defineSchema(lakeFormationLFTagItems)
+  .defineOperations({
+    create: async (params) => {
+      const lakeFormation = lakeFormationClient();
+      try {
+        await lakeFormation.createLFTag(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetLFTagOutput | undefined;
+      const lakeFormation = lakeFormationClient();
+      try {
+        output = await lakeFormation.getLFTag(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lakeFormation.getLFTag);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("LakeFormationLFTag was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: AWS documents conflicting outcomes for removing an LF-Tag value
+    //   that is still in use.
+    update: async (key, _patch, params) => {
+      const lakeFormation = lakeFormationClient();
+      try {
+        await lakeFormation.updateLFTag(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const lakeFormation = lakeFormationClient();
+      try {
+        await lakeFormation.deleteLFTag(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, lakeFormation.deleteLFTag);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type LakeFormationLFTagInstance = InstanceType<
+  typeof LakeFormationLFTag
+>;

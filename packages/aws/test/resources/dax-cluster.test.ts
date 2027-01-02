@@ -12,7 +12,7 @@ let failures: Record<string, Error[]>;
 let fake: ReturnType<typeof fakeDeploys>;
 
 const live = () => {
-  if (!cluster) throw awsError("ClusterNotFoundFault", "", 404);
+  if (!cluster) throw awsError("ClusterNotFoundFault", "", 400);
   return cluster;
 };
 const failing = (call: string) => {
@@ -31,6 +31,7 @@ beforeEach(() => {
   failures = {};
   fake = fakeDeploys(sdkClient("dax", "DAXClient"), [DAXCluster], {
     CreateCluster(input) {
+      failing("AssumeRole");
       cluster = {
         TotalNodes: input.ReplicationFactor,
         groups: input.SecurityGroupIds,
@@ -134,6 +135,23 @@ const deploy = (config: Config) =>
     new DAXCluster("cluster", { config });
   });
 const calls = () => fake.takeWrites().map(([call]) => call);
+
+it("waits until DAX can assume a new role", async () => {
+  const message = "No permission to assume role: arn:aws:iam::1:role/dax";
+  const refused = () => awsError("InvalidParameterValueException", message);
+  failures.AssumeRole = [refused(), refused()];
+  await deploy(base);
+  expect(calls()).toEqual(Array(3).fill("CreateCluster"));
+});
+
+it("leaves no record if DAX never accepts the role", async () => {
+  const message = "No permission to assume role: arn:aws:iam::1:role/dax";
+  failures.AssumeRole = Array.from({ length: 99 }, () =>
+    awsError("InvalidParameterValueException", message),
+  );
+  await expect(deploy(base)).rejects.toThrow("Gave up waiting for DAX");
+  expect(await fake.runtime.state.values()).toEqual([]);
+});
 
 it("creates a cluster, and then changes nothing", async () => {
   const config = { ...base, Tags: { team: "shop" }, Description: "Shop" };

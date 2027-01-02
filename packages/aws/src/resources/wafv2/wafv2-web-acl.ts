@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceCreationUnknownError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -135,7 +135,6 @@ const wafv2WebACL = resource<WAFV2WebACLSchema>({
   provider: "@notation/aws/resources/wafv2",
   // It holds only settings, and AWS WAF deletes it only while nothing uses it.
   deletes: false,
-  untested: true,
   readLagsCreate: true,
 });
 
@@ -272,10 +271,9 @@ const settingsWithDefault = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. The rules that AWS WAF applies to the
- * requests for the resources that use the web ACL. Create fails when a web ACL
- * has the name, and deploy doesn't take it over. Delete fails while a resource
- * uses it.
+ * The rules that AWS WAF applies to the requests for the resources that use the
+ * web ACL. Create fails when a web ACL has the name, and deploy doesn't take it
+ * over. Delete fails while a resource uses it.
  *
  * An update keeps the settings that the resource doesn't manage.
  *

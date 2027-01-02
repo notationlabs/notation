@@ -20,8 +20,7 @@ export type Context = ResourceOperationContext | undefined;
 type Kind = "not found" | "already exists" | "refused" | "retry";
 
 // The blueprints have most codes as the API sends them, such as
-// `ClusterNotFound`. The client compares them with the names of the SDK, which
-// end in `Fault`, so it doesn't recognise those errors.
+// `ClusterNotFound`, and the names of the SDK end in `Fault`.
 const KINDS: Record<string, Kind> = {
   ClusterNotFound: "not found",
   ClusterParameterGroupAlreadyExists: "already exists",

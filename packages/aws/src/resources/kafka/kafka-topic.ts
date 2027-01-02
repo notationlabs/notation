@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -29,7 +29,6 @@ const kafkaTopic = resource<KafkaTopicSchema>({
   type: "aws/kafka/KafkaTopic",
   provider: "@notation/aws/resources/kafka",
   deletes: "messages",
-  untested: true,
   requireCreateResult: true,
   // DescribeTopic returns data that MSK renews about every minute.
   readLagsCreate: true,
@@ -44,9 +43,9 @@ const fixedParam = (name: string) => () =>
   `Deploy can only set ${name} when it creates the topic, and a new topic would lose the messages in this one. Set ${name} back, and change it with Kafka's own tools if you need to.`;
 
 /**
- * Untested. Replacement is disabled. A topic of an MSK Provisioned cluster that
- * runs Kafka 3.6.0 or later. Create fails when the cluster has a topic with the
- * name, and deploy doesn't take it over.
+ * A topic of an MSK Provisioned cluster that runs Kafka 3.6.0 or later. Create
+ * fails when the cluster has a topic with the name, and deploy doesn't take it
+ * over.
  *
  * Follows the blueprint `aws/kafka/topic` at version 1.0.0.
  */

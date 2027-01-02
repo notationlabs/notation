@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   isUnknownAfterApply,
@@ -203,7 +203,6 @@ const eksCluster = resource<EKSClusterSchema>({
   provider: "@notation/aws/resources/eks",
   deletes: "Kubernetes objects",
   requireCreateResult: true,
-  untested: true,
   // The network interfaces of the control plane use these.
   blocksDeleteOf: ["aws/ec2/EC2Subnet", "aws/ec2/EC2SecurityGroup"],
 });
@@ -384,9 +383,9 @@ const OBSERVED = [
 ] as const;
 
 /**
- * Untested. Replacement is disabled. An AWS-managed Kubernetes control plane.
- * Create fails when a cluster has the name, and deploy doesn't take it over.
- * Deploy never turns off deletion protection to delete a cluster.
+ * An AWS-managed Kubernetes control plane. Create fails when a cluster has the
+ * name, and deploy doesn't take it over. Deploy never turns off deletion
+ * protection to delete a cluster.
  *
  * Follows the blueprint `aws/eks/cluster` at version 1.0.0.
  */

@@ -15,11 +15,14 @@ const field = z.strictObject({
   clearByOmission: z.literal(true).optional(),
   rejectClear: text.optional(),
   notSentBack: text.optional(),
+  sentBackWith: text.optional(),
   rejectReplace: text.optional(),
   keyOnlyEvidence: text.optional(),
   replace: z.literal(true).optional(),
   membersEvidence: text.optional(),
   urlEncoded: z.union([z.literal(false), text]).optional(),
+  reformatted: text.optional(),
+  filledIn: text.optional(),
 });
 
 // Keys are blueprint field paths. Both writers can derive keys, mutability,
@@ -27,6 +30,7 @@ const field = z.strictObject({
 export const decisions = z.strictObject({
   blueprint: z.string().regex(/^[a-z0-9-]+\/[\w-]+\/[\w-]+$/),
   level: z.enum(["core", "standard", "untested"]).default("standard"),
+  cost: z.literal(true).optional(),
   name: name.optional(),
   blood: z.literal(true).optional(),
   key: z.array(text).min(1).optional(),

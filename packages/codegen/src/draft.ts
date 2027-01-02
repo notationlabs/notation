@@ -1424,6 +1424,19 @@ export function generate(
       `Remove notSentBack from fields.${needless}, because no update would send the value back`,
     );
   }
+  for (const [path, { sentBackWith }] of Object.entries(spec.fields)) {
+    if (!sentBackWith) continue;
+    if (!needed.some(({ keeps }) => isIn(keeps, path))) {
+      unsupported(
+        `Remove sentBackWith from fields.${path}, because no update sends the value back`,
+      );
+    }
+    if (!params.some((param) => param.path === sentBackWith)) {
+      unsupported(
+        `sentBackWith of fields.${path} needs a setting, and ${sentBackWith} is none`,
+      );
+    }
+  }
   for (const pair of spec.exclusive) {
     const isSent = pair.some((path) =>
       needed.some(({ keeps }) => isIn(keeps, path)),
@@ -2808,7 +2821,7 @@ function unsetParams(
   readValues: Map<string, string>,
 ): { keeps: Param[]; loses: Param[] } {
   const { call } = update;
-  if (index.blueprint.provider !== "AWS" || call.onOmittedFields === "kept") {
+  if (call.onOmittedFields === "kept") {
     return { keeps: [], loses: [] };
   }
   const sent = sentFields(index, index.call(call.name));
@@ -2900,13 +2913,33 @@ function unaskedOption(
 }
 
 /** Says which settings someone must not make outside deploy. */
-function lostSettings(operations: Operations): string {
+function lostSettings(
+  operations: Operations,
+  params: Param[],
+  fields: Decisions["fields"],
+): string {
   const names = updatesOf(operations).flatMap(({ loses = [] }) =>
     loses.map(({ name }) => name),
   );
-  return names.length
+  const lost = names.length
     ? ` An update might remove a value that someone sets outside deploy for ${names.join(", ")}, if the config leaves it out.`
     : "";
+  const dependents = new Map<string, string[]>();
+  for (const { name, path } of params) {
+    const decider = params.find(
+      (param) => param.path === fields[path]?.sentBackWith,
+    );
+    if (!decider) continue;
+    dependents.set(decider.name, [
+      ...(dependents.get(decider.name) ?? []),
+      name,
+    ]);
+  }
+  const dropped = [...dependents].map(
+    ([decider, settings]) =>
+      ` An update that changes ${decider} removes a value that someone sets outside deploy for ${settings.join(", ")}, if the config leaves it out.`,
+  );
+  return [lost, ...dropped].join("");
 }
 
 /** Returns the paths of all fields inside a field. */
@@ -3112,6 +3145,23 @@ function changesPart(
     : undefined;
 }
 
+/** Returns why a `filledIn` decision doesn't fit the field, if so. */
+function filledInProblem(
+  index: FieldIndex,
+  { path, field, propertyType }: Param,
+  choice: Decisions["fields"][string] | undefined,
+): string | undefined {
+  if (!choice?.filledIn) return undefined;
+  const fits =
+    index.blueprint.provider === "AWS" &&
+    propertyType === "param" &&
+    ["object", "list<object>"].includes(field.type) &&
+    !choice.writeOnly;
+  return fits
+    ? undefined
+    : `Leave out filledIn for ${path}, which needs an AWS object or list that a read returns`;
+}
+
 /** Returns why the decision on a URL-encoded field is missing or wrong, if so. */
 function encodingProblem(
   index: FieldIndex,
@@ -3126,10 +3176,13 @@ function encodingProblem(
     !immutable &&
     field.type === "string" &&
     !choice?.writeOnly;
-  if (choice?.urlEncoded !== undefined) {
+  const chosen = (["urlEncoded", "reformatted"] as const).find(
+    (name) => choice?.[name] !== undefined,
+  );
+  if (chosen) {
     return isCompared
       ? undefined
-      : `Leave out urlEncoded for ${path}, which needs an AWS string that an update changes and a read returns`;
+      : `Leave out ${chosen} for ${path}, which needs an AWS string that an update changes and a read returns`;
   }
   if (!isCompared) return undefined;
   // A note of the read names the field in words, such as `policy document`.
@@ -3165,8 +3218,10 @@ function applyFieldChoices(
     const { update } = param;
     const choice = spec.fields[path];
     param.name = choice?.name ?? param.name;
-    const encoding = encodingProblem(index, param, choice, read.call);
-    if (encoding) unsupported(encoding);
+    const form =
+      encodingProblem(index, param, choice, read.call) ??
+      filledInProblem(index, param, choice);
+    if (form) unsupported(form);
     if (choice?.required) {
       if (param.propertyType !== "param") {
         unsupported(`${path} is not an input`);
@@ -5795,7 +5850,7 @@ function resourceModule(
         : "") +
       (spec?.acceptCreateRace ? createRace(context, spec, params) : "") +
       (spec?.key ? renameRisk(blueprint) : "") +
-      lostSettings(operations),
+      lostSettings(operations, params, spec?.fields ?? {}),
     77,
   )
     .map((line) => ` * ${line}`)
@@ -5865,6 +5920,9 @@ ${kept
         code.includes("withoutOutputs("),
       ),
       decodesJson: body.code.some((code) => code.includes("withDecodedJson(")),
+      dropsFilledIn: body.code.some((code) =>
+        code.includes("withoutFilledIn("),
+      ),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
       ),
@@ -5992,6 +6050,7 @@ type ImportedNames = {
 
   /** Whether the read decodes JSON. */
   decodesJson: boolean;
+  dropsFilledIn: boolean;
 
   /** The functions that make deploy wait. */
   waits: string[];
@@ -6122,6 +6181,14 @@ function resourceImports(
           {
             from: "src/resources/utils/decoded-json",
             names: ["withDecodedJson"],
+          },
+        ]
+      : []),
+    ...(names.dropsFilledIn
+      ? [
+          {
+            from: "src/resources/utils/only-configured",
+            names: ["withoutFilledIn"],
           },
         ]
       : []),
@@ -7649,15 +7716,23 @@ function operationBodies(
       ? [`const output = ${made}`, ...checks].join("\n        ")
       : made;
   };
-  const encoded = params.filter(
-    (param) => spec?.fields[param.path]?.urlEncoded,
-  );
-  const inForm = (value: string) =>
-    encoded.length
-      ? `withDecodedJson(${value}, params, ${JSON.stringify(encoded.map(({ name }) => name))})`
+  const encoded = params.filter(({ path }) => {
+    const choice = spec?.fields[path];
+    return choice?.urlEncoded || choice?.reformatted;
+  });
+  const filledIn = params.filter(({ path }) => spec?.fields[path]?.filledIn);
+  const names = (chosen: Param[]) =>
+    JSON.stringify(chosen.map(({ name }) => name));
+  const inForm = (value: string) => {
+    const decoded = encoded.length
+      ? `withDecodedJson(${value}, params, ${names(encoded)})`
       : value;
+    return filledIn.length
+      ? `withoutFilledIn(${decoded}, params, ${names(filledIn)})`
+      : decoded;
+  };
   const readArguments =
-    takesConfig || encoded.length || unordered.length
+    takesConfig || encoded.length || filledIn.length || unordered.length
       ? `, ${waits?.create ? "context" : "_context"}, params`
       : waits?.create
         ? ", context"
@@ -7669,6 +7744,7 @@ function operationBodies(
     (spec &&
       (updatesOf(operations).some(({ keeps }) => keeps?.length) ||
         encoded.length > 0 ||
+        filledIn.length > 0 ||
         unordered.length > 0 ||
         params.some((param) => param.clear) ||
         checksOf(remove).length > 0 ||
@@ -7738,13 +7814,21 @@ function operationBodies(
       .map((pair) =>
         pair.map((path) => params.find((param) => param.path === path)!.name),
       );
-    // AWS accepts such a setting only with some values of another one.
-    const accepted = keeps.flatMap(({ name, field }) => {
+    // The service accepts such a setting only with some values of another one.
+    const accepted = keeps.flatMap(({ name, path, field }) => {
       const when = field.acceptedWhen;
-      const other = params.find((param) => param.path === when?.field);
-      return when && "is" in when && other
-        ? [[name, [other.name, when.is]] as const]
-        : [];
+      const partner = spec?.fields[path]?.sentBackWith;
+      const values = !partner && when && "is" in when ? when.is : null;
+      const decider = partner ?? (values ? when?.field : undefined);
+      const other = params.find((param) => param.path === decider);
+      if (!other) return [];
+      const fallback = spec?.fields[other.path]?.default;
+      const rule = [
+        other.name,
+        values,
+        ...(fallback == null ? [] : [fallback]),
+      ];
+      return [[name, rule] as const];
     });
     const rules = [
       ...(pairs.length || accepted.length ? [pairs] : []),

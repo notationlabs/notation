@@ -61,7 +61,6 @@ const secretsManagerSecret = resource<SecretsManagerSecretSchema>({
   type: "aws/secrets-manager/SecretsManagerSecret",
   provider: "@notation/aws/resources/secrets-manager",
   deletes: "secret values",
-  untested: true,
 });
 
 const secretsManagerSecretItems = {
@@ -176,8 +175,8 @@ const readOutput = async (key: SecretsManagerSecretKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. Regional metadata and versioned encrypted
- * values managed by AWS Secrets Manager.
+ * Regional metadata and versioned encrypted values managed by AWS Secrets
+ * Manager.
  *
  * Follows the blueprint `aws/secrets-manager/secret` at version 1.1.0.
  */

@@ -220,7 +220,7 @@ async function generateTypescript(repo: string, file: string, check: boolean) {
   if (spec.level !== "untested") {
     outputs.set(
       test,
-      `
+      `${spec.cost ? "/** @module-tag cost */\n" : ""}
       import { ${result.name} } from "${result.path.slice(0, -3)}";
       import { testLifecycle } from "../../../core/test/resource-lifecycle";
       import { describeE2e, runPrefix } from "../e2e";

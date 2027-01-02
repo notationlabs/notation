@@ -23,8 +23,8 @@ export const proxyName = v.pipe(
   ),
 );
 
-// `aws/rds/db-proxy-target` has this code without the ending `Fault` that the
-// SDK adds, so the client doesn't match it.
+// This counts as "not found" too, but it is about the database and not the
+// proxy.
 const missingInstance = (error: unknown) =>
   errorMetadata(error)?.code === "DBInstanceNotFoundFault";
 
