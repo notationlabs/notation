@@ -430,8 +430,13 @@ aws/lambda/function create: CreateFunction leaves out Publish, which no field ma
 aws/lambda/function create: CreateFunction leaves out PublishTo, which no field maps. Publishes to `$LATEST.PUBLISHED`.
 aws/lambda/function read: GetFunction leaves out Qualifier, which no field maps. A version or alias of the function. The unpublished version, `$LATEST`, by default.
 aws/lambda/function delete: DeleteFunction leaves out Qualifier, which no field maps. A version to delete. Without it, the function and all of its versions and aliases are deleted.
+aws/lambda/layer-version-permission create: AddLayerVersionPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
+aws/lambda/layer-version-permission delete: RemoveLayerVersionPermission leaves out RevisionId, since the request is built from the key
 aws/lambda/permission create: AddPermission leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/lambda/permission delete: RemovePermission leaves out RevisionId, since the request is built from the key
+aws/lambda/resource-policy create: PutResourcePolicy leaves out RevisionId, since RevisionId is an output, which the params don't have
+aws/lambda/resource-policy delete: DeleteResourcePolicy leaves out RevisionId, since the request is built from the key
+aws/lambda/resource-policy update: PutResourcePolicy leaves out RevisionId, since RevisionId is an output, which the params don't have
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out MaxResults, which no field maps. The maximum number of records to include in the response.
 aws/memorydb/parameter-group read: DescribeParameterGroups leaves out NextToken, which no field maps. An optional argument to pass in case the total number of records exceeds the value of MaxResults.
 aws/mwaa-serverless/workflow create: CreateWorkflow leaves out ClientToken, which no field maps. Optional case-sensitive idempotency token of 1 to 128 printable ASCII characters excluding spaces.
