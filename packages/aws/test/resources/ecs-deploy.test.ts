@@ -103,7 +103,7 @@ describe("ECSService", () => {
     });
 
   // What ECS stores. Like the real one, a read returns none of the settings
-  // in `hidden`.
+  // in `hidden`, except for those that it returns with each deployment.
   let service: Record<string, any> | undefined;
   const hidden = [
     "serviceConnectConfiguration",
@@ -138,7 +138,11 @@ describe("ECSService", () => {
         const visible = Object.entries(service).filter(
           ([name]) => !hidden.includes(name),
         );
-        return { services: [Object.fromEntries(visible)] };
+        const { volumeConfigurations, vpcLatticeConfigurations } = service;
+        const deployments = [
+          { status: "PRIMARY", volumeConfigurations, vpcLatticeConfigurations },
+        ];
+        return { services: [{ deployments, ...Object.fromEntries(visible) }] };
       },
       UpdateService({ cluster, service: _, ...input }) {
         const sent = Object.entries(input).filter(([, value]) => value != null);
@@ -247,6 +251,67 @@ describe("ECSService", () => {
       message,
     );
     expect(writes).toEqual([]);
+  });
+
+  describe.each([
+    ["VolumeConfigurations", "volumeConfigurations"],
+    ["VpcLatticeConfigurations", "vpcLatticeConfigurations"],
+  ] as const)("%s that only a failed update had", (name, field) => {
+    const added = { [name]: settings[name] };
+
+    it("can be removed if ECS refused the update", async () => {
+      await deploy();
+      const update = answers.UpdateService!;
+      answers.UpdateService = () => {
+        throw refusal("InvalidParameterException", "The role is not valid.");
+      };
+      await expect(deploy(added)).rejects.toThrow("The role is not valid");
+
+      answers.UpdateService = update;
+      writes = [];
+      await deploy({ DesiredCount: 1 });
+      const [input, ...others] = inputsOf("UpdateService");
+      expect(others).toEqual([]);
+      expect(input).toMatchObject({ desiredCount: 1 });
+      expect(input![field]).toBeUndefined();
+
+      writes = [];
+      await deploy({ DesiredCount: 1 });
+      expect(writes).toEqual([]);
+    });
+
+    it("can't be removed if ECS applied the update", async () => {
+      await deploy();
+      const update = answers.UpdateService!;
+      answers.UpdateService = (input) => {
+        update(input);
+        throw new Error("The answer was lost.");
+      };
+      await expect(deploy(added)).rejects.toThrow("The answer was lost");
+
+      answers.UpdateService = update;
+      writes = [];
+      await expect(deploy()).rejects.toThrow("It isn't known how ECS removes");
+      expect(writes).toEqual([]);
+
+      await deploy(added);
+      expect(service![field]).toEqual(settings[name]);
+    });
+
+    it("can't be removed if ECS returns no deployment", async () => {
+      await deploy();
+      const update = answers.UpdateService!;
+      answers.UpdateService = () => {
+        throw refusal("InvalidParameterException", "The role is not valid.");
+      };
+      await expect(deploy(added)).rejects.toThrow("The role is not valid");
+
+      answers.UpdateService = update;
+      service!.deployments = [];
+      writes = [];
+      await expect(deploy()).rejects.toThrow("It isn't known how ECS removes");
+      expect(writes).toEqual([]);
+    });
   });
 
   it.each(["VolumeConfigurations", "VpcLatticeConfigurations"])(

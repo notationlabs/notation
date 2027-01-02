@@ -141,6 +141,29 @@ const kept = {
 
 const keptNames = Object.keys(kept) as (keyof typeof kept)[];
 
+type ServiceOutput = NonNullable<DescribeServicesOutput["services"]>[number];
+
+/** The `kept` params that ECS only returns with each deployment of a service. */
+const deployedFields = {
+  VolumeConfigurations: "volumeConfigurations",
+  VpcLatticeConfigurations: "vpcLatticeConfigurations",
+} as const;
+
+const isDeployedParam = (name: string): name is keyof typeof deployedFields =>
+  name in deployedFields;
+
+/**
+ * Returns true if no deployment of the service has the setting. Without a
+ * primary deployment, as with an external deployment controller, it isn't
+ * known, so this returns false.
+ */
+const isNotDeployed = (
+  { deployments = [] }: ServiceOutput,
+  name: keyof typeof deployedFields,
+) =>
+  deployments.some(({ status }) => status === "PRIMARY") &&
+  deployments.every((deployment) => !deployment[deployedFields[name]]?.length);
+
 const ecsServiceItems = {
   /** The short name or full Amazon Resource Name (ARN) of the cluster that you run your service on. If you do not specify a cluster, the default cluster is assumed. */
   ClusterArn: {
@@ -869,9 +892,7 @@ const deleteRequest = (key: ECSServiceKey) => ({
   force: true,
 });
 
-const readParams = (
-  output: NonNullable<DescribeServicesOutput["services"]>[number],
-) => ({
+const readParams = (output: ServiceOutput) => ({
   AvailabilityZoneRebalancing: output.availabilityZoneRebalancing,
   DeploymentConfiguration: output.deploymentConfiguration,
   PlacementConstraints: output.placementConstraints,
@@ -891,8 +912,7 @@ const readParams = (
 });
 
 const readOutput = async (key: ECSServiceKey) => {
-  let output:
-    NonNullable<DescribeServicesOutput["services"]>[number] | undefined;
+  let output: ServiceOutput | undefined;
   const ecs = ecsClient();
   try {
     output = await findEntry(
@@ -965,9 +985,12 @@ export const ECSService = ecsService
 
     update: async (key, patch, params) => {
       for (const name of keptNames) {
-        if (name in patch && params[name] === undefined) {
-          throw new Error(kept[name]);
-        }
+        if (!(name in patch) || params[name] !== undefined) continue;
+        // `rejectChange` refuses to remove a recorded value. So only an
+        // unfinished update had this one, and ECS may have refused it.
+        if (isDeployedParam(name) && isNotDeployed(await readOutput(key), name))
+          continue;
+        throw new Error(kept[name]);
       }
       const ecs = ecsClient();
       if (Object.keys(patch).some((name) => name !== "Tags")) {

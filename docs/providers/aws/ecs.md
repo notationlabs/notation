@@ -220,6 +220,8 @@ ECS uses the role of a volume as soon as it creates the service, and refuses the
 
 You can't remove these parameters once they are set. Set `enabled: false` to turn off Service Connect, and `resolutionSeconds: 60` for the default metrics. It isn't known how ECS removes the last volume or the last VPC Lattice target group, so deploy refuses it. Create a service with another name instead.
 
+If ECS refuses an update that adds `VolumeConfigurations` or `VpcLatticeConfigurations`, you can take the parameter out again. Deploy then asks ECS whether a deployment of the service has the setting. If one has it, or ECS lists no current deployment, deploy still refuses the removal. After a failed update that adds `ServiceConnectConfiguration` or `Monitoring`, use the values above instead of removing the parameter.
+
 If you leave out `ServiceConnectConfiguration`, a new service can use the namespace in `ServiceConnectDefaults` of the cluster. ECS creates Cloud Map services in the namespace, and Notation doesn't manage them. Even a service that ECS refuses to create can leave one behind, and its alias stays taken until you delete it in Cloud Map.
 
 **The log `options` of Service Connect can only be those of the `awslogs` driver**, which are `mode`, `max-buffer-size` and `awslogs-` followed by `group`, `region`, `stream-prefix`, `create-group`, `datetime-format` or `multiline-pattern`. Options of other drivers can be secrets, such as `splunk-token`, and [state](../../core/state.md) would contain them as text. Use `secretOptions` for these, which takes the ARN of a value in Secrets Manager or SSM Parameter Store.
