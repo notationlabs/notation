@@ -230,6 +230,8 @@ export const pool = new AutoScalingWarmPool("web:pool", {
 
 **Deleting the pool terminates its instances.** Deploy and destroy ask you to approve this loss first. Deploy doesn't force the delete, so lifecycle hooks can still run, and it waits until the pool is gone. Deploy doesn't wait until the instances of a new pool are ready.
 
+Deploy refuses to take over a pool that already exists. But AWS creates and changes a pool with the same call, so deploy overwrites a pool that someone else makes at the same moment.
+
 ## Instance attachment
 
 A group normally starts its own instances. This adds an instance that is already running:

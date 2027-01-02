@@ -11,6 +11,7 @@ import {
 } from "src/resources/utils/errors";
 import { autoScalingClient } from "src/resources/auto-scaling/client";
 import type { EC2LaunchTemplateInstance } from "src/resources/ec2/ec2-launch-template";
+import type { EC2ImageInstance } from "src/resources/ec2/ec2-image";
 import type { EC2InstanceInstance } from "src/resources/ec2/ec2-instance";
 
 const values = (
@@ -60,6 +61,7 @@ export type AutoScalingWarmPoolSchema = {
 // TODO: delete the dependencies that the resource doesn't need.
 export type AutoScalingWarmPoolDependencies = {
   anEC2LaunchTemplate: EC2LaunchTemplateInstance;
+  anEC2AMI: EC2ImageInstance;
   anEC2Instance: EC2InstanceInstance;
 };
 
@@ -67,7 +69,6 @@ export type AutoScalingWarmPoolDependencies = {
 //   notes marked verified, come only from AWS's documentation and API model.
 // TODO: depend on aws/auto-scaling/auto-scaling-group, which has no resource in
 //   the package yet.
-// TODO: depend on aws/ec2/image, which has no resource in the package yet.
 // TODO: depend on aws/auto-scaling/launch-configuration, which has no resource
 //   in the package yet.
 const autoScalingWarmPool = resource<AutoScalingWarmPoolSchema>({

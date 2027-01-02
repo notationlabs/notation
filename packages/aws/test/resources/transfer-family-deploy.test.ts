@@ -329,6 +329,52 @@ describe("TransferFamilyServer", () => {
     ]);
   });
 
+  it.each([
+    ["other subnets", inVpc({ SubnetIds: SUBNETS.slice(0, 1) })],
+    [
+      "other subnets, also with the addresses in config",
+      inVpc({
+        SubnetIds: [SUBNETS[0], "subnet-0123456789abcdef2"],
+        AddressAllocationIds: ADDRESSES,
+      }),
+    ],
+    ["a public endpoint", base],
+  ])(
+    "doesn't drop addresses that someone else added for %s",
+    async (_name, after) => {
+      await deploy(inVpc());
+      server!.EndpointDetails.AddressAllocationIds = ADDRESSES;
+      taken();
+      await expect(deploy(after)).rejects.toThrow("has Elastic IP addresses");
+      expect(fake.writes).toEqual([]);
+      expect(server!.State).toBe("ONLINE");
+      // Other changes still work.
+      await deploy({ ...inVpc(), LoggingRole: ROLE });
+      expect(fake.calls()).toEqual(["UpdateServer"]);
+      expect(server!.EndpointDetails.AddressAllocationIds).toEqual(ADDRESSES);
+    },
+  );
+
+  it("keeps a workflow for partial uploads that someone else added", async () => {
+    const workflow = (digit: string) => [
+      { WorkflowId: `w-${digit.repeat(17)}`, ExecutionRole: ROLE },
+    ];
+    const config = { WorkflowDetails: { OnUpload: workflow("1") } };
+    await deploy(config);
+    taken();
+    server!.WorkflowDetails = {
+      ...config.WorkflowDetails,
+      OnPartialUpload: workflow("2"),
+    };
+    await fake.deployWithDrift(declare(config));
+    expect(fake.writes).toEqual([]);
+    await deploy({ WorkflowDetails: { OnUpload: workflow("3") } });
+    expect(server!.WorkflowDetails).toEqual({
+      OnUpload: workflow("3"),
+      OnPartialUpload: workflow("2"),
+    });
+  });
+
   it("changes the tags", async () => {
     await deploy({ Tags: { team: "shop" } });
     taken();

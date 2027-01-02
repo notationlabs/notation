@@ -303,6 +303,54 @@ it("doesn't drop HTTP parameters that someone else added", async () => {
   expect(fake.writes).toEqual([]);
 });
 
+it.each(["HeaderParameters", "QueryStringParameters", "BodyParameters"])(
+  "doesn't drop %s that someone else added next to those in config",
+  async (added) => {
+    const inConfig =
+      added === "HeaderParameters" ? "BodyParameters" : "HeaderParameters";
+    const http = {
+      [inConfig]: [{ Key: "team", Value: "shop", IsValueSecret: false }],
+    };
+    const config = {
+      ...oauth,
+      OAuthParameters: { ...oauth.OAuthParameters, OAuthHttpParameters: http },
+      InvocationHttpParameters: http,
+    };
+    await fake.deploy(declare(config));
+    taken();
+    const { AuthParameters } = connection!;
+    for (const [name, parent] of [
+      ["InvocationHttpParameters", AuthParameters],
+      ["OAuthHttpParameters", AuthParameters.OAuthParameters],
+    ]) {
+      const before = parent[name];
+      parent[name] = {
+        ...before,
+        [added]: [{ Key: "token", IsValueSecret: true }],
+      };
+      await expect(fake.deploy(declare(config, "2"))).rejects.toThrow(
+        `${name}.${added}`,
+      );
+      parent[name] = before;
+    }
+    expect(fake.writes).toEqual([]);
+    await fake.deploy(declare(config, "2"));
+    expect(fake.calls()).toEqual(["UpdateConnection"]);
+  },
+);
+
+it.each([basic, apiKey])(
+  "changes from OAuth with HTTP parameters to $AuthorizationType",
+  async (config) => {
+    await fake.deploy(declare(oauth));
+    taken();
+    await fake.deploy(declare(config, "2"));
+    expect(fake.calls()).toEqual(["UpdateConnection"]);
+    expect(connection!.AuthorizationType).toBe(config.AuthorizationType);
+    expect(connection!.AuthParameters).not.toHaveProperty("OAuthParameters");
+  },
+);
+
 describe("a private connection", () => {
   it("is ready only once it is active, and becomes public again", async () => {
     settles = ["AUTHORIZED", "ACTIVE"];

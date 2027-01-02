@@ -373,7 +373,7 @@ export const TransferFamilyServer = refuseCredentials(
         ...(params?.WorkflowDetails && {
           WorkflowDetails: inConfigForm(
             params.WorkflowDetails,
-            live.WorkflowDetails,
+            workflowsOf(live, params.WorkflowDetails),
           ) as Setting<"WorkflowDetails">,
         }),
         State: observedState(live.State, params?.State),
@@ -602,6 +602,19 @@ const settingsOf = (live: Live, params: Partial<Params> | undefined) =>
     },
   }) as Partial<Params> as Params;
 
+/**
+ * Leaves out a workflow for partial uploads that config doesn't set. AWS doesn't
+ * say how to remove it, so deploy would try to correct it each time.
+ */
+function workflowsOf(
+  { WorkflowDetails }: Live,
+  wanted: Setting<"WorkflowDetails">,
+): Live["WorkflowDetails"] {
+  return wanted.OnPartialUpload
+    ? WorkflowDetails
+    : { ...WorkflowDetails, OnPartialUpload: undefined };
+}
+
 async function createServer(
   params: TransferFamilyServerCreateParams,
 ): Promise<string> {
@@ -713,7 +726,7 @@ function steps(live: Live, patch: object, params: Params): Step[] {
   if ("WorkflowDetails" in patch) {
     const wanted = params.WorkflowDetails ?? {};
     const current = live.WorkflowDetails;
-    if (inConfigForm(wanted, current) !== wanted) {
+    if (inConfigForm(wanted, workflowsOf(live, wanted)) !== wanted) {
       request.WorkflowDetails = {
         // An empty list detaches the workflow.
         OnUpload: wanted.OnUpload ?? [],
@@ -745,6 +758,13 @@ function steps(live: Live, patch: object, params: Params): Step[] {
           !sameValue(observed.EndpointDetails?.[name], place[name]),
       ))
   ) {
+    // The read hides addresses that config doesn't set, so `rejectChange` can't
+    // refuse this.
+    if (live.EndpointDetails?.AddressAllocationIds?.length) {
+      throw new Error(
+        `The server ${live.ServerId} has Elastic IP addresses, and AWS doesn't say whether it keeps them when the endpoint changes. Deploy changed nothing. Set EndpointType and EndpointDetails to what the server has, or declare another server with its own ID. If no client needs the addresses, remove them from the server in AWS Transfer Family and deploy again.`,
+      );
+    }
     request.EndpointType = params.EndpointType;
     request.EndpointDetails = endpoint && {
       ...place,

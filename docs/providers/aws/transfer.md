@@ -108,8 +108,9 @@ If AWS refuses the change, deploy starts the server again and then fails. If the
 
 - **A new `HostKey` makes clients refuse the server**, because they remember the old key. To change it step by step, use a [`TransferFamilyHostKey`](#host-key) instead. Set `track` or `version` on the credential source, because deploy would otherwise send the key each time.
 - Deploy doesn't notice if someone changes the host key or the security groups outside your code.
+- Deploy keeps an `OnPartialUpload` that someone adds outside your code, and doesn't report it.
 - AWS doesn't say how to remove most settings, so deploy refuses it. You can remove `State`, `IpAddressType`, `StructuredLogDestinations`, `OnUpload` and `Tags`.
-- Deploy refuses another `VpcId` or other `SecurityGroupIds` for a server in a VPC. It also refuses other `SubnetIds` for a server that has Elastic IP addresses. Declare another server with a new ID instead, and move your clients to it.
+- Deploy refuses another `VpcId` or other `SecurityGroupIds` for a server in a VPC. It also refuses another `EndpointType` or other `SubnetIds` for a server that has Elastic IP addresses, also if someone added them outside your code. Declare another server with a new ID instead, and move your clients to it.
 
 ## Directory access
 

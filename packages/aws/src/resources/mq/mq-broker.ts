@@ -332,8 +332,6 @@ export const MQBroker = refuseCredentials(
     read: async ({ BrokerId }, context, params) => {
       const live = await describe(BrokerId);
       checkSettled(live, context);
-      const metadata =
-        live.PendingLdapServerMetadata ?? live.LdapServerMetadata;
       return {
         BrokerId,
         ...observedSettings(OBSERVED, settingsOf(live, params), params),
@@ -347,7 +345,7 @@ export const MQBroker = refuseCredentials(
         }),
         // An update gets the password only if the read differs from it.
         ...(params?.LdapServiceAccountPassword !== undefined && {
-          LdapServiceAccountPassword: sameMetadata(params, metadata)
+          LdapServiceAccountPassword: sameMetadata(params, metadataOf(live))
             ? params.LdapServiceAccountPassword
             : "",
         }),
@@ -570,8 +568,7 @@ function settingsOf(live: Live, params: Partial<Params> | undefined): Params {
         ? wanted
         : version,
     Configuration: live.Configurations?.Pending ?? live.Configurations?.Current,
-    LdapServerMetadata:
-      live.PendingLdapServerMetadata ?? live.LdapServerMetadata,
+    LdapServerMetadata: metadataOf(live),
     Logs: {
       General: logs?.Pending?.General ?? logs?.General,
       Audit: logs?.Pending?.Audit ?? logs?.Audit,
@@ -579,6 +576,9 @@ function settingsOf(live: Live, params: Partial<Params> | undefined): Params {
     MaintenanceWindowStartTime: live.MaintenanceWindowStartTime,
   } as Params;
 }
+
+const metadataOf = (live: Live) =>
+  live.PendingLdapServerMetadata ?? live.LdapServerMetadata;
 
 const sameMetadata = (params: Partial<Params>, live: unknown) =>
   sameValue(
@@ -671,6 +671,8 @@ function updateRequest(
       );
     }
     request.LdapServerMetadata = {
+      // Amazon MQ doesn't say whether it keeps a member that is left out.
+      ...metadataOf(live),
       ...params.LdapServerMetadata,
       ServiceAccountPassword: password,
     };

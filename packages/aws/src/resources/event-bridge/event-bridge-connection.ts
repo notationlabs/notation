@@ -501,23 +501,46 @@ function authParameters(params: Params): AuthParameters {
   }
 }
 
+const HTTP_LISTS = [
+  "HeaderParameters",
+  "QueryStringParameters",
+  "BodyParameters",
+] as const;
+
 /**
  * AWS returns no value of a secret HTTP parameter, and doesn't say that it keeps
- * one that a request leaves out.
+ * a list that a request leaves out.
  */
 function refuseForeignHttp(live: Live, params: Params): void {
   const { InvocationHttpParameters, OAuthParameters } =
     live.AuthParameters ?? {};
-  const kept = [
-    params.InvocationHttpParameters ? undefined : InvocationHttpParameters,
-    params.OAuthParameters?.OAuthHttpParameters
-      ? undefined
-      : OAuthParameters?.OAuthHttpParameters,
+  const pairs: [
+    string,
+    typeof InvocationHttpParameters,
+    Setting<"InvocationHttpParameters"> | undefined,
+  ][] = [
+    [
+      "InvocationHttpParameters",
+      InvocationHttpParameters,
+      params.InvocationHttpParameters,
+    ],
   ];
-  const lists = kept.flatMap((value) => Object.values(value ?? {}));
-  if (lists.some((list) => (list ?? []).length > 0)) {
+  // Another type of authorization has no use for the OAuth parameters.
+  if (params.OAuthParameters) {
+    pairs.push([
+      "OAuthHttpParameters",
+      OAuthParameters?.OAuthHttpParameters,
+      params.OAuthParameters.OAuthHttpParameters,
+    ]);
+  }
+  const foreign = pairs.flatMap(([name, actual, wanted]) =>
+    HTTP_LISTS.filter(
+      (list) => actual?.[list]?.length && wanted?.[list] === undefined,
+    ).map((list) => `${name}.${list}`),
+  );
+  if (foreign.length > 0) {
     throw new Error(
-      `The connection ${live.Name} has HTTP parameters that were set outside Notation, and AWS doesn't say whether a change of the authorization keeps them. Set them in your code, or remove them from the connection, and deploy again.`,
+      `The connection ${live.Name} has HTTP parameters that were set outside Notation (${foreign.join(", ")}), and AWS doesn't say whether a change of the authorization keeps them. Set them in your code, or remove them from the connection, and deploy again.`,
     );
   }
 }

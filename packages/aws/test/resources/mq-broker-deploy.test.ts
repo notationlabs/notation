@@ -333,6 +333,22 @@ describe("the passwords", () => {
     expect(await everything()).not.toContain("hunter");
   });
 
+  it("sends back the members of the directory that someone else added", async () => {
+    await deploy(withDirectory(), { LdapServiceAccountPassword: "1" });
+    taken();
+    const added = { RoleName: "cn", RoleSearchSubtree: true };
+    Object.assign(broker!.LdapServerMetadata, added);
+    await deploy(withDirectory({ UserBase: "ou=staff" }), {
+      LdapServiceAccountPassword: "2",
+    });
+    expect(fake.writes[0]![1].LdapServerMetadata).toEqual({
+      ...directory,
+      ...added,
+      UserBase: "ou=staff",
+      ServiceAccountPassword: "hunter-2",
+    });
+  });
+
   it("restores a directory that someone else changed", async () => {
     const declareDirectory = () => {
       vi.stubEnv("LDAP", "hunter-1");
