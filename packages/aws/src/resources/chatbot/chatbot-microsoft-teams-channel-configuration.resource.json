@@ -1,0 +1,41 @@
+{
+  "name": "ChatbotMicrosoftTeamsChannelConfiguration",
+  "blueprint": "aws/chatbot/microsoft-teams-channel-configuration",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "SnsTopicArns": {
+      "external": true,
+      "rejectClear": "It isn't known what AWS does when an update leaves out the topics. Set another value instead."
+    },
+    "IamRoleArn": {
+      "external": true
+    },
+    "TeamId": {
+      "external": true
+    },
+    "TenantId": {
+      "external": true
+    },
+    "ChannelId": {
+      "external": true
+    },
+    "GuardrailPolicyArns": {
+      "external": true,
+      "required": true
+    },
+    "LoggingLevel": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the logging level. Set another value instead."
+    },
+    "ChannelName": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the channel name. Set another value instead."
+    },
+    "UserAuthorizationRequired": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out this setting. Set another value instead."
+    }
+  },
+  "tags": {
+    "resource": "ChatConfigurationArn"
+  },
+  "newKeyEvidence": "The blueprint records that AWS requires a unique configuration name within the account, and refuses a create with the name of an existing configuration. CreateMicrosoftTeamsChannelConfiguration takes no idempotency token."
+}

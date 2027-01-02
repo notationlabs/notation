@@ -1,0 +1,16 @@
+{
+  "name": "ChatbotCustomAction",
+  "blueprint": "aws/chatbot/custom-action",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records that only a retry with the same ClientToken returns the original result, and the resource doesn't send one. It lists ConflictException, with the kind refused, for CreateCustomAction.",
+  "omitRequests": ["ClientToken"],
+  "fields": {
+    "AliasName": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the alias. Set another value instead."
+    },
+    "Attachments": {
+      "rejectClear": "It isn't known what AWS does when an update leaves out the attachments. Set another value instead."
+    }
+  }
+}

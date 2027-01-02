@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/browser",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records browserId as the unique identifier that CreateBrowser returns for the created resource. Its only documented link to an earlier request is clientToken, which the resource never repeats, and the blueprint lists ConflictException with status 409 for a conflict.",
+  "omitRequests": ["clientToken"],
+  "tags": {
+    "resource": "browserArn"
+  },
+  "fields": {
+    "executionRoleArn": {
+      "external": true
+    },
+    "recording": {
+      "external": true
+    },
+    "certificates": {
+      "external": true
+    },
+    "filesystemConfigurations": {
+      "external": true
+    },
+    "enterprisePolicies": {
+      "external": true
+    }
+  }
+}

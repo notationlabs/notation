@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/ec2/transit-gateway-multicast-group-member",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The request names a single network interface in a multicast group of a domain, which is the whole key in the blueprint's identity. The blueprint says that each member registration has these three values.",
+    "readEvidence": "SearchTransitGatewayMulticastGroups takes the same multicast domain as the create and returns a row for each network interface and group. The read goes through every page without a filter, and the pattern allows a group address only in the usual IPv4 form."
+  },
+  "omitRequests": ["DryRun"],
+  "deletedStates": {
+    "GroupMember": ["false"]
+  },
+  "fields": {
+    "TransitGatewayMulticastDomainId": {
+      "external": true
+    },
+    "NetworkInterfaceId": {
+      "external": true
+    },
+    "GroupIpAddress": {
+      "required": true,
+      "pattern": "^(22[4-9]|23[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$"
+    }
+  }
+}
