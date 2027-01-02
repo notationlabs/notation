@@ -1,0 +1,16 @@
+{
+  "blueprint": "aws/connect/integration-association",
+  "level": "untested",
+  "newKeyEvidence": "CreateIntegrationAssociation fails with DuplicateResourceException if the association already exists.",
+  "omitRequests": [
+    "IntegrationType",
+    "IntegrationArn"
+  ],
+  "deletes": false,
+  "fields": {
+    "InstanceId": {
+      "external": true,
+      "pattern": "^[^:]+$"
+    }
+  }
+}

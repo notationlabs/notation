@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/datazone/asset-type",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["revision"],
+  "outputs": ["revision"],
+  "fields": {
+    "domainId": {
+      "external": true
+    },
+    "formsInput": {
+      "external": true
+    },
+    "owningProjectId": {
+      "external": true
+    }
+  }
+}

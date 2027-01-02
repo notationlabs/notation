@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/pcs/queue",
+  "level": "untested",
+  "deletes": "running and waiting jobs",
+  "newKeyEvidence": "The blueprint says that CreateQueue fails with ConflictException if the queue already exists in the cluster, and that only a retry with the same clientToken returns the result of an earlier request. Deploy never repeats a token.",
+  "fields": {
+    "clusterId": {
+      "external": true,
+      "pattern": "^pcs_[a-zA-Z0-9]+$"
+    },
+    "computeNodeGroupConfigurations": {
+      "external": true,
+      "required": true
+    },
+    "slurmConfiguration": {
+      "rejectClear": "Set slurmCustomSettings to an empty list instead."
+    }
+  },
+  "omitRequests": ["clientToken"]
+}

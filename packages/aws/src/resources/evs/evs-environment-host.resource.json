@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/evs/environment-host",
+  "level": "untested",
+  "outputs": ["ec2InstanceId"],
+  "deletes": "data on instance store volumes",
+  "deletedStates": {
+    "hostState": ["DELETED"]
+  },
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "environmentId": {
+      "external": true
+    },
+    "keyName": {
+      "external": true
+    },
+    "ec2InstanceId": {
+      "external": true
+    },
+    "placementGroupId": {
+      "external": true
+    },
+    "dedicatedHostId": {
+      "external": true
+    }
+  }
+}

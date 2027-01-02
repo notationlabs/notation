@@ -1,0 +1,7 @@
+{
+  "blueprint": "aws/workspaces/agentic-context",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateAgenticContext answers ConflictException for a name that is taken, and returns an earlier result only for a repeated ClientToken. The resource doesn't set one.",
+  "omitRequests": ["ClientToken"]
+}

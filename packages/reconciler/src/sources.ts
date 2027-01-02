@@ -3,7 +3,9 @@ import {
   credentialMarker,
   credentialNames,
   diffParams,
+  hideSensitive,
   paramChanges,
+  revealSensitive,
   type ParamChange,
   displayValue,
   validateValues,
@@ -13,13 +15,18 @@ import {
   type ParamsDiffDisplay,
 } from "@notation/resource";
 import { isCreatingRecord, type StateNode } from "@notation/state";
-import { scrubError, scrubSecretValues } from "@notation/utils";
+import { scrubSecretValues } from "@notation/utils";
 import {
   computeSourceCredentialVersion,
   omitCredentials,
   recordSecretStrings,
 } from "./credentials";
-import { messageScrubber } from "./sensitive";
+import {
+  comparedSchema,
+  messageScrubber,
+  revealForCall,
+  scrubCallError,
+} from "./sensitive";
 import { eventContext, type EmitStep } from "./events";
 import {
   emitLifecycleEvent,
@@ -38,14 +45,18 @@ export type SourceRead = {
 
 /**
  * The outputs in the source's record without its credential, as its
- * operations receive them. Undefined without a record.
+ * operations receive them, with `undefined` in place of each sensitive value
+ * that is only in state. Undefined without a record.
  */
 export function sourceState(
   source: BaseCredentialSource,
   output: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> | undefined {
   if (!output) return undefined;
-  return source.toState(omitCredentials(source, output));
+  return revealSensitive(
+    source.toState(omitCredentials(source, output)),
+    () => undefined,
+  );
 }
 
 export function replacementSourceError(
@@ -103,7 +114,7 @@ export async function readSource(
 ): Promise<SourceRead> {
   const warnings: string[] = [];
   const recorded = record && !isCreatingRecord(record) ? record : undefined;
-  const returned = await source.readSource(params, {
+  const returned = await source.readSource(revealForCall(source, params), {
     ...context,
     state: sourceState(source, recorded?.output),
     warn: (message) => warnings.push(message),
@@ -116,7 +127,16 @@ export async function readSource(
     );
   }
   // Durable journals the warnings with the read, before the CLI prints them.
-  return { result, warnings: warnings.map(scrubSecretValues) };
+  const scrub = messageScrubber(
+    source.schema,
+    params,
+    recorded?.output,
+    result,
+  );
+  return {
+    result: hideSensitive(source, result),
+    warnings: warnings.map(scrub),
+  };
 }
 
 /**
@@ -153,7 +173,10 @@ export async function* readAndDecideSource(
           record,
         )) as DurableObject;
       } catch (error) {
-        throw scrubError(error);
+        throw scrubCallError(
+          error,
+          messageScrubber(source.schema, params, record?.output),
+        );
       }
     })) as unknown as SourceRead;
   } catch (error) {
@@ -209,7 +232,8 @@ export function decideSource(
     return { decision: "create", output };
   }
 
-  const { patch, diff } = diffParams(source.schema, record.params, params, {
+  const schema = comparedSchema(source, record.params, params);
+  const { patch, diff } = diffParams(schema, record.params, params, {
     canUpdate: true,
   });
   // The markers are compared too, so that a record whose version is not the
@@ -230,7 +254,7 @@ export function decideSource(
   const decision = Object.keys(patch).length > 0 ? "update" : "noop";
   if (decision === "noop") return { decision, output };
   const changes = paramChanges(
-    source.schema,
+    schema,
     { ...record.output, ...record.params },
     output,
     Object.keys(patch),

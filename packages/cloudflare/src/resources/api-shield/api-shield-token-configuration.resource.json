@@ -1,0 +1,15 @@
+{
+  "blueprint": "cloudflare/api-shield/token-configuration",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": [
+    "PATCH /zones/{zone_id}/token_validation/config/{config_id}",
+    "PUT /zones/{zone_id}/token_validation/config/{config_id}/credentials"
+  ],
+  "omitFields": ["keys[].k"],
+  "fields": {
+    "zone_id": {
+      "external": true
+    }
+  }
+}

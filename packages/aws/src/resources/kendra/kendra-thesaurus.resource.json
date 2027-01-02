@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/kendra/thesaurus",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "newKeyEvidence": "The blueprint records Id as the identifier that CreateThesaurus returns for the resource that it creates. Its only documented link to an earlier request is ClientToken: \"Reusing the same ClientToken across create requests creates a single resource.\" The resource never repeats a token.",
+  "fields": {
+    "IndexId": {
+      "external": true
+    },
+    "SourceS3Path": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    }
+  },
+  "omitRequests": ["ClientToken"]
+}

@@ -14,6 +14,10 @@ import {
 } from "src/resources/utils/errors";
 import { networkMonitorClient } from "src/resources/networkmonitor/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -219,7 +223,7 @@ export const NetworkMonitorProbe = networkMonitorProbe
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params, _state, context) =>
+    update: async (key, patch, params, _state, context) =>
       keepContext(context, async () => {
         if (context?.updated) {
           const output = await readOutput(key);
@@ -230,11 +234,17 @@ export const NetworkMonitorProbe = networkMonitorProbe
             context,
           );
         } else {
+          const current = await readOutput(key);
+          const unset = unsetSettings(patch, params, readParams(current), [
+            "DestinationPort",
+          ]);
           const networkMonitor = networkMonitorClient();
           try {
-            await networkMonitor.updateProbe(updateRequest(key, params));
+            await networkMonitor.updateProbe(
+              updateRequest(key, { ...params, ...unset }),
+            );
           } catch (error) {
-            throw mapToStandardError(error);
+            throw explainUnsetSettings(mapToStandardError(error), unset);
           }
           throw waiting("the service to update NetworkMonitorProbe", context, {
             updated: true,

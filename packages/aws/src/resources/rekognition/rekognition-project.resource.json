@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/rekognition/project",
+  "level": "untested",
+  "deletes": "project policies",
+  "newKeyEvidence": "The blueprint says that ProjectName is unique, and lists ResourceInUseException as a refusal of CreateProject. The request has no idempotency token.",
+  "sendValues": [
+    {
+      "call": "DescribeProjects",
+      "path": "Features",
+      "value": ["CUSTOM_LABELS", "CONTENT_MODERATION"],
+      "evidence": "These are all the kinds of projects, so the read finds each project, and the list is matched by ProjectArn."
+    }
+  ]
+}

@@ -110,6 +110,32 @@ Deploy changes the name and the zones in place. If Cloudflare returns the zones 
 
 Deploy doesn't take over an existing view. The create fails if the account already has a view with the name.
 
+## Nameserver set
+
+With a nameserver set, the domains of an account use names such as `ns1.example.com` instead of Cloudflare's. Cloudflare assigns the addresses. Nameserver sets are in beta and need an Enterprise account.
+
+> **This resource is Untested.** Notation's test account doesn't have nameserver sets, so the resource only follows Cloudflare's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it. You can still rename or destroy it.
+
+```blood [infra/dns.blood]
+pub fn declare_nameservers() needs { notation.cloudflare.Infra } {
+    let names = notation.cloudflare.dns_nameserver_set(
+        id: "main-nameservers",
+        name: "main",
+        nameservers: [.{ name: "ns1.example.com" }, .{ name: "ns2.example.com" }],
+    )
+}
+```
+
+A set needs `CLOUDFLARE_ACCOUNT_ID` and the **Account Settings Write** permission on the account.
+
+**The set doesn't change the name servers of a zone.** Read the assigned addresses in the dashboard, and add `A` and `AAAA` records and glue records for each name. Then choose the set in the DNS settings of the zone, and change the name servers at its registrar.
+
+Deploy can change only `name`. It refuses every other change, and it doesn't notice if the live value differs from your code.
+
+> **A domain stops resolving if you delete its name servers.** Cloudflare refuses to delete a set that a zone uses. Move each zone to other name servers first, also at its registrar. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete, because a new set can get other addresses.
+
+Deploy doesn't take over an existing set. The create fails if the account already has a set with the name.
+
 ## Reference
 
 ### Record options
@@ -211,3 +237,15 @@ When writing `HTTPS` or `SVCB` parameter values, omit leading zeros in port numb
 | `id` | Required resource ID in state, of 1 to 64 bytes |
 | `name` | Required name of 1 to 255 characters, unique in the account |
 | `zones` | Required list of a `notation.Reference` for each internal zone. Can be empty |
+
+### Nameserver set options
+
+`dns_nameserver_set(options: DNSNameserverSetOptions) -> DNSNameserverSet` declares `cloudflare/dns/DNSNameserverSet`, which is **Untested**. It derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. `nameserver_set_id()` returns its ID.
+
+| Option | Description |
+| :--- | :--- |
+| `id` | Required resource ID in state, of 1 to 64 bytes |
+| `name` | Required label of 1 to 255 bytes, unique in the account |
+| `nameservers` | Required, immutable list of 1 to 5 names. `name` is lowercase, and `ip_count` is 1 to 3 addresses of each kind |
+| `advanced` | Immutable. Whether to use Advanced name servers, which need Foundation DNS. Defaults to `false` |
+| `ip_set` | Immutable. Number of the address set. Defaults to `1` |

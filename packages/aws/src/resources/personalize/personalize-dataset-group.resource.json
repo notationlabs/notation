@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/personalize/dataset-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "roleArn": {
+      "external": true
+    },
+    "kmsKeyArn": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException with status 403 for CreateDatasetGroup. The request has no idempotency token.",
+  "waitStates": {
+    "status": [
+      "CREATE PENDING",
+      "CREATE IN_PROGRESS",
+      "DELETE PENDING",
+      "DELETE IN_PROGRESS"
+    ]
+  }
+}

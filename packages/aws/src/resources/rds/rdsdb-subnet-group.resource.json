@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/rds/db-subnet-group",
+  "level": "standard",
+  "deletes": false,
+  "fields": {
+    "DBSubnetGroupName": {
+      "pattern": "^(?!default$)[a-z][a-z0-9._ -]{0,254}$"
+    },
+    "DBSubnetGroupDescription": {
+      "pattern": "\\S"
+    },
+    "Subnets": {
+      "external": true,
+      "membersEvidence": "The blueprint says that ModifyDBSubnetGroup requires SubnetIds, described as the subnet IDs for the DB subnet group, and to send the whole list. Its only setting of an entry is the ID. The live test removes a subnet from a group this way."
+    }
+  },
+  "unordered": {
+    "Subnets": "A subnet group is a set of subnets. In a live test in eu-west-2 on 2 January 2027, RDS returned them in an order of its own, whatever order the request had."
+  }
+}

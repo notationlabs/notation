@@ -10,6 +10,8 @@ const manifest = JSON.parse(read("package.json"));
 const prefix = "@notation/blueprints-aws-";
 const packages = Object.keys(manifest.peerDependencies);
 const services = packages.map((name) => name.slice(prefix.length));
+const folders: Record<string, string> = { "api-gateway": "api-gateway-rest" };
+const folderOf = (service: string) => folders[service] ?? service;
 
 it("lists the package of an optional service as an optional peer", () => {
   for (const name of packages) {
@@ -22,13 +24,13 @@ it("lists the package of an optional service as an optional peer", () => {
   }
   const clients = globSync("src/resources/*/client.ts", { cwd: root });
   expect(clients.map((file) => file.split("/")[2]).sort()).toEqual(
-    [...services].sort(),
+    services.map(folderOf).sort(),
   );
 });
 
 it("loads an optional service only from its own directory", () => {
   const load = new RegExp(
-    `^(?:${prefix}|src/resources/|\\./|\\.\\./)(${services.join("|")})(?:/|$)`,
+    `^(?:${prefix}(${services.join("|")})|(?:src/resources/|\\./|\\.\\./)(${services.map(folderOf).join("|")}))(?:/|$)`,
   );
   for (const file of globSync("src/**/*.ts", { cwd: root })) {
     const own = /^src\/resources\/([^/]+)\//.exec(file)?.[1];
@@ -36,8 +38,9 @@ it("loads an optional service only from its own directory", () => {
       ...read(file).matchAll(/(?:from|import)\s*\(?\s*"([^"]+)"/g),
     ].map(([, specifier]) => specifier!);
     const loads = specifiers.filter((specifier) => {
-      const service = load.exec(specifier)?.[1];
-      return service !== undefined && service !== own;
+      const [, service, folder] = load.exec(specifier) ?? [];
+      const loaded = folder ?? (service && folderOf(service));
+      return loaded !== undefined && loaded !== own;
     });
     expect(loads, file).toEqual([]);
   }
@@ -47,7 +50,9 @@ it("loads an optional service only from its own directory", () => {
 // install.
 it("imports only types from the package with a static import", () => {
   for (const service of services) {
-    const files = globSync(`src/resources/${service}/*.ts`, { cwd: root });
+    const files = globSync(`src/resources/${folderOf(service)}/*.ts`, {
+      cwd: root,
+    });
     for (const file of files) {
       expect(read(file), file).not.toMatch(
         new RegExp(`(import|export) (?!type )[^;]*from "${prefix}${service}`),
@@ -57,13 +62,15 @@ it("imports only types from the package with a static import", () => {
 });
 
 it.each(
-  services.filter((s) => existsSync(`${root}src/resources/${s}/index.ts`)),
-)("exports resources from %s that name its subpath", async (service) => {
-  const exports = await import(`../../src/resources/${service}/index.ts`);
+  services
+    .map(folderOf)
+    .filter((folder) => existsSync(`${root}src/resources/${folder}/index.ts`)),
+)("exports resources from %s that name its subpath", async (folder) => {
+  const exports = await import(`../../src/resources/${folder}/index.ts`);
   const classes = Object.values<unknown>(exports).filter(isResourceClass);
   expect(classes.length).toBeGreaterThan(0);
   for (const Resource of classes) {
-    expect(Resource.provider).toBe(`@notation/aws/resources/${service}`);
+    expect(Resource.provider).toBe(`@notation/aws/resources/${folder}`);
   }
 });
 

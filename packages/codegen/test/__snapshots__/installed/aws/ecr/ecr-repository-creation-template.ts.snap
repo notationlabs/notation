@@ -1,0 +1,405 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateRepositoryCreationTemplateInput,
+  UpdateRepositoryCreationTemplateInput,
+  DescribeRepositoryCreationTemplatesOutput,
+} from "@notation/blueprints-aws-ecr";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ecrClient } from "src/resources/ecr/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "ecr",
+    () => import("@notation/blueprints-aws-ecr/repository-creation-template"),
+  )
+).values;
+
+export type ECRRepositoryCreationTemplateKey = {
+  Prefix: string;
+  RegistryId: string;
+};
+
+export type ECRRepositoryCreationTemplateCreateParams = {
+  Prefix: string;
+  Description?: string;
+  EncryptionConfiguration?: v.InferOutput<
+    (typeof ecrRepositoryCreationTemplateItems)["EncryptionConfiguration"]["value"]
+  >;
+  ResourceTags?: v.InferOutput<
+    (typeof ecrRepositoryCreationTemplateItems)["ResourceTags"]["value"]
+  >;
+  ImageTagMutability?: (typeof values)["imageTagMutability"][number];
+  ImageTagMutabilityExclusionFilters?: v.InferOutput<
+    (typeof ecrRepositoryCreationTemplateItems)["ImageTagMutabilityExclusionFilters"]["value"]
+  >;
+  RepositoryPolicy?: string;
+  LifecyclePolicy?: string;
+  AppliedFor: Array<(typeof values)["appliedFor"][number]>;
+  CustomRoleArn?: string;
+};
+
+export type ECRRepositoryCreationTemplateUpdateParams = {
+  Description?: string;
+  EncryptionConfiguration?: v.InferOutput<
+    (typeof ecrRepositoryCreationTemplateItems)["EncryptionConfiguration"]["value"]
+  >;
+  ResourceTags?: v.InferOutput<
+    (typeof ecrRepositoryCreationTemplateItems)["ResourceTags"]["value"]
+  >;
+  ImageTagMutability?: (typeof values)["imageTagMutability"][number];
+  ImageTagMutabilityExclusionFilters?: v.InferOutput<
+    (typeof ecrRepositoryCreationTemplateItems)["ImageTagMutabilityExclusionFilters"]["value"]
+  >;
+  RepositoryPolicy?: string;
+  LifecyclePolicy?: string;
+  AppliedFor: Array<(typeof values)["appliedFor"][number]>;
+  CustomRoleArn?: string;
+};
+
+export type ECRRepositoryCreationTemplateReadResult = {
+  CreatedAt?: Date;
+  UpdatedAt?: Date;
+};
+
+export type ECRRepositoryCreationTemplateSchema = {
+  Key: ECRRepositoryCreationTemplateKey;
+  CreateParams: ECRRepositoryCreationTemplateCreateParams;
+  UpdateParams: ECRRepositoryCreationTemplateUpdateParams;
+  ReadResult: ECRRepositoryCreationTemplateReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type ECRRepositoryCreationTemplateDependencies = {
+  iAMRole: IAMRoleInstance;
+  kMSKey: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns RegistryId.
+const ecrRepositoryCreationTemplate =
+  resource<ECRRepositoryCreationTemplateSchema>({
+    type: "aws/ecr/ECRRepositoryCreationTemplate",
+    provider: "@notation/aws/resources/ecr",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const ecrRepositoryCreationTemplateItems = {
+  // TODO: check: 1 to 256 characters, matching
+  //   ^([a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*\/?|ROOT)$.
+  // TODO: derive Prefix, or leave it a param that the user sets.
+  /**
+   * The repository namespace prefix to associate with the template.
+   *
+   * Constraint: 1 to 256 characters, matching ^([a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*\/?|ROOT)$
+   */
+  Prefix: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The registry ID associated with the request. */
+  RegistryId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 256 characters.
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /**
+   * A description for the repository creation template.
+   *
+   * Constraint: 0 to 256 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: encryptionConfiguration.kmsKey: check: 0 to 2048 characters, matching
+  //   ^$|arn:aws[a-z0-9-]*:kms:[a-z0-9-]+:[0-9]{12}:key\/[a-z0-9-]+$.
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /** The encryption configuration to use for repositories created using the template. */
+  EncryptionConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The encryption type to use. */
+      encryptionType: v.picklist(
+        values["encryptionConfiguration.encryptionType"],
+      ),
+      /**
+       * If you use the KMS encryption type, specify the KMS key to use for encryption.
+       *
+       * Constraint: 0 to 2048 characters, matching ^$|arn:aws[a-z0-9-]*:kms:[a-z0-9-]+:[0-9]{12}:key\/[a-z0-9-]+$
+       */
+      kmsKey: v.optional(v.string()),
+    }),
+  },
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /** The metadata to apply to the repository to help you categorize and organize. */
+  ResourceTags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** One part of a key-value pair that make up a tag. */
+        Key: v.string(),
+        /** A value acts as a descriptor within a tag category (key). */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /** The tag mutability setting for the repository. */
+  ImageTagMutability: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.imageTagMutability),
+  },
+  // TODO: check: 1 to 5 entries.
+  // TODO: imageTagMutabilityExclusionFilters[].filter: check: 1 to 128
+  //   characters, matching ^[0-9a-zA-Z._*-]{1,128}$.
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /**
+   * A list of filters that specify which image tags should be excluded from the repository creation template's image tag mutability setting.
+   *
+   * Constraint: 1 to 5 entries
+   */
+  ImageTagMutabilityExclusionFilters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The type of filter to apply for excluding image tags from mutability settings. */
+        filterType: v.picklist(
+          values["imageTagMutabilityExclusionFilters[].filterType"],
+        ),
+        /**
+         * The filter value used to match image tags for exclusion from mutability settings.
+         *
+         * Constraint: 1 to 128 characters, matching ^[0-9a-zA-Z._*-]{1,128}$
+         */
+        filter: v.string(),
+      }),
+    ),
+  },
+  // TODO: check: 0 to 10240 characters.
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /**
+   * The repository policy to apply to repositories created using the template.
+   *
+   * Constraint: 0 to 10240 characters
+   */
+  RepositoryPolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 30720 characters.
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /**
+   * The lifecycle policy to use for repositories created using the template.
+   *
+   * Constraint: 0 to 30720 characters
+   */
+  LifecyclePolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /** A list of enumerable strings representing the Amazon ECR repository creation scenarios that this template will apply towards. */
+  AppliedFor: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(v.picklist(values.appliedFor)),
+  },
+  // TODO: check: 0 to 2048 characters.
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /**
+   * The ARN of the role to be assumed by Amazon ECR.
+   *
+   * Constraint: 0 to 2048 characters
+   */
+  CustomRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /** The date and time, in JavaScript date format, when the repository creation template was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: DescribeRepositoryCreationTemplates returns it in the entries of a
+  //   list.
+  /** The date and time, in JavaScript date format, when the repository creation template was last updated. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: ECRRepositoryCreationTemplateCreateParams,
+): CreateRepositoryCreationTemplateInput => ({
+  prefix: params.Prefix,
+  description: params.Description,
+  encryptionConfiguration: params.EncryptionConfiguration,
+  resourceTags: params.ResourceTags,
+  imageTagMutability: params.ImageTagMutability,
+  imageTagMutabilityExclusionFilters: params.ImageTagMutabilityExclusionFilters,
+  repositoryPolicy: params.RepositoryPolicy,
+  lifecyclePolicy: params.LifecyclePolicy,
+  appliedFor: params.AppliedFor,
+  customRoleArn: params.CustomRoleArn,
+});
+
+const updateRequest = (
+  key: ECRRepositoryCreationTemplateKey,
+  params: ECRRepositoryCreationTemplateUpdateParams,
+): UpdateRepositoryCreationTemplateInput => ({
+  prefix: key.Prefix,
+  description: params.Description,
+  encryptionConfiguration: params.EncryptionConfiguration,
+  resourceTags: params.ResourceTags,
+  imageTagMutability: params.ImageTagMutability,
+  imageTagMutabilityExclusionFilters: params.ImageTagMutabilityExclusionFilters,
+  repositoryPolicy: params.RepositoryPolicy,
+  lifecyclePolicy: params.LifecyclePolicy,
+  appliedFor: params.AppliedFor,
+  customRoleArn: params.CustomRoleArn,
+});
+
+const readRequest = (key: ECRRepositoryCreationTemplateKey) => ({});
+
+const deleteRequest = (key: ECRRepositoryCreationTemplateKey) => ({
+  prefix: key.Prefix,
+});
+
+const readParams = (output: DescribeRepositoryCreationTemplatesOutput) => ({});
+
+/**
+ * Initial settings for repositories that ECR creates for pull-through cache,
+ * replication, or create on push.
+ *
+ * Follows the blueprint `aws/ecr/repository-creation-template` at version 1.0.0.
+ */
+export const ECRRepositoryCreationTemplate = ecrRepositoryCreationTemplate
+  .defineSchema(ecrRepositoryCreationTemplateItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   TemplateAlreadyExistsException already exists.
+    // TODO: Managing templates requires ecr:CreateRepository. A template
+    //   carrying a lifecycle policy or repository policy also requires
+    //   ecr:PutLifecyclePolicy or ecr:SetRepositoryPolicy, respectively. Passing
+    //   a custom role requires iam:PassRole.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ecr = ecrClient();
+      try {
+        const output = await ecr.createRepositoryCreationTemplate(
+          createRequest(params),
+        );
+        return { RegistryId: output.registryId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeRepositoryCreationTemplates leaves out
+    //   prefixes, which no field maps. The repository namespace prefixes
+    //   associated with the repository creation templates to describe.
+    // TODO: the request of DescribeRepositoryCreationTemplates leaves out
+    //   nextToken, which no field maps. The nextToken value returned from a
+    //   previous paginated DescribeRepositoryCreationTemplates request where
+    //   maxResults was used and the results exceeded the value of that parameter.
+    // TODO: the request of DescribeRepositoryCreationTemplates leaves out
+    //   maxResults, which no field maps. The maximum number of repository results
+    //   returned by DescribeRepositoryCreationTemplatesRequest in paginated
+    //   output.
+    // TODO: DescribeRepositoryCreationTemplates sends no field of the key, so
+    //   the request doesn't name the resource.
+    // TODO: DescribeRepositoryCreationTemplates returns its result in pages,
+    //   and the draft reads only the first page.
+    read: async (key) => {
+      let output: DescribeRepositoryCreationTemplatesOutput | undefined;
+      const ecr = ecrClient();
+      try {
+        output = await ecr.describeRepositoryCreationTemplates(
+          readRequest(key),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "ECRRepositoryCreationTemplate was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Changes apply to future repositories that ECR creates using the
+    //   template. Existing repositories retain their settings.
+    update: async (key, _patch, params) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.updateRepositoryCreationTemplate(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Without a matching template, ECR uses its repository defaults for
+    //   pull-through cache and replication. Create on push requires a matching
+    //   template.
+    delete: async (key) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.deleteRepositoryCreationTemplate(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ecr.deleteRepositoryCreationTemplate);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<ECRRepositoryCreationTemplateDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    CustomRoleArn: deps.iAMRole.output.Arn,
+  }));
+
+export type ECRRepositoryCreationTemplateInstance = InstanceType<
+  typeof ECRRepositoryCreationTemplate
+>;

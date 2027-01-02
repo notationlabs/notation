@@ -13,7 +13,18 @@
       "external": true
     },
     "type": {
-      "name": "MonitorType"
+      "name": "MonitorType",
+      "default": "http",
+      "clear": "http"
+    },
+    "method": {
+      "sentBackWith": "type"
+    },
+    "port": {
+      "sentBackWith": "type"
+    },
+    "allow_insecure": {
+      "sentBackWith": "type"
     }
   }
 }

@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/mailmanager/addon-instance",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records AddonInstanceId as the identifier that CreateAddonInstance returns for the resource that it creates. It says that AWS permits one instance per subscription. It describes ClientToken as an idempotency token for the request, and the resource never repeats a token. It lists ConflictException as the answer to a conflict.",
+  "fields": {
+    "AddonSubscriptionId": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientToken"]
+}

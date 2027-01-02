@@ -1,0 +1,109 @@
+{
+  "blueprint": "cloudflare/devices/profile",
+  "level": "untested",
+  "deletes": "device settings and ID, which deployment groups use",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A device profile can't move to another account. Replacing it would delete its policy ID. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "allow_mode_switch": {
+      "default": false,
+      "clear": false
+    },
+    "allow_updates": {
+      "default": false,
+      "clear": false
+    },
+    "allowed_to_leave": {
+      "default": true,
+      "clear": true
+    },
+    "auto_connect": {
+      "default": 0,
+      "clear": 0
+    },
+    "captive_portal": {
+      "default": 180,
+      "clear": 180
+    },
+    "disable_auto_fallback": {
+      "default": false,
+      "clear": false
+    },
+    "enable_device_credential_authentication": {
+      "default": false,
+      "clear": false
+    },
+    "enable_netbt": {
+      "default": false,
+      "clear": false
+    },
+    "exclude_office_ips": {
+      "default": false,
+      "clear": false
+    },
+    "register_interface_ip_with_dns": {
+      "default": true,
+      "clear": true
+    },
+    "sccm_vpn_boundary_support": {
+      "default": false,
+      "clear": false
+    },
+    "support_url": {
+      "default": "",
+      "clear": ""
+    },
+    "switch_locked": {
+      "default": false,
+      "clear": false
+    },
+    "tunnel_protocol": {
+      "default": "",
+      "clear": ""
+    },
+    "uninstall_protection": {
+      "default": false,
+      "clear": false
+    },
+    "enabled": {
+      "required": true
+    },
+    "match": {
+      "required": true
+    },
+    "precedence": {
+      "required": true
+    },
+    "service_mode_v2": {
+      "rejectClear": "The service mode of a profile can't be removed, because Cloudflare doesn't document how. Set another mode."
+    },
+    "virtual_networks": {
+      "external": true,
+      "rejectClear": "VirtualNetworks can't be removed, because Cloudflare's API can't send null for it. Set the networks that the devices may use."
+    },
+    "global_acceleration": {
+      "rejectClear": "Global Acceleration can't be removed, because Cloudflare's API can't send null for it. Set enabled to false instead."
+    },
+    "include": {
+      "rejectClear": "Changing the Split Tunnels mode resets the routes of the new mode, so Notation doesn't remove Include. Change the mode in Cloudflare, or declare another profile."
+    },
+    "exclude": {
+      "rejectClear": "Changing the Split Tunnels mode resets the routes of the new mode, so Notation doesn't remove Exclude. Change the mode in Cloudflare, or declare another profile."
+    },
+    "browser_extension_config": {
+      "rejectClear": "A browser extension profile needs BrowserExtensionConfig."
+    },
+    "default": {
+      "rejectClear": "Cloudflare doesn't document which profile becomes the default of the account. Set Default to false instead."
+    },
+    "fallback_domains": {
+      "rejectReplace": "Cloudflare's update call can't change the fallback domains of a profile. Change them in Cloudflare."
+    },
+    "profile_type": {
+      "rejectReplace": "Cloudflare sets the type of a profile when it creates it. Declare another profile."
+    }
+  },
+  "omitRequests": ["always_exclude", "always_include", "speed_test_settings"],
+  "exclusive": [["include", "exclude"]]
+}

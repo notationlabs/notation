@@ -1,0 +1,266 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  EnableKinesisStreamingDestinationInput,
+  UpdateKinesisStreamingDestinationInput,
+  DescribeKinesisStreamingDestinationOutput,
+} from "@notation/blueprints-aws-dynamodb";
+import { values } from "@notation/blueprints-aws-dynamodb/kinesis-streaming-destination";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { dynamoDBClient } from "src/resources/utils/aws-clients";
+import {
+  KinesisStream,
+  type KinesisStreamInstance,
+} from "src/resources/kinesis/kinesis-stream";
+
+export type DynamoDBKinesisStreamingDestinationKey = {
+  TableName: string;
+  StreamArn: string;
+};
+
+export type DynamoDBKinesisStreamingDestinationCreateParams = {
+  TableName: string;
+  StreamArn: string;
+  ApproximateCreationDateTimePrecision?: (typeof values)["ApproximateCreationDateTimePrecision"][number];
+};
+
+export type DynamoDBKinesisStreamingDestinationUpdateParams = {
+  ApproximateCreationDateTimePrecision?: (typeof values)["ApproximateCreationDateTimePrecision"][number];
+};
+
+export type DynamoDBKinesisStreamingDestinationReadResult = {
+  DestinationStatus?: (typeof values)["DestinationStatus"][number];
+  DestinationStatusDescription?: string;
+};
+
+export type DynamoDBKinesisStreamingDestinationSchema = {
+  Key: DynamoDBKinesisStreamingDestinationKey;
+  CreateParams: DynamoDBKinesisStreamingDestinationCreateParams;
+  UpdateParams: DynamoDBKinesisStreamingDestinationUpdateParams;
+  ReadResult: DynamoDBKinesisStreamingDestinationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type DynamoDBKinesisStreamingDestinationDependencies = {
+  stream: KinesisStreamInstance;
+};
+
+// TODO: Global table replicas don't synchronize Kinesis settings.
+// TODO: AWS says records can arrive out of order and more than once.
+// TODO: depend on aws/dynamodb/table, which has no resource in the package yet.
+const dynamoDBKinesisStreamingDestination =
+  resource<DynamoDBKinesisStreamingDestinationSchema>({
+    type: "aws/dynamodb/DynamoDBKinesisStreamingDestination",
+    provider: "@notation/aws/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+    // Don't rely on the status to show that the stream was deleted. The
+    // destination can stay ACTIVE for a while or become DISABLED within minutes.
+    // AWS says replication is disabled after 168 hours of failures.
+    blocksDeleteOf: [KinesisStream.type],
+  });
+
+const dynamoDBKinesisStreamingDestinationItems = {
+  // TODO: check: 1 to 1024 characters. The value can be the table name or the
+  //   table ARN.
+  // TODO: when the aws/dynamodb/table doesn't exist, AWS refuses the call with
+  //   ResourceNotFoundException not found.
+  // TODO: derive TableName, or leave it a param that the user sets.
+  /**
+   * Name or ARN of the table.
+   *
+   * Constraint: 1 to 1024 characters. The value can be the table name or the table ARN.
+   */
+  TableName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 37 to 1024 characters. A stream in the table's account and
+  //   Region.
+  // TODO: AWS refuses in EnableKinesisStreamingDestination with
+  //   ValidationException invalid input: A value of fewer than 37 characters.
+  // TODO: when the aws/kinesis/stream doesn't exist, AWS accepts the call.
+  // TODO: A table can have only one stream enabled. Disable it, and wait for
+  //   DISABLED, before enabling another.
+  // TODO: The stream must be in the table's account and Region. A stream in
+  //   another Region is accepted by the call and then fails.
+  /**
+   * ARN of the Kinesis data stream that receives the table's changes.
+   *
+   * Constraint: 37 to 1024 characters. A stream in the table's account and Region.
+   */
+  StreamArn: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: A read leaves the precision out unless a caller set it. Treat a
+  //   missing value as MILLISECOND.
+  // TODO: The precision is lost when the destination is disabled. Send it again
+  //   when you enable the stream again.
+  // TODO: It can be changed three times in 24 hours.
+  // TODO: DescribeKinesisStreamingDestination returns it in the entries of a
+  //   list.
+  /**
+   * Precision of the timestamp that each record carries.
+   *
+   * Default: the read leaves it out.
+   */
+  ApproximateCreationDateTimePrecision: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.ApproximateCreationDateTimePrecision),
+  },
+  // TODO: while ENABLING or UPDATING, blocks EnableKinesisStreamingDestination,
+  //   DisableKinesisStreamingDestination, UpdateKinesisStreamingDestination.
+  // TODO: Each call needs a particular status. Enable needs no destination that
+  //   is in use, so every listed one must be DISABLED or ENABLE_FAILED. Disable
+  //   and update are refused for a destination that is ENABLING, DISABLED or
+  //   missing. After a disable, wait for DISABLED before the next call.
+  // TODO: DescribeKinesisStreamingDestination returns it in the entries of a
+  //   list.
+  /** State of the destination. */
+  DestinationStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.DestinationStatus),
+  },
+  // TODO: A missing stream is described as a permission error.
+  // TODO: DescribeKinesisStreamingDestination returns it in the entries of a
+  //   list.
+  /** Why the destination failed to enable. */
+  DestinationStatusDescription: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: DynamoDBKinesisStreamingDestinationCreateParams,
+): EnableKinesisStreamingDestinationInput => ({
+  TableName: params.TableName,
+  StreamArn: params.StreamArn,
+  EnableKinesisStreamingConfiguration: {
+    ApproximateCreationDateTimePrecision:
+      params.ApproximateCreationDateTimePrecision,
+  },
+});
+
+const updateRequest = (
+  key: DynamoDBKinesisStreamingDestinationKey,
+  params: DynamoDBKinesisStreamingDestinationUpdateParams,
+): UpdateKinesisStreamingDestinationInput => ({
+  TableName: key.TableName,
+  StreamArn: key.StreamArn,
+  UpdateKinesisStreamingConfiguration: {
+    ApproximateCreationDateTimePrecision:
+      params.ApproximateCreationDateTimePrecision,
+  },
+});
+
+const readRequest = (key: DynamoDBKinesisStreamingDestinationKey) => ({
+  TableName: key.TableName,
+});
+
+const deleteRequest = (key: DynamoDBKinesisStreamingDestinationKey) => ({
+  TableName: key.TableName,
+  StreamArn: key.StreamArn,
+});
+
+const readParams = (output: DescribeKinesisStreamingDestinationOutput) => ({});
+
+/**
+ * The delivery of a table's item changes to a Kinesis data stream.
+ *
+ * Follows the blueprint `aws/dynamodb/kinesis-streaming-destination` at version 1.1.2.
+ */
+export const DynamoDBKinesisStreamingDestination =
+  dynamoDBKinesisStreamingDestination
+    .defineSchema(dynamoDBKinesisStreamingDestinationItems)
+    .defineOperations({
+      // TODO: when the resource exists, AWS answers a create with the same input
+      //   with "refused" and one with other input with "refused", with
+      //   ValidationException refused.
+      create: async (params) => {
+        const dynamoDB = dynamoDBClient();
+        try {
+          await dynamoDB.enableKinesisStreamingDestination(
+            createRequest(params),
+          );
+        } catch (error) {
+          throw mapToStandardCreateError(error);
+        }
+      },
+
+      read: async (key) => {
+        let output: DescribeKinesisStreamingDestinationOutput | undefined;
+        const dynamoDB = dynamoDBClient();
+        try {
+          output = await dynamoDB.describeKinesisStreamingDestination(
+            readRequest(key),
+          );
+        } catch (error) {
+          const known = matchError(
+            error,
+            dynamoDB.describeKinesisStreamingDestination,
+          );
+          if (known?.kind !== "not found") {
+            throw mapToStandardError(error, { known });
+          }
+        }
+        if (!output) {
+          throw new ResourceNotFoundError(
+            "DynamoDBKinesisStreamingDestination was not found",
+          );
+        }
+        return { ...key, ...readParams(output) };
+      },
+
+      update: async (key, _patch, params) => {
+        const dynamoDB = dynamoDBClient();
+        try {
+          await dynamoDB.updateKinesisStreamingDestination(
+            updateRequest(key, params),
+          );
+        } catch (error) {
+          throw mapToStandardError(error);
+        }
+      },
+
+      // TODO: Disabling keeps the destination in the list as DISABLED. No call
+      //   removes the entry.
+      // TODO: the request of DisableKinesisStreamingDestination leaves out
+      //   EnableKinesisStreamingConfiguration, which no field maps. Rejected when
+      //   sent.
+      delete: async (key) => {
+        const dynamoDB = dynamoDBClient();
+        try {
+          await dynamoDB.disableKinesisStreamingDestination(deleteRequest(key));
+        } catch (error) {
+          const known = matchError(
+            error,
+            dynamoDB.disableKinesisStreamingDestination,
+          );
+          if (known?.kind === "not found") return;
+          throw mapToStandardError(error, { known });
+        }
+      },
+    })
+    .requireDependencies<DynamoDBKinesisStreamingDestinationDependencies>()
+    .deriveParams(async ({ deps }) => ({
+      StreamArn: deps.stream.output.StreamARN,
+    }));
+
+export type DynamoDBKinesisStreamingDestinationInstance = InstanceType<
+  typeof DynamoDBKinesisStreamingDestination
+>;

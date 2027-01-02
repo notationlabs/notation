@@ -1,0 +1,299 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  EnableLoggingInput,
+  DescribeLoggingStatusOutput,
+} from "@notation/blueprints-aws-redshift";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { redshiftClient } from "src/resources/redshift/client";
+import type { RedshiftClusterInstance } from "src/resources/redshift/redshift-cluster";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "redshift",
+    () => import("@notation/blueprints-aws-redshift/logging"),
+  )
+).values;
+
+export type RedshiftLoggingKey = {
+  ClusterIdentifier: string;
+};
+
+export type RedshiftLoggingCreateParams = {
+  ClusterIdentifier: string;
+  BucketName?: string;
+  S3KeyPrefix?: string;
+  LogDestinationType?: (typeof values)["LogDestinationType"][number];
+  LogExports?: Array<string>;
+  S3TableKmsKeyId?: string;
+  S3TableGranularity?: string;
+};
+
+export type RedshiftLoggingUpdateParams = {};
+
+export type RedshiftLoggingReadResult = {
+  LoggingEnabled?: boolean;
+  LastSuccessfulDeliveryTime?: Date;
+  LastFailureTime?: Date;
+  LastFailureMessage?: string;
+  S3Tables?: v.InferOutput<(typeof redshiftLoggingItems)["S3Tables"]["value"]>;
+};
+
+export type RedshiftLoggingSchema = {
+  Key: RedshiftLoggingKey;
+  CreateParams: RedshiftLoggingCreateParams;
+  UpdateParams: RedshiftLoggingUpdateParams;
+  ReadResult: RedshiftLoggingReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type RedshiftLoggingDependencies = {
+  cluster: RedshiftClusterInstance;
+  key: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const redshiftLogging = resource<RedshiftLoggingSchema>({
+  type: "aws/redshift/RedshiftLogging",
+  provider: "@notation/aws/resources/redshift",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const redshiftLoggingItems = {
+  // TODO: check: 0 to 2147483647 characters.
+  /**
+   * The identifier of the cluster on which logging is to be started.
+   *
+   * Constraint: 0 to 2147483647 characters
+   */
+  ClusterIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2147483647 characters. Must be in the same region as the
+  //   cluster The cluster must have read bucket and put object permissions.
+  /**
+   * The name of an existing S3 bucket where the log files are to be stored.
+   *
+   * Constraint: 0 to 2147483647 characters. Must be in the same region as the cluster The cluster must have read bucket and put object permissions
+   */
+  BucketName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 256 characters, matching ^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$.
+  /**
+   * The prefix applied to the log file names.
+   *
+   * Constraint: 0 to 256 characters, matching ^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$
+   */
+  S3KeyPrefix: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: The console allows editing audit logging for a cluster. EnableLogging
+  //   accepts the destination and export settings.
+  // TODO: EnableLogging accepts s3, cloudwatch or s3table. For S3 Tables,
+  //   enable or disable publishing separately from any S3 or CloudWatch audit
+  //   logs.
+  /** The log destination type. */
+  LogDestinationType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.LogDestinationType),
+  },
+  // TODO: check: each entry 0 to 2147483647 characters.
+  // TODO: S3 and CloudWatch use the connectionlog, useractivitylog and userlog
+  //   types. S3 Tables uses system table names. An omitted or empty list or an
+  //   entry of all selects all current and future system tables.
+  /**
+   * The collection of exported log types.
+   *
+   * Constraint: each entry 0 to 2147483647 characters
+   */
+  LogExports: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: check: 0 to 2147483647 characters.
+  // TODO: DescribeLoggingStatus doesn't return it.
+  /**
+   * The identifier of a customer managed KMS key used to encrypt the S3 tables.
+   *
+   * Constraint: 0 to 2147483647 characters
+   */
+  S3TableKmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2147483647 characters.
+  // TODO: DescribeLoggingStatus doesn't return it.
+  /**
+   * The scope of system table publishing.
+   *
+   * Constraint: 0 to 2147483647 characters
+   */
+  S3TableGranularity: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** true if logging is on, false if logging is off. */
+  LoggingEnabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The last time that logs were delivered. */
+  LastSuccessfulDeliveryTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The last time when logs failed to be delivered. */
+  LastFailureTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The message indicating that logs failed to be delivered. */
+  LastFailureMessage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of system table publishing to S3 Tables. */
+  S3Tables: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The system tables currently being published. */
+      S3Tables: v.optional(v.array(v.string())),
+      /** The namespace in the S3 table bucket that holds the published tables. */
+      S3TableNamespace: v.optional(v.string()),
+      /** The scope of system table publishing in effect. */
+      S3TableGranularity: v.optional(v.string()),
+      /** true if the cluster is enrolled in all current and future system tables rather than an explicit subset. */
+      EnabledAll: v.optional(v.boolean()),
+      /** A map whose keys are the names of the published system tables and whose values are the time each table last received data. */
+      LastIngestionTimes: v.optional(v.record(v.string(), v.string())),
+    }),
+  },
+} as const;
+
+const createRequest = (
+  params: RedshiftLoggingCreateParams,
+): EnableLoggingInput => ({
+  ClusterIdentifier: params.ClusterIdentifier,
+  BucketName: params.BucketName,
+  S3KeyPrefix: params.S3KeyPrefix,
+  LogDestinationType: params.LogDestinationType,
+  LogExports: params.LogExports,
+  S3TableKmsKeyId: params.S3TableKmsKeyId,
+  S3TableGranularity: params.S3TableGranularity,
+});
+
+const keyRequest = (key: RedshiftLoggingKey) => ({
+  ClusterIdentifier: key.ClusterIdentifier,
+});
+
+const readParams = (output: DescribeLoggingStatusOutput) => ({
+  BucketName: output.BucketName,
+  S3KeyPrefix: output.S3KeyPrefix,
+  LogDestinationType: output.LogDestinationType,
+  LogExports: output.LogExports,
+  LoggingEnabled: output.LoggingEnabled,
+  LastSuccessfulDeliveryTime: output.LastSuccessfulDeliveryTime,
+  LastFailureTime: output.LastFailureTime,
+  LastFailureMessage: output.LastFailureMessage,
+  S3Tables: output.S3Tables,
+});
+
+/**
+ * Starts logging information, such as queries and connection attempts, for the
+ * specified Amazon Redshift cluster.
+ *
+ * Follows the blueprint `aws/redshift/logging` at version 1.0.0.
+ */
+export const RedshiftLogging = redshiftLogging
+  .defineSchema(redshiftLoggingItems)
+  .defineOperations({
+    // TODO: Set the destination to S3, CloudWatch or S3 Tables. An S3 log
+    //   bucket must be in the cluster’s Region and allow the required bucket and
+    //   object access. S3 Tables encryption and granularity are valid only with
+    //   the s3table destination.
+    // TODO: To export user activity, also enable enable_user_activity_logging
+    //   in the cluster parameter group. If you use an existing S3 bucket, the
+    //   bucket policy must allow Redshift log delivery.
+    create: async (params) => {
+      const redshift = redshiftClient();
+      try {
+        await redshift.enableLogging(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeLoggingStatusOutput | undefined;
+      const redshift = redshiftClient();
+      try {
+        output = await redshift.describeLoggingStatus(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, redshift.describeLoggingStatus);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("RedshiftLogging was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: DisableLogging stops audit or system-table publishing for the
+    //   specified scope.
+    // TODO: the request of DisableLogging leaves out LogDestinationType, since
+    //   the request is built from the key.
+    // TODO: the request of DisableLogging leaves out LogExports, since the
+    //   request is built from the key.
+    delete: async (key) => {
+      const redshift = redshiftClient();
+      try {
+        await redshift.disableLogging(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, redshift.disableLogging);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<RedshiftLoggingDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ClusterIdentifier: deps.cluster.output.ClusterIdentifier,
+    S3TableKmsKeyId: deps.key.output.KeyId,
+  }));
+
+export type RedshiftLoggingInstance = InstanceType<typeof RedshiftLogging>;

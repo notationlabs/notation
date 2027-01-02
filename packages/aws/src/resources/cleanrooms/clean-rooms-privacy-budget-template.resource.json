@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/cleanrooms/privacy-budget-template",
+  "level": "untested",
+  "deletes": "access to the usage logs of the privacy budget",
+  "readCall": "GetPrivacyBudgetTemplate",
+  "omitFields": ["parameters.accessBudget"],
+  "fields": {
+    "membershipId": {
+      "external": true
+    }
+  }
+}

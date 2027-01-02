@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { seSv2Client } from "src/resources/sesv2/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -139,9 +143,28 @@ const readParams = (output: NonNullable<GetContactListOutput>) => ({
   Description: output.Description,
 });
 
+const readOutput = async (key: SESv2ContactListKey) => {
+  let output: GetContactListOutput | undefined;
+  const seSv2 = seSv2Client();
+  try {
+    output = await seSv2.getContactList(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, seSv2.getContactList);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("SESv2ContactList was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Groups email contacts and defines
- * subscription topics and a contact attributes schema.
+ * subscription topics and a contact attributes schema. An update might remove a
+ * value that someone sets outside deploy for AttributesSchema, if the config
+ * leaves it out.
  *
  * Follows the blueprint `aws/sesv2/contact-list` at version 1.0.0.
  */
@@ -149,16 +172,14 @@ export const SESv2ContactList = seSv2ContactList
   .defineSchema(seSv2ContactListItems)
   .defineOperations({
     create: async (params) => {
-      const seSv2 = seSv2Client();
-      try {
-        await seSv2.getContactList(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing SESv2ContactList.");
-      } catch (error) {
-        const known = matchError(error, seSv2.getContactList);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const seSv2 = seSv2Client();
       try {
         await seSv2.createContactList(createRequest(params));
       } catch (error) {
@@ -169,28 +190,23 @@ export const SESv2ContactList = seSv2ContactList
     },
 
     read: async (key) => {
-      let output: GetContactListOutput | undefined;
-      const seSv2 = seSv2Client();
-      try {
-        output = await seSv2.getContactList(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, seSv2.getContactList);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("SESv2ContactList was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Topics",
+        "Description",
+      ]);
       const seSv2 = seSv2Client();
       try {
-        await seSv2.updateContactList(updateRequest(key, params));
+        await seSv2.updateContactList(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

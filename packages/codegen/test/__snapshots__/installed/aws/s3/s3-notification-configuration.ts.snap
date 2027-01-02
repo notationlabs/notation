@@ -1,0 +1,507 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutBucketNotificationConfigurationInput,
+  GetBucketNotificationConfigurationOutput,
+} from "@notation/blueprints-aws-s3";
+import { values } from "@notation/blueprints-aws-s3/notification-configuration";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { s3Client } from "src/resources/utils/aws-clients";
+
+export type S3NotificationConfigurationKey = {
+  Bucket: string;
+};
+
+export type S3NotificationConfigurationCreateParams = {
+  Bucket: string;
+  QueueConfigurations?: v.InferOutput<
+    (typeof s3NotificationConfigurationItems)["QueueConfigurations"]["value"]
+  >;
+  TopicConfigurations?: v.InferOutput<
+    (typeof s3NotificationConfigurationItems)["TopicConfigurations"]["value"]
+  >;
+  LambdaFunctionConfigurations?: v.InferOutput<
+    (typeof s3NotificationConfigurationItems)["LambdaFunctionConfigurations"]["value"]
+  >;
+  EventBridgeConfiguration?: v.InferOutput<
+    (typeof s3NotificationConfigurationItems)["EventBridgeConfiguration"]["value"]
+  >;
+};
+
+export type S3NotificationConfigurationUpdateParams = {
+  QueueConfigurations?: v.InferOutput<
+    (typeof s3NotificationConfigurationItems)["QueueConfigurations"]["value"]
+  >;
+  TopicConfigurations?: v.InferOutput<
+    (typeof s3NotificationConfigurationItems)["TopicConfigurations"]["value"]
+  >;
+  LambdaFunctionConfigurations?: v.InferOutput<
+    (typeof s3NotificationConfigurationItems)["LambdaFunctionConfigurations"]["value"]
+  >;
+  EventBridgeConfiguration?: v.InferOutput<
+    (typeof s3NotificationConfigurationItems)["EventBridgeConfiguration"]["value"]
+  >;
+};
+
+export type S3NotificationConfigurationReadResult = {};
+
+export type S3NotificationConfigurationSchema = {
+  Key: S3NotificationConfigurationKey;
+  CreateParams: S3NotificationConfigurationCreateParams;
+  UpdateParams: S3NotificationConfigurationUpdateParams;
+  ReadResult: S3NotificationConfigurationReadResult;
+};
+
+// TODO: Every bucket has a configuration, which is empty until it is put.
+//   Deleting it means putting an empty one.
+// TODO: Directory buckets don't support notifications.
+// TODO: depend on aws/sqs/queue, which has no resource in the package yet.
+// TODO: depend on aws/sns/topic, which has no resource in the package yet.
+// TODO: depend on aws/lambda/function, which has no resource in the package
+//   yet.
+// TODO: depend on aws/s3/bucket, which has no resource in the package yet.
+const s3NotificationConfiguration = resource<S3NotificationConfigurationSchema>(
+  {
+    type: "aws/s3/S3NotificationConfiguration",
+    provider: "@notation/aws/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  },
+);
+
+const s3NotificationConfigurationItems = {
+  // TODO: when the aws/s3/bucket doesn't exist, AWS refuses the call with
+  //   NoSuchBucket not found.
+  /** The name of the general purpose bucket. */
+  Bucket: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses two entries with the same Id, with InvalidArgument
+  //   invalid input.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Two entries for the same event type, in this or another list, can't
+  //   have filters that could match the same key. Their prefixes or their
+  //   suffixes must not overlap. A missing filter overlaps every other.
+  // TODO: QueueConfigurations[].Id: check: At most 255 characters. Unique
+  //   across all entries of every destination type.
+  // TODO: QueueConfigurations[].Id: Putting the same entry without an ID again
+  //   gives it a different ID. Send the ID to keep it.
+  // TODO: QueueConfigurations[].QueueArn: AWS refuses in
+  //   PutBucketNotificationConfiguration with InvalidArgument invalid input: A
+  //   FIFO queue.
+  // TODO: QueueConfigurations[].QueueArn: AWS refuses in
+  //   PutBucketNotificationConfiguration with InvalidArgument invalid input: A
+  //   destination in another Region than the bucket.
+  // TODO: QueueConfigurations[].QueueArn: AWS refuses in
+  //   PutBucketNotificationConfiguration with InvalidArgument invalid input: A
+  //   value that isn't an ARN.
+  // TODO: QueueConfigurations[].QueueArn: when the aws/sqs/queue doesn't exist,
+  //   AWS refuses the call with InvalidArgument invalid input.
+  // TODO: QueueConfigurations[].QueueArn: The queue's policy must let the
+  //   principal `s3.amazonaws.com` send messages.
+  // TODO: QueueConfigurations[].QueueArn: A queue encrypted with the AWS
+  //   managed SQS key fails validation.
+  // TODO: QueueConfigurations[].QueueArn: An encrypted queue needs a customer
+  //   managed KMS key whose policy allows `s3.amazonaws.com` to call
+  //   kms:GenerateDataKey and kms:Decrypt.
+  // TODO: QueueConfigurations[].Events: AWS refuses in
+  //   PutBucketNotificationConfiguration with InvalidArgument invalid input: An
+  //   event type that S3 doesn't list, including `s3:TestEvent`.
+  // TODO: QueueConfigurations[].Events: AWS refuses in
+  //   PutBucketNotificationConfiguration with MalformedXML invalid input: An
+  //   empty list.
+  // TODO: QueueConfigurations[].Filter.Key.FilterRules: check: At most one
+  //   prefix rule and one suffix rule.
+  // TODO: QueueConfigurations[].Filter.Key.FilterRules[].Name: check: `prefix`
+  //   or `suffix` in any case.
+  // TODO: QueueConfigurations[].Filter.Key.FilterRules[].Name: Reads return
+  //   `Prefix` and `Suffix`, and a put accepts these spellings.
+  // TODO: QueueConfigurations[].Filter.Key.FilterRules[].Value: check: At most
+  //   1,024 bytes in UTF-8.
+  // TODO: QueueConfigurations[].Filter.Key.FilterRules[].Value: S3 stores and
+  //   returns a value as sent, but matches it against the URL-encoded key. An
+  //   unencoded space or non-ASCII character is accepted and never matches. Write
+  //   a space as `+` and URL-encode other special characters.
+  /**
+   * Entries that send events to SQS queues.
+   *
+   * Default: the read leaves it out.
+   */
+  QueueConfigurations: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * Identifies the entry within the bucket's configuration.
+         *
+         * Constraint: At most 255 characters. Unique across all entries of every destination type.
+         *
+         * Default: chosen by the provider.
+         */
+        Id: v.optional(v.string()),
+        QueueArn: v.string(),
+        /** The event types that are sent to the destination. */
+        Events: v.array(v.picklist(values["QueueConfigurations[].Events"])),
+        /** Limits the entry to objects whose key matches a prefix, a suffix or both. */
+        Filter: v.optional(
+          v.object({
+            Key: v.optional(
+              v.object({
+                /** Constraint: At most one prefix rule and one suffix rule. */
+                FilterRules: v.optional(
+                  v.array(
+                    v.object({
+                      /** Constraint: `prefix` or `suffix` in any case. */
+                      Name: v.optional(
+                        v.picklist(
+                          values[
+                            "QueueConfigurations[].Filter.Key.FilterRules[].Name"
+                          ],
+                        ),
+                      ),
+                      /** Constraint: At most 1,024 bytes in UTF-8. */
+                      Value: v.optional(v.string()),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: AWS refuses two entries with the same Id, with InvalidArgument
+  //   invalid input.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Two entries for the same event type, in this or another list, can't
+  //   have filters that could match the same key. Their prefixes or their
+  //   suffixes must not overlap. A missing filter overlaps every other.
+  // TODO: TopicConfigurations[].Id: check: At most 255 characters. Unique
+  //   across all entries of every destination type.
+  // TODO: TopicConfigurations[].Id: Putting the same entry without an ID again
+  //   gives it a different ID. Send the ID to keep it.
+  // TODO: TopicConfigurations[].TopicArn: AWS refuses in
+  //   PutBucketNotificationConfiguration with InvalidArgument invalid input: A
+  //   FIFO topic.
+  // TODO: TopicConfigurations[].TopicArn: AWS refuses in
+  //   PutBucketNotificationConfiguration with InvalidArgument invalid input: A
+  //   destination in another Region than the bucket.
+  // TODO: TopicConfigurations[].TopicArn: when the aws/sns/topic doesn't exist,
+  //   AWS refuses the call with InvalidArgument invalid input.
+  // TODO: TopicConfigurations[].TopicArn: The topic's policy must let the
+  //   principal `s3.amazonaws.com` publish.
+  // TODO: TopicConfigurations[].TopicArn: An encrypted topic needs a customer
+  //   managed KMS key whose policy allows `s3.amazonaws.com` to call
+  //   kms:GenerateDataKey and kms:Decrypt.
+  // TODO: TopicConfigurations[].Events: AWS refuses in
+  //   PutBucketNotificationConfiguration with InvalidArgument invalid input: An
+  //   event type that S3 doesn't list, including `s3:TestEvent`.
+  // TODO: TopicConfigurations[].Events: AWS refuses in
+  //   PutBucketNotificationConfiguration with MalformedXML invalid input: An
+  //   empty list.
+  // TODO: TopicConfigurations[].Filter.Key.FilterRules: check: At most one
+  //   prefix rule and one suffix rule.
+  // TODO: TopicConfigurations[].Filter.Key.FilterRules[].Name: check: `prefix`
+  //   or `suffix` in any case.
+  // TODO: TopicConfigurations[].Filter.Key.FilterRules[].Name: Reads return
+  //   `Prefix` and `Suffix`, and a put accepts these spellings.
+  // TODO: TopicConfigurations[].Filter.Key.FilterRules[].Value: check: At most
+  //   1,024 bytes in UTF-8.
+  // TODO: TopicConfigurations[].Filter.Key.FilterRules[].Value: S3 stores and
+  //   returns a value as sent, but matches it against the URL-encoded key. An
+  //   unencoded space or non-ASCII character is accepted and never matches. Write
+  //   a space as `+` and URL-encode other special characters.
+  /**
+   * Entries that send events to SNS topics.
+   *
+   * Default: the read leaves it out.
+   */
+  TopicConfigurations: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * Identifies the entry within the bucket's configuration.
+         *
+         * Constraint: At most 255 characters. Unique across all entries of every destination type.
+         *
+         * Default: chosen by the provider.
+         */
+        Id: v.optional(v.string()),
+        TopicArn: v.string(),
+        /** The event types that are sent to the destination. */
+        Events: v.array(v.picklist(values["TopicConfigurations[].Events"])),
+        /** Limits the entry to objects whose key matches a prefix, a suffix or both. */
+        Filter: v.optional(
+          v.object({
+            Key: v.optional(
+              v.object({
+                /** Constraint: At most one prefix rule and one suffix rule. */
+                FilterRules: v.optional(
+                  v.array(
+                    v.object({
+                      /** Constraint: `prefix` or `suffix` in any case. */
+                      Name: v.optional(
+                        v.picklist(
+                          values[
+                            "TopicConfigurations[].Filter.Key.FilterRules[].Name"
+                          ],
+                        ),
+                      ),
+                      /** Constraint: At most 1,024 bytes in UTF-8. */
+                      Value: v.optional(v.string()),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: AWS refuses two entries with the same Id, with InvalidArgument
+  //   invalid input.
+  // TODO: a change removes the entries that it leaves out.
+  // TODO: Two entries for the same event type, in this or another list, can't
+  //   have filters that could match the same key. Their prefixes or their
+  //   suffixes must not overlap. A missing filter overlaps every other.
+  // TODO: LambdaFunctionConfigurations[].Id: check: At most 255 characters.
+  //   Unique across all entries of every destination type.
+  // TODO: LambdaFunctionConfigurations[].Id: Putting the same entry without an
+  //   ID again gives it a different ID. Send the ID to keep it.
+  // TODO: LambdaFunctionConfigurations[].LambdaFunctionArn: when the
+  //   aws/lambda/function doesn't exist, AWS refuses the call with
+  //   InvalidArgument invalid input.
+  // TODO: LambdaFunctionConfigurations[].LambdaFunctionArn: The function's
+  //   resource policy must let `s3.amazonaws.com` invoke it before the put.
+  // TODO: LambdaFunctionConfigurations[].LambdaFunctionArn: Lambda durable
+  //   functions aren't supported as a destination.
+  // TODO: LambdaFunctionConfigurations[].Events: AWS refuses in
+  //   PutBucketNotificationConfiguration with InvalidArgument invalid input: An
+  //   event type that S3 doesn't list, including `s3:TestEvent`.
+  // TODO: LambdaFunctionConfigurations[].Events: AWS refuses in
+  //   PutBucketNotificationConfiguration with MalformedXML invalid input: An
+  //   empty list.
+  // TODO: LambdaFunctionConfigurations[].Filter.Key.FilterRules: check: At most
+  //   one prefix rule and one suffix rule.
+  // TODO: LambdaFunctionConfigurations[].Filter.Key.FilterRules[].Name: check:
+  //   `prefix` or `suffix` in any case.
+  // TODO: LambdaFunctionConfigurations[].Filter.Key.FilterRules[].Name: Reads
+  //   return `Prefix` and `Suffix`, and a put accepts these spellings.
+  // TODO: LambdaFunctionConfigurations[].Filter.Key.FilterRules[].Value: check:
+  //   At most 1,024 bytes in UTF-8.
+  // TODO: LambdaFunctionConfigurations[].Filter.Key.FilterRules[].Value: S3
+  //   stores and returns a value as sent, but matches it against the URL-encoded
+  //   key. An unencoded space or non-ASCII character is accepted and never
+  //   matches. Write a space as `+` and URL-encode other special characters.
+  /**
+   * Entries that invoke Lambda functions.
+   *
+   * Default: the read leaves it out.
+   */
+  LambdaFunctionConfigurations: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * Identifies the entry within the bucket's configuration.
+         *
+         * Constraint: At most 255 characters. Unique across all entries of every destination type.
+         *
+         * Default: chosen by the provider.
+         */
+        Id: v.optional(v.string()),
+        LambdaFunctionArn: v.string(),
+        /** The event types that are sent to the destination. */
+        Events: v.array(
+          v.picklist(values["LambdaFunctionConfigurations[].Events"]),
+        ),
+        /** Limits the entry to objects whose key matches a prefix, a suffix or both. */
+        Filter: v.optional(
+          v.object({
+            Key: v.optional(
+              v.object({
+                /** Constraint: At most one prefix rule and one suffix rule. */
+                FilterRules: v.optional(
+                  v.array(
+                    v.object({
+                      /** Constraint: `prefix` or `suffix` in any case. */
+                      Name: v.optional(
+                        v.picklist(
+                          values[
+                            "LambdaFunctionConfigurations[].Filter.Key.FilterRules[].Name"
+                          ],
+                        ),
+                      ),
+                      /** Constraint: At most 1,024 bytes in UTF-8. */
+                      Value: v.optional(v.string()),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+  /**
+   * Present, with no members, when the bucket sends all its events to EventBridge.
+   *
+   * Default: the read leaves it out.
+   */
+  EventBridgeConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({}),
+  },
+} as const;
+
+const createRequest = (
+  params: S3NotificationConfigurationCreateParams,
+): PutBucketNotificationConfigurationInput => ({
+  Bucket: params.Bucket,
+  NotificationConfiguration: {
+    QueueConfigurations: params.QueueConfigurations,
+    TopicConfigurations: params.TopicConfigurations,
+    LambdaFunctionConfigurations: params.LambdaFunctionConfigurations,
+    EventBridgeConfiguration: params.EventBridgeConfiguration,
+  },
+});
+
+const updateRequest = (
+  key: S3NotificationConfigurationKey,
+  params: S3NotificationConfigurationUpdateParams,
+): PutBucketNotificationConfigurationInput => ({
+  Bucket: key.Bucket,
+  NotificationConfiguration: {
+    QueueConfigurations: params.QueueConfigurations,
+    TopicConfigurations: params.TopicConfigurations,
+    LambdaFunctionConfigurations: params.LambdaFunctionConfigurations,
+    EventBridgeConfiguration: params.EventBridgeConfiguration,
+  },
+});
+
+const keyRequest = (key: S3NotificationConfigurationKey) => ({
+  Bucket: key.Bucket,
+});
+
+const readParams = (output: GetBucketNotificationConfigurationOutput) => ({
+  QueueConfigurations: output.QueueConfigurations,
+  TopicConfigurations: output.TopicConfigurations,
+  LambdaFunctionConfigurations: output.LambdaFunctionConfigurations,
+  EventBridgeConfiguration: output.EventBridgeConfiguration,
+});
+
+/**
+ * The destinations that a general purpose bucket sends its events to: SQS
+ * queues, SNS topics, Lambda functions and EventBridge.
+ *
+ * Follows the blueprint `aws/s3/notification-configuration` at version 1.3.0.
+ */
+export const S3NotificationConfiguration = s3NotificationConfiguration
+  .defineSchema(s3NotificationConfigurationItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   ExpectedBucketOwner, which no field maps. Refuse the call unless this
+    //   account owns the bucket.
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   SkipDestinationValidation, which no field maps. Save the configuration
+    //   without checking that S3 can publish to each destination.
+    create: async (params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketNotificationConfiguration(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of GetBucketNotificationConfiguration leaves out
+    //   ExpectedBucketOwner, which no field maps.
+    read: async (key) => {
+      let output: GetBucketNotificationConfigurationOutput | undefined;
+      const s3 = s3Client();
+      try {
+        output = await s3.getBucketNotificationConfiguration(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.getBucketNotificationConfiguration);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "S3NotificationConfiguration was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Send the whole configuration, including the entries and the
+    //   EventBridge setting that don't change.
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   ExpectedBucketOwner, which no field maps. Refuse the call unless this
+    //   account owns the bucket.
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   SkipDestinationValidation, which no field maps. Save the configuration
+    //   without checking that S3 can publish to each destination.
+    update: async (key, _patch, params) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketNotificationConfiguration(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: make PutBucketNotificationConfiguration only when every list and
+    //   EventBridgeConfiguration are omitted.
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   ExpectedBucketOwner, which no field maps. Refuse the call unless this
+    //   account owns the bucket.
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   SkipDestinationValidation, which no field maps. Save the configuration
+    //   without checking that S3 can publish to each destination.
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   NotificationConfiguration.QueueConfigurations, since the request is built
+    //   from the key.
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   NotificationConfiguration.TopicConfigurations, since the request is built
+    //   from the key.
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   NotificationConfiguration.LambdaFunctionConfigurations, since the request
+    //   is built from the key.
+    // TODO: the request of PutBucketNotificationConfiguration leaves out
+    //   NotificationConfiguration.EventBridgeConfiguration, since the request is
+    //   built from the key.
+    delete: async (key) => {
+      const s3 = s3Client();
+      try {
+        await s3.putBucketNotificationConfiguration(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, s3.putBucketNotificationConfiguration);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type S3NotificationConfigurationInstance = InstanceType<
+  typeof S3NotificationConfiguration
+>;

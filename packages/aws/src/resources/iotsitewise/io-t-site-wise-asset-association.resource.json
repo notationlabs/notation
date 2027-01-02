@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/iotsitewise/asset-association",
+  "level": "untested",
+  "omitRequests": [
+    "clientToken",
+    "traversalDirection"
+  ],
+  "acceptCreateRace": {
+    "createEvidence": "AssociateAssets fails with ResourceAlreadyExistsException if the resource already exists. The request names only the parent, the hierarchy and the child, which are the whole key.",
+    "readEvidence": "ListAssociatedAssets takes the same parent and hierarchy, and lists the children by default. It returns the ID of each child. The pattern of childAssetId refuses an external ID, which the read doesn't return."
+  },
+  "deletes": false,
+  "fields": {
+    "assetId": {
+      "external": true
+    },
+    "hierarchyId": {
+      "external": true
+    },
+    "childAssetId": {
+      "external": true,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    }
+  }
+}

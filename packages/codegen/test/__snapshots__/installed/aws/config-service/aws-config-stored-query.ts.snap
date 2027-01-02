@@ -1,0 +1,252 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutStoredQueryInput,
+  GetStoredQueryOutput,
+} from "@notation/blueprints-aws-config-service";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { awsConfigClient } from "src/resources/config-service/client";
+
+export type AWSConfigStoredQueryKey = {
+  QueryName: string;
+};
+
+export type AWSConfigStoredQueryCreateParams = {
+  QueryName: string;
+  Description?: string;
+  Expression?: string;
+  Tags?: v.InferOutput<(typeof awsConfigStoredQueryItems)["Tags"]["value"]>;
+};
+
+export type AWSConfigStoredQueryUpdateParams = {
+  Description?: string;
+  Expression?: string;
+};
+
+export type AWSConfigStoredQueryReadResult = {
+  QueryId?: string;
+  QueryArn?: string;
+};
+
+export type AWSConfigStoredQuerySchema = {
+  Key: AWSConfigStoredQueryKey;
+  CreateParams: AWSConfigStoredQueryCreateParams;
+  UpdateParams: AWSConfigStoredQueryUpdateParams;
+  ReadResult: AWSConfigStoredQueryReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const awsConfigStoredQuery = resource<AWSConfigStoredQuerySchema>({
+  type: "aws/config-service/AWSConfigStoredQuery",
+  provider: "@notation/aws/resources/config-service",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const awsConfigStoredQueryItems = {
+  // TODO: check: 1 to 64 characters, matching ^[a-zA-Z0-9-_]+$.
+  /**
+   * The name of the query.
+   *
+   * Constraint: 1 to 64 characters, matching ^[a-zA-Z0-9-_]+$
+   */
+  QueryName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 36 characters, matching ^\S+$.
+  /**
+   * The ID of the query.
+   *
+   * Constraint: 1 to 36 characters, matching ^\S+$
+   */
+  QueryId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 500 characters, matching
+  //   ^arn:aws[a-z\-]*:config:[a-z\-\d]+:\d+:stored-query/[a-zA-Z0-9-_]+/query-[a-zA-Z\d-_/]+$.
+  /**
+   * Amazon Resource Name (ARN) of the query.
+   *
+   * Constraint: 1 to 500 characters, matching ^arn:aws[a-z\-]*:config:[a-z\-\d]+:\d+:stored-query/[a-zA-Z0-9-_]+/query-[a-zA-Z\d-_/]+$
+   */
+  QueryArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 256 characters, matching ^[\s\S]*$.
+  /**
+   * A unique description for the query.
+   *
+   * Constraint: 0 to 256 characters, matching ^[\s\S]*$
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 1 to 4096 characters, matching ^[\s\S]*$.
+  /**
+   * The expression of the query.
+   *
+   * Constraint: 1 to 4096 characters, matching ^[\s\S]*$
+   */
+  Expression: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/config-service/tags, UntagResource of aws/config-service/tags, which
+  //   the update doesn't make.
+  // TODO: PutStoredQuery sends it, and the update leaves it out, since
+  //   PutStoredQuery doesn't change it.
+  // TODO: check: 0 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters.
+  // TODO: Tags[].Value: check: 0 to 256 characters.
+  // TODO: GetStoredQuery doesn't return it.
+  /**
+   * A list of Tags object.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * One part of a key-value pair that make up a tag.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.optional(v.string()),
+        /**
+         * The optional part of a key-value pair that make up a tag.
+         *
+         * Constraint: 0 to 256 characters
+         */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: AWSConfigStoredQueryCreateParams,
+): PutStoredQueryInput => ({
+  StoredQuery: {
+    QueryName: params.QueryName,
+    Description: params.Description,
+    Expression: params.Expression,
+  },
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: AWSConfigStoredQueryKey,
+  params: AWSConfigStoredQueryUpdateParams,
+): PutStoredQueryInput => ({
+  StoredQuery: {
+    QueryName: key.QueryName,
+    Description: params.Description,
+    Expression: params.Expression,
+  },
+});
+
+const keyRequest = (key: AWSConfigStoredQueryKey) => ({
+  QueryName: key.QueryName,
+});
+
+const readParams = (output: GetStoredQueryOutput) => ({
+  QueryId: output.StoredQuery?.QueryId,
+  QueryArn: output.StoredQuery?.QueryArn,
+  Description: output.StoredQuery?.Description,
+  Expression: output.StoredQuery?.Expression,
+});
+
+/**
+ * Saves an AWS Config advanced query expression and its description.
+ *
+ * Follows the blueprint `aws/config-service/stored-query` at version 1.0.0.
+ */
+export const AWSConfigStoredQuery = awsConfigStoredQuery
+  .defineSchema(awsConfigStoredQueryItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    // TODO: The query name and expression are required when creating a query.
+    //   When updating, supply the name. The description is optional.
+    // TODO: the request of PutStoredQuery leaves out StoredQuery.QueryId, since
+    //   QueryId is an output, which the params don't have.
+    // TODO: the request of PutStoredQuery leaves out StoredQuery.QueryArn,
+    //   since QueryArn is an output, which the params don't have.
+    create: async (params) => {
+      const awsConfig = awsConfigClient();
+      try {
+        await awsConfig.putStoredQuery(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetStoredQueryOutput | undefined;
+      const awsConfig = awsConfigClient();
+      try {
+        output = await awsConfig.getStoredQuery(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, awsConfig.getStoredQuery);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("AWSConfigStoredQuery was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of PutStoredQuery leaves out StoredQuery.QueryId, since
+    //   QueryId is an output, which the params don't have.
+    // TODO: the request of PutStoredQuery leaves out StoredQuery.QueryArn,
+    //   since QueryArn is an output, which the params don't have.
+    // TODO: the request of PutStoredQuery leaves out Tags, since the param is
+    //   immutable, and PutStoredQuery doesn't change it.
+    update: async (key, _patch, params) => {
+      const awsConfig = awsConfigClient();
+      try {
+        await awsConfig.putStoredQuery(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deletes the saved query from the current AWS account and Region.
+    delete: async (key) => {
+      const awsConfig = awsConfigClient();
+      try {
+        await awsConfig.deleteStoredQuery(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, awsConfig.deleteStoredQuery);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type AWSConfigStoredQueryInstance = InstanceType<
+  typeof AWSConfigStoredQuery
+>;

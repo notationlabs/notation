@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/cleanrooms/id-mapping-table",
+  "level": "untested",
+  "deletes": "mapped IDs and the stored data of dependent intermediate tables",
+  "fields": {
+    "membershipId": {
+      "external": true
+    },
+    "inputReferenceConfig": {
+      "external": true
+    },
+    "kmsKeyArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes KmsKeyArn. Set the value that you want instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint records id as the unique identifier that CreateIdMappingTable returns for the created resource. CreateIdMappingTable takes no idempotency token, and the blueprint lists ConflictException with status 409 for it as a refusal."
+}

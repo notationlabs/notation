@@ -60,6 +60,7 @@ const members: Record<keyof BaseResource, "engine" | "app"> = {
   declaredId: "app",
   qualifiedId: "app",
   useId: "app",
+  protectSensitiveRefs: "app",
   declaredAt: "app",
   group: "app",
   output: "app",

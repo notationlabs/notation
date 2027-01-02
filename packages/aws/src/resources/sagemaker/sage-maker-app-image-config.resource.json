@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/sagemaker/app-image-config",
+  "level": "untested",
+  "deletes": false,
+  "omitFields": [
+    "JupyterLabAppImageConfig.ContainerConfig.ContainerEnvironmentVariables",
+    "CodeEditorAppImageConfig.ContainerConfig.ContainerEnvironmentVariables"
+  ],
+  "fields": {
+    "KernelGatewayImageConfig": {
+      "rejectClear": "AWS doesn't document whether an update that leaves out KernelGatewayImageConfig removes it. Declare a new app image config without it instead."
+    },
+    "JupyterLabAppImageConfig": {
+      "rejectClear": "AWS doesn't document whether an update that leaves out JupyterLabAppImageConfig removes it. Declare a new app image config without it instead."
+    },
+    "CodeEditorAppImageConfig": {
+      "rejectClear": "AWS doesn't document whether an update that leaves out CodeEditorAppImageConfig removes it. Declare a new app image config without it instead."
+    }
+  },
+  "outputs": ["AppImageConfigArn"],
+  "secrets": {
+    "JupyterLabAppImageConfig.ContainerConfig.ContainerEnvironmentVariables": true,
+    "CodeEditorAppImageConfig.ContainerConfig.ContainerEnvironmentVariables": true
+  }
+}

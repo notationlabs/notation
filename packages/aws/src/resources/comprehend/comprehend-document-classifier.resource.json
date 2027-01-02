@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/comprehend/document-classifier",
+  "level": "untested",
+  "deletes": "trained model",
+  "createCall": "CreateDocumentClassifier",
+  "newKeyEvidence": "The blueprint says that CreateDocumentClassifier returns ResourceInUseException if the classifier name or version is already in use. Deploy never repeats a ClientRequestToken.",
+  "fields": {
+    "DataAccessRoleArn": {
+      "external": true
+    },
+    "ModelPolicy": {
+      "rejectReplace": "Deploy can't change the policy of a model. Change it with the PutResourcePolicy call of Amazon Comprehend."
+    },
+    "ModelKmsKeyId": {
+      "external": true
+    },
+    "VolumeKmsKeyId": {
+      "external": true
+    },
+    "VpcConfig": {
+      "external": true
+    },
+    "OutputDataConfig": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientRequestToken"]
+}

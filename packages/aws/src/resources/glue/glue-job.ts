@@ -14,6 +14,10 @@ import {
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
 import { withoutOutputs } from "src/resources/utils/without-outputs";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -447,24 +451,41 @@ const readParams = (output: NonNullable<GetJobOutput>) => ({
   MaintenanceWindow: output.Job?.MaintenanceWindow,
 });
 
+const readOutput = async (key: GlueJobKey) => {
+  let output: GetJobOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getJob(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getJob);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("GlueJob was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A stored Glue job definition, including
- * its execution role, code configuration and defaults.
+ * its execution role, code configuration and defaults. An update might remove a
+ * value that someone sets outside deploy for AllocatedCapacity,
+ * SourceControlDetails, if the config leaves it out.
  *
  * Follows the blueprint `aws/glue/job` at version 1.0.0.
  */
 export const GlueJob = glueJob.defineSchema(glueJobItems).defineOperations({
   create: async (params) => {
-    const glue = glueClient();
-    try {
-      await glue.getJob(keyRequest(params));
+    const existing = await readOutput(params).catch((error) => {
+      if (ResourceNotFoundError.is(error)) return undefined;
+      throw error;
+    });
+    if (existing) {
       throw new Error("Refusing to take over an existing GlueJob.");
-    } catch (error) {
-      const known = matchError(error, glue.getJob);
-      if (known?.kind !== "not found") {
-        throw mapToStandardError(error, { known });
-      }
     }
+    const glue = glueClient();
     try {
       await glue.createJob(createRequest(params));
     } catch (error) {
@@ -475,28 +496,46 @@ export const GlueJob = glueJob.defineSchema(glueJobItems).defineOperations({
   },
 
   read: async (key) => {
-    let output: GetJobOutput | undefined;
-    const glue = glueClient();
-    try {
-      output = await glue.getJob(keyRequest(key));
-    } catch (error) {
-      const known = matchError(error, glue.getJob);
-      if (known?.kind !== "not found") {
-        throw mapToStandardError(error, { known });
-      }
-    }
-    if (!output) {
-      throw new ResourceNotFoundError("GlueJob was not found");
-    }
+    const output = await readOutput(key);
     return { ...key, ...readParams(output) };
   },
 
-  update: async (key, _patch, params) => {
+  update: async (key, patch, params) => {
+    const current = await readOutput(key);
+    const unset = unsetSettings(
+      patch,
+      params,
+      readParams(current),
+      [
+        "JobMode",
+        "JobRunQueuingEnabled",
+        "Description",
+        "LogUri",
+        "ExecutionProperty",
+        "DefaultArguments",
+        "NonOverridableArguments",
+        "Connections",
+        "MaxRetries",
+        "Timeout",
+        "MaxCapacity",
+        "SecurityConfiguration",
+        "NotificationProperty",
+        "GlueVersion",
+        "NumberOfWorkers",
+        "WorkerType",
+        "ExecutionClass",
+        "MaintenanceWindow",
+      ],
+      [
+        ["WorkerType", "MaxCapacity"],
+        ["NumberOfWorkers", "MaxCapacity"],
+      ],
+    );
     const glue = glueClient();
     try {
-      await glue.updateJob(updateRequest(key, params));
+      await glue.updateJob(updateRequest(key, { ...params, ...unset }));
     } catch (error) {
-      throw mapToStandardError(error);
+      throw explainUnsetSettings(mapToStandardError(error), unset);
     }
   },
 

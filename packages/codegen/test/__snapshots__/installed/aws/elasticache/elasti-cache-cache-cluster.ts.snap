@@ -1,0 +1,879 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateCacheClusterInput,
+  DescribeCacheClustersOutput,
+} from "@notation/blueprints-aws-elasticache";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { elastiCacheClient } from "src/resources/elasticache/client";
+import type { ElastiCacheReplicationGroupInstance } from "src/resources/elasticache/elasti-cache-replication-group";
+import type { ElastiCacheCacheParameterGroupInstance } from "src/resources/elasticache/elasti-cache-cache-parameter-group";
+import type { ElastiCacheCacheSecurityGroupInstance } from "src/resources/elasticache/elasti-cache-cache-security-group";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { ElastiCacheCacheSubnetGroupInstance } from "src/resources/elasticache/elasti-cache-cache-subnet-group";
+import type { ElastiCacheSnapshotInstance } from "src/resources/elasticache/elasti-cache-snapshot";
+
+const values = (
+  await optionalPackage(
+    "elasticache",
+    () => import("@notation/blueprints-aws-elasticache/cache-cluster"),
+  )
+).values;
+
+export type ElastiCacheCacheClusterKey = {
+  CacheClusterId: string;
+};
+
+export type ElastiCacheCacheClusterCreateParams = {
+  CacheClusterId: string;
+  ReplicationGroupId?: string;
+  AZMode?: (typeof values)["AZMode"][number];
+  PreferredAvailabilityZone?: string;
+  PreferredAvailabilityZones?: Array<string>;
+  NumCacheNodes?: number;
+  CacheNodeType?: string;
+  Engine?: string;
+  EngineVersion?: string;
+  CacheParameterGroupName?: string;
+  CacheSubnetGroupName?: string;
+  CacheSecurityGroupNames?: Array<string>;
+  SecurityGroupIds?: Array<string>;
+  Tags?: v.InferOutput<(typeof elastiCacheCacheClusterItems)["Tags"]["value"]>;
+  SnapshotArns?: Array<string>;
+  SnapshotName?: string;
+  PreferredMaintenanceWindow?: string;
+  Port?: number;
+  NotificationTopicArn?: string;
+  AutoMinorVersionUpgrade?: boolean;
+  SnapshotRetentionLimit?: number;
+  SnapshotWindow?: string;
+  AuthToken?: string;
+  OutpostMode?: (typeof values)["OutpostMode"][number];
+  PreferredOutpostArn?: string;
+  PreferredOutpostArns?: Array<string>;
+  LogDeliveryConfigurations?: v.InferOutput<
+    (typeof elastiCacheCacheClusterItems)["LogDeliveryConfigurations"]["value"]
+  >;
+  TransitEncryptionEnabled?: boolean;
+  NetworkType?: (typeof values)["NetworkType"][number];
+  IpDiscovery?: (typeof values)["IpDiscovery"][number];
+};
+
+export type ElastiCacheCacheClusterUpdateParams = {};
+
+export type ElastiCacheCacheClusterReadResult = {
+  ConfigurationEndpoint?: v.InferOutput<
+    (typeof elastiCacheCacheClusterItems)["ConfigurationEndpoint"]["value"]
+  >;
+  ClientDownloadLandingPage?: string;
+  CacheClusterCreateTime?: Date;
+  PendingModifiedValues?: v.InferOutput<
+    (typeof elastiCacheCacheClusterItems)["PendingModifiedValues"]["value"]
+  >;
+  NotificationConfiguration?: v.InferOutput<
+    (typeof elastiCacheCacheClusterItems)["NotificationConfiguration"]["value"]
+  >;
+  CacheSecurityGroups?: v.InferOutput<
+    (typeof elastiCacheCacheClusterItems)["CacheSecurityGroups"]["value"]
+  >;
+  CacheParameterGroup?: v.InferOutput<
+    (typeof elastiCacheCacheClusterItems)["CacheParameterGroup"]["value"]
+  >;
+  CacheNodes?: v.InferOutput<
+    (typeof elastiCacheCacheClusterItems)["CacheNodes"]["value"]
+  >;
+  SecurityGroups?: v.InferOutput<
+    (typeof elastiCacheCacheClusterItems)["SecurityGroups"]["value"]
+  >;
+  AuthTokenEnabled?: boolean;
+  AuthTokenLastModifiedDate?: Date;
+  AtRestEncryptionEnabled?: boolean;
+  ARN?: string;
+  ReplicationGroupLogDeliveryEnabled?: boolean;
+  CacheClusterStatus?: (typeof values)["CacheClusterStatus"][number];
+  TransitEncryptionMode?: (typeof values)["TransitEncryptionMode"][number];
+};
+
+export type ElastiCacheCacheClusterSchema = {
+  Key: ElastiCacheCacheClusterKey;
+  CreateParams: ElastiCacheCacheClusterCreateParams;
+  UpdateParams: ElastiCacheCacheClusterUpdateParams;
+  ReadResult: ElastiCacheCacheClusterReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type ElastiCacheCacheClusterDependencies = {
+  replicationGroup: ElastiCacheReplicationGroupInstance;
+  cacheParameterGroup: ElastiCacheCacheParameterGroupInstance;
+  cacheSecurityGroup: ElastiCacheCacheSecurityGroupInstance;
+  eC2SecurityGroup: EC2SecurityGroupInstance;
+  cacheSubnetGroup: ElastiCacheCacheSubnetGroupInstance;
+  snapshot: ElastiCacheSnapshotInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   ModifyCacheCluster, RebootCacheCluster.
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: NotificationTopicStatus is not a param, since CreateCacheCluster
+//   doesn't send it. It is set by ModifyCacheCluster.
+// TODO: depend on aws/sns/topic, which has no resource in the package yet.
+const elastiCacheCacheCluster = resource<ElastiCacheCacheClusterSchema>({
+  type: "aws/elasticache/ElastiCacheCacheCluster",
+  provider: "@notation/aws/resources/elasticache",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const elastiCacheCacheClusterItems = {
+  // TODO: check: 1–50 alphanumeric characters or hyphens, starts with a letter,
+  //   cannot end with a hyphen or contain consecutive hyphens.
+  /**
+   * The identifier of the cache cluster.
+   *
+   * Constraint: 1–50 alphanumeric characters or hyphens, starts with a letter, cannot end with a hyphen or contain consecutive hyphens.
+   */
+  CacheClusterId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The ID of the replication group to which this cluster should belong. */
+  ReplicationGroupId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** Specifies whether the nodes in this Memcached cluster are created in a single Availability Zone or created across multiple Availability Zones in the cluster's region. */
+  AZMode: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.AZMode),
+  },
+  /** The EC2 Availability Zone in which the cluster is created. */
+  PreferredAvailabilityZone: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** A list of the Availability Zones in which cache nodes are created. */
+  PreferredAvailabilityZones: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: The API request reference specifies one node for Valkey or Redis OSS
+  //   and a range of 1–40 for Memcached.
+  /** The initial number of cache nodes that the cluster has. */
+  NumCacheNodes: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  /** The compute and memory capacity of the nodes in the node group (shard). */
+  CacheNodeType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  /** The name of the cache engine to be used for this cluster. */
+  Engine: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: The engine version can be upgraded in place. Downgrading requires
+  //   replacing the cache.
+  /** The version number of the cache engine to be used for this cluster. */
+  EngineVersion: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** The name of the parameter group to associate with this cluster. */
+  CacheParameterGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The name of the subnet group to be used for the cluster. */
+  CacheSubnetGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: check: Must contain no more than 255 alphanumeric characters. Must
+  //   not be "Default".
+  // TODO: DescribeCacheClusters doesn't return it.
+  /**
+   * A list of security group names to associate with this cluster.
+   *
+   * Constraint: Must contain no more than 255 alphanumeric characters. Must not be "Default".
+   */
+  CacheSecurityGroupNames: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** One or more VPC security groups associated with the cluster. */
+  SecurityGroupIds: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of
+  //   aws/elasticache/tags, RemoveTagsFromResource of aws/elasticache/tags, which
+  //   the update doesn't make.
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** A list of tags to be added to this resource. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** The key for the tag. */
+        Key: v.optional(v.string()),
+        /** The tag's value. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** A single-element string list containing an Amazon Resource Name (ARN) that uniquely identifies a Valkey or Redis OSS RDB snapshot file stored in Amazon S3. */
+  SnapshotArns: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** The name of a Valkey or Redis OSS snapshot from which to restore data into the new node group (shard). */
+  SnapshotName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: The maintenance window is a weekly UTC interval of at least 60
+  //   minutes.
+  /** Specifies the weekly time range during which maintenance on the cluster is performed. */
+  PreferredMaintenanceWindow: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** The port number on which each of the cache nodes accepts connections. */
+  Port: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** The Amazon Resource Name (ARN) of the Amazon Simple Notification Service (SNS) topic to which notifications are sent. */
+  NotificationTopicArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  /** If you are running Valkey 7.2 and above or Redis OSS engine version 6.0 and above, set this parameter to yes to opt-in to the next auto minor version upgrade campaign. */
+  AutoMinorVersionUpgrade: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: A retention limit of zero disables automatic backups.
+  /** The number of days for which ElastiCache retains automatic snapshots before deleting them. */
+  SnapshotRetentionLimit: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  /** The daily time range (in UTC) during which ElastiCache begins taking a daily snapshot of your node group (shard). */
+  SnapshotWindow: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: Modify with ROTATE for rotation, SET after ROTATE to finish the
+  //   change, or DELETE when transitioning to RBAC.
+  /** Reserved parameter. */
+  AuthToken: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** Specifies whether the nodes in the cluster are created in a single outpost or across multiple outposts. */
+  OutpostMode: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.OutpostMode),
+  },
+  /** The outpost ARN in which the cache cluster is created. */
+  PreferredOutpostArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: DescribeCacheClusters doesn't return it.
+  /** The outpost ARNs in which the cache cluster is created. */
+  PreferredOutpostArns: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  // TODO: LogDeliveryConfigurations[].Status: an output inside an input value,
+  //   left out.
+  // TODO: LogDeliveryConfigurations[].Message: an output inside an input value,
+  //   left out.
+  /** Specifies the destination, format and type of the logs. */
+  LogDeliveryConfigurations: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** Refers to slow-log or engine-log.. */
+        LogType: v.optional(
+          v.picklist(values["LogDeliveryConfigurations[].LogType"]),
+        ),
+        /** Specify either cloudwatch-logs or kinesis-firehose as the destination type. */
+        DestinationType: v.optional(
+          v.picklist(values["LogDeliveryConfigurations[].DestinationType"]),
+        ),
+        /** Configuration details of either a CloudWatch Logs destination or Kinesis Data Firehose destination. */
+        DestinationDetails: v.optional(
+          v.object({
+            /** The configuration details of the CloudWatch Logs destination. */
+            CloudWatchLogsDetails: v.optional(
+              v.object({
+                /** The name of the CloudWatch Logs log group. */
+                LogGroup: v.optional(v.string()),
+              }),
+            ),
+            /** The configuration details of the Kinesis Data Firehose destination. */
+            KinesisFirehoseDetails: v.optional(
+              v.object({
+                /** The name of the Kinesis Data Firehose delivery stream. */
+                DeliveryStream: v.optional(v.string()),
+              }),
+            ),
+          }),
+        ),
+        /** Specifies either JSON or TEXT */
+        LogFormat: v.optional(
+          v.picklist(values["LogDeliveryConfigurations[].LogFormat"]),
+        ),
+        /** Specify if log delivery is enabled. */
+        Enabled: v.optional(v.boolean()),
+      }),
+    ),
+  },
+  /** A flag that enables in-transit encryption when set to true. */
+  TransitEncryptionEnabled: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.boolean(),
+  },
+  /** Must be either ipv4 | ipv6 | dual_stack. */
+  NetworkType: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.NetworkType),
+  },
+  // TODO: immutable, since it is changed by ModifyCacheCluster, which the
+  //   update doesn't make.
+  /** The network type you choose when modifying a cluster, either ipv4 | ipv6. */
+  IpDiscovery: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.IpDiscovery),
+  },
+  /** Represents a Memcached cluster endpoint which can be used by an application to connect to any node in the cluster. */
+  ConfigurationEndpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The DNS hostname of the cache node. */
+      Address: v.optional(v.string()),
+      /** The port number that the cache engine is listening on. */
+      Port: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** The URL of the web page where you can download the latest ElastiCache client library. */
+  ClientDownloadLandingPage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time when the cluster was created. */
+  CacheClusterCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  PendingModifiedValues: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The new number of cache nodes for the cluster. */
+      NumCacheNodes: v.optional(v.pipe(v.number(), v.integer())),
+      /** A list of cache node IDs that are being removed (or will be removed) from the cluster. */
+      CacheNodeIdsToRemove: v.optional(v.array(v.string())),
+      /** The new cache engine version that the cluster runs. */
+      EngineVersion: v.optional(v.string()),
+      /** The cache node type that this cluster or replication group is scaled to. */
+      CacheNodeType: v.optional(v.string()),
+      /** The auth token status */
+      AuthTokenStatus: v.optional(
+        v.picklist(values["PendingModifiedValues.AuthTokenStatus"]),
+      ),
+      /** The log delivery configurations being modified */
+      LogDeliveryConfigurations: v.optional(
+        v.array(
+          v.object({
+            /** Refers to slow-log or engine-log.. */
+            LogType: v.optional(
+              v.picklist(
+                values[
+                  "PendingModifiedValues.LogDeliveryConfigurations[].LogType"
+                ],
+              ),
+            ),
+            /** Returns the destination type, either CloudWatch Logs or Kinesis Data Firehose. */
+            DestinationType: v.optional(
+              v.picklist(
+                values[
+                  "PendingModifiedValues.LogDeliveryConfigurations[].DestinationType"
+                ],
+              ),
+            ),
+            /** Configuration details of either a CloudWatch Logs destination or Kinesis Data Firehose destination. */
+            DestinationDetails: v.optional(
+              v.object({
+                /** The configuration details of the CloudWatch Logs destination. */
+                CloudWatchLogsDetails: v.optional(
+                  v.object({
+                    /** The name of the CloudWatch Logs log group. */
+                    LogGroup: v.optional(v.string()),
+                  }),
+                ),
+                /** The configuration details of the Kinesis Data Firehose destination. */
+                KinesisFirehoseDetails: v.optional(
+                  v.object({
+                    /** The name of the Kinesis Data Firehose delivery stream. */
+                    DeliveryStream: v.optional(v.string()),
+                  }),
+                ),
+              }),
+            ),
+            /** Returns the log format, either JSON or TEXT */
+            LogFormat: v.optional(
+              v.picklist(
+                values[
+                  "PendingModifiedValues.LogDeliveryConfigurations[].LogFormat"
+                ],
+              ),
+            ),
+          }),
+        ),
+      ),
+      /** A flag that enables in-transit encryption when set to true. */
+      TransitEncryptionEnabled: v.optional(v.boolean()),
+      /** A setting that allows you to migrate your clients to use in-transit encryption, with no downtime. */
+      TransitEncryptionMode: v.optional(
+        v.picklist(values["PendingModifiedValues.TransitEncryptionMode"]),
+      ),
+      /** The scaling configuration changes that are pending for the Memcached cluster. */
+      ScaleConfig: v.optional(
+        v.object({
+          /** The percentage by which to scale the Memcached cluster, either horizontally by adding nodes or vertically by increasing resources. */
+          ScalePercentage: v.optional(v.pipe(v.number(), v.integer())),
+          /** The time interval in seconds between scaling operations when performing gradual scaling for a Memcached cluster. */
+          ScaleIntervalMinutes: v.optional(v.pipe(v.number(), v.integer())),
+        }),
+      ),
+    }),
+  },
+  // TODO: Read TopicArn and TopicStatus for the configured SNS notification
+  //   topic.
+  /** Describes a notification topic and its status. */
+  NotificationConfiguration: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The Amazon Resource Name (ARN) that identifies the topic. */
+      TopicArn: v.optional(v.string()),
+      /** The current state of the topic. */
+      TopicStatus: v.optional(v.string()),
+    }),
+  },
+  /** A list of cache security group elements, composed of name and status sub-elements. */
+  CacheSecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the cache security group. */
+        CacheSecurityGroupName: v.optional(v.string()),
+        /** The membership status in the cache security group. */
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  // TODO: Read ParameterApplyStatus and CacheNodeIdsToReboot to determine
+  //   whether the associated parameter group still needs to be applied.
+  /** Status of the cache parameter group. */
+  CacheParameterGroup: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The name of the cache parameter group. */
+      CacheParameterGroupName: v.optional(v.string()),
+      /** The status of parameter updates. */
+      ParameterApplyStatus: v.optional(v.string()),
+      /** A list of the cache node IDs which need to be rebooted for parameter changes to be applied. */
+      CacheNodeIdsToReboot: v.optional(v.array(v.string())),
+    }),
+  },
+  // TODO: Set ShowCacheNodeInfo to read per-node information. Endpoint and
+  //   creation time are unavailable until each added node is provisioned. During
+  //   deletion ElastiCache returns only cluster details.
+  /** A list of cache nodes that are members of the cluster. */
+  CacheNodes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The cache node identifier. */
+        CacheNodeId: v.optional(v.string()),
+        /** The current state of this cache node, one of the following values: available, creating, rebooting, or deleting. */
+        CacheNodeStatus: v.optional(v.string()),
+        /** The date and time when the cache node was created. */
+        CacheNodeCreateTime: v.optional(v.date()),
+        /** The hostname for connecting to this cache node. */
+        Endpoint: v.optional(
+          v.object({
+            /** The DNS hostname of the cache node. */
+            Address: v.optional(v.string()),
+            /** The port number that the cache engine is listening on. */
+            Port: v.optional(v.pipe(v.number(), v.integer())),
+          }),
+        ),
+        /** The status of the parameter group applied to this cache node. */
+        ParameterGroupStatus: v.optional(v.string()),
+        /** The ID of the primary node to which this read replica node is synchronized. */
+        SourceCacheNodeId: v.optional(v.string()),
+        /** The Availability Zone where this node was created and now resides. */
+        CustomerAvailabilityZone: v.optional(v.string()),
+        /** The customer outpost ARN of the cache node. */
+        CustomerOutpostArn: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** A list of VPC Security Groups associated with the cluster. */
+  SecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The identifier of the cache security group. */
+        SecurityGroupId: v.optional(v.string()),
+        /** The status of the cache security group membership. */
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** A flag that enables using an AuthToken (password) when issuing Valkey or Redis OSS commands. */
+  AuthTokenEnabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The date the auth token was last modified */
+  AuthTokenLastModifiedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** A flag that enables encryption at-rest when set to true. */
+  AtRestEncryptionEnabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The ARN (Amazon Resource Name) of the cache cluster. */
+  ARN: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A boolean value indicating whether log delivery is enabled for the replication group. */
+  ReplicationGroupLogDeliveryEnabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: while creating or deleted or deleting or incompatible-network or
+  //   modifying or rebooting cluster nodes or restore-failed or snapshotting,
+  //   blocks DeleteCacheCluster.
+  /** The current state of this cluster, one of the following values: available, creating, deleted, deleting, incompatible-network, modifying, rebooting cluster nodes, restore-failed, or snapshotting. */
+  CacheClusterStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.CacheClusterStatus),
+  },
+  /** A setting that allows you to migrate your clients to use in-transit encryption, with no downtime. */
+  TransitEncryptionMode: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.TransitEncryptionMode),
+  },
+} as const;
+
+const createRequest = (
+  params: ElastiCacheCacheClusterCreateParams,
+): CreateCacheClusterInput => ({
+  CacheClusterId: params.CacheClusterId,
+  ReplicationGroupId: params.ReplicationGroupId,
+  AZMode: params.AZMode,
+  PreferredAvailabilityZone: params.PreferredAvailabilityZone,
+  PreferredAvailabilityZones: params.PreferredAvailabilityZones,
+  NumCacheNodes: params.NumCacheNodes,
+  CacheNodeType: params.CacheNodeType,
+  Engine: params.Engine,
+  EngineVersion: params.EngineVersion,
+  CacheParameterGroupName: params.CacheParameterGroupName,
+  CacheSubnetGroupName: params.CacheSubnetGroupName,
+  CacheSecurityGroupNames: params.CacheSecurityGroupNames,
+  SecurityGroupIds: params.SecurityGroupIds,
+  Tags: params.Tags,
+  SnapshotArns: params.SnapshotArns,
+  SnapshotName: params.SnapshotName,
+  PreferredMaintenanceWindow: params.PreferredMaintenanceWindow,
+  Port: params.Port,
+  NotificationTopicArn: params.NotificationTopicArn,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  SnapshotRetentionLimit: params.SnapshotRetentionLimit,
+  SnapshotWindow: params.SnapshotWindow,
+  AuthToken: params.AuthToken,
+  OutpostMode: params.OutpostMode,
+  PreferredOutpostArn: params.PreferredOutpostArn,
+  PreferredOutpostArns: params.PreferredOutpostArns,
+  LogDeliveryConfigurations: params.LogDeliveryConfigurations,
+  TransitEncryptionEnabled: params.TransitEncryptionEnabled,
+  NetworkType: params.NetworkType,
+  IpDiscovery: params.IpDiscovery,
+});
+
+const keyRequest = (key: ElastiCacheCacheClusterKey) => ({
+  CacheClusterId: key.CacheClusterId,
+});
+
+const readParams = (
+  output: NonNullable<DescribeCacheClustersOutput["CacheClusters"]>[number],
+) => ({
+  ReplicationGroupId: output.ReplicationGroupId,
+  PreferredAvailabilityZone: output.PreferredAvailabilityZone,
+  NumCacheNodes: output.NumCacheNodes,
+  CacheNodeType: output.CacheNodeType,
+  Engine: output.Engine,
+  EngineVersion: output.EngineVersion,
+  CacheSubnetGroupName: output.CacheSubnetGroupName,
+  PreferredMaintenanceWindow: output.PreferredMaintenanceWindow,
+  AutoMinorVersionUpgrade: output.AutoMinorVersionUpgrade,
+  SnapshotRetentionLimit: output.SnapshotRetentionLimit,
+  SnapshotWindow: output.SnapshotWindow,
+  PreferredOutpostArn: output.PreferredOutpostArn,
+  LogDeliveryConfigurations: output.LogDeliveryConfigurations,
+  TransitEncryptionEnabled: output.TransitEncryptionEnabled,
+  NetworkType: output.NetworkType,
+  IpDiscovery: output.IpDiscovery,
+  ConfigurationEndpoint: output.ConfigurationEndpoint,
+  ClientDownloadLandingPage: output.ClientDownloadLandingPage,
+  CacheClusterCreateTime: output.CacheClusterCreateTime,
+  PendingModifiedValues: output.PendingModifiedValues,
+  NotificationConfiguration: output.NotificationConfiguration,
+  CacheSecurityGroups: output.CacheSecurityGroups,
+  CacheParameterGroup: output.CacheParameterGroup,
+  CacheNodes: output.CacheNodes,
+  SecurityGroups: output.SecurityGroups,
+  AuthTokenEnabled: output.AuthTokenEnabled,
+  AuthTokenLastModifiedDate: output.AuthTokenLastModifiedDate,
+  AtRestEncryptionEnabled: output.AtRestEncryptionEnabled,
+  ARN: output.ARN,
+  ReplicationGroupLogDeliveryEnabled: output.ReplicationGroupLogDeliveryEnabled,
+  CacheClusterStatus: output.CacheClusterStatus,
+  TransitEncryptionMode: output.TransitEncryptionMode,
+});
+
+/**
+ * A node-based Memcached cluster or a Valkey or Redis OSS cluster with cluster
+ * mode disabled.
+ *
+ * Follows the blueprint `aws/elasticache/cache-cluster` at version 1.0.0.
+ */
+export const ElastiCacheCacheCluster = elastiCacheCacheCluster
+  .defineSchema(elastiCacheCacheClusterItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   CacheClusterAlreadyExistsFault already exists.
+    // TODO: CreateCacheCluster supports Memcached and Valkey or Redis OSS with
+    //   cluster mode disabled. Use CreateReplicationGroup for cluster mode
+    //   enabled.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const elastiCache = elastiCacheClient();
+      try {
+        await elastiCache.createCacheCluster(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeCacheClusters leaves out MaxRecords, which
+    //   no field maps. The maximum number of records to include in the response.
+    // TODO: the request of DescribeCacheClusters leaves out Marker, which no
+    //   field maps. An optional marker returned from a prior request.
+    // TODO: the request of DescribeCacheClusters leaves out ShowCacheNodeInfo,
+    //   which no field maps. An optional flag that can be included in the
+    //   DescribeCacheCluster request to retrieve information about the individual
+    //   cache nodes.
+    // TODO: the request of DescribeCacheClusters leaves out
+    //   ShowCacheClustersNotInReplicationGroups, which no field maps. An optional
+    //   flag that can be included in the DescribeCacheCluster request to show
+    //   only nodes (API/CLI: clusters) that are not members of a replication
+    //   group.
+    // TODO: DescribeCacheClusters returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeCacheClustersOutput | undefined;
+      const elastiCache = elastiCacheClient();
+      try {
+        output = await elastiCache.describeCacheClusters(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, elastiCache.describeCacheClusters);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.CacheClusters?.find(
+        (entry) => entry.CacheClusterId === key.CacheClusterId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "ElastiCacheCacheCluster was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: DeleteCacheCluster requires an available cluster. It cannot delete
+    //   a replication group primary, its last read replica, a Multi-AZ shard, or
+    //   a cluster in a cluster-mode-enabled replication group.
+    // TODO: If FinalSnapshotIdentifier is supplied, ElastiCache takes that
+    //   final snapshot before deleting the cache.
+    // TODO: the request of DeleteCacheCluster leaves out
+    //   FinalSnapshotIdentifier, which no field maps. The user-supplied name of a
+    //   final cluster snapshot.
+    delete: async (key) => {
+      const elastiCache = elastiCacheClient();
+      try {
+        await elastiCache.deleteCacheCluster(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, elastiCache.deleteCacheCluster);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<ElastiCacheCacheClusterDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ReplicationGroupId: deps.replicationGroup.output.ReplicationGroupId,
+    CacheParameterGroupName:
+      deps.cacheParameterGroup.output.CacheParameterGroupName,
+    CacheSecurityGroupNames:
+      deps.cacheSecurityGroup.output.CacheSecurityGroupName,
+    SecurityGroupIds: deps.eC2SecurityGroup.output.GroupId,
+    CacheSubnetGroupName: deps.cacheSubnetGroup.output.CacheSubnetGroupName,
+    SnapshotName: deps.snapshot.output.SnapshotName,
+  }));
+
+export type ElastiCacheCacheClusterInstance = InstanceType<
+  typeof ElastiCacheCacheCluster
+>;

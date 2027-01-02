@@ -3,6 +3,7 @@ import { mapCredentialMarkers, resourceIdFor } from "@notation/resource";
 import * as v from "valibot";
 import { qualifySourceVersion } from "../credentials";
 import { eventContext, type ReconcilerEventEmitter } from "../events";
+import type { HideRecord } from "../sensitive";
 import type { DeploymentHoldLease } from "./deployment-hold";
 import type { StoreClient } from "./sdk";
 import {
@@ -66,6 +67,7 @@ export class ResourceIdUpgrade {
   constructor(
     private readonly client: StoreClient,
     private readonly prefix: string,
+    private readonly hide: HideRecord,
   ) {
     this.#markerId = prefix + ":notation:resource-ids";
   }
@@ -174,11 +176,12 @@ export class ResourceIdUpgrade {
         });
       }
       for (const [id, copy] of copies) {
+        const state = this.hide(copy.state!);
         const target = this.client.store(resourceStateStore, this.prefix + id);
         const snapshot = await target.get();
         if (snapshot.state !== null) {
           // A previous attempt may have stopped just after writing this copy.
-          if (isDeepStrictEqual(snapshot.state, copy.state)) continue;
+          if (isDeepStrictEqual(this.hide(snapshot.state), state)) continue;
           throw new Error(
             `The destination record for ${id} differs from the original.`,
           );
@@ -188,7 +191,7 @@ export class ResourceIdUpgrade {
           definition: resourceStateStore,
           id: this.prefix + id,
           snapshot,
-          updater: () => copy.state,
+          updater: () => state,
           stepId: stepId(`copy:${id}`),
         });
         if (!result.updated) {

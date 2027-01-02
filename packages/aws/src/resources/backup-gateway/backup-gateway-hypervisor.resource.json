@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/backup-gateway/hypervisor",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "ImportHypervisorConfiguration",
+  "omitRequests": ["LogGroupArn"],
+  "tags": { "resource": "HypervisorArn" },
+  "newKeyEvidence": "The blueprint says that ImportHypervisorConfiguration returns the ARN of the hypervisor, which AWS assigns. It lists no unique name or host, and the request has no idempotency token.",
+  "fields": {
+    "KmsKeyArn": { "external": true },
+    "Username": {
+      "rejectClear": "AWS doesn't say how to remove Username. Set it to another value instead."
+    },
+    "Password": {
+      "rejectClear": "AWS doesn't say how to remove Password. Set it to another value instead."
+    }
+  }
+}

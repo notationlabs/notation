@@ -12,6 +12,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { glueClient } from "src/resources/glue/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type GlueGlossaryTermKey = {
   Id: string;
@@ -124,6 +128,23 @@ const readParams = (output: NonNullable<GetGlossaryTermOutput>) => ({
   LongDescription: output.LongDescription,
 });
 
+const readOutput = async (key: GlueGlossaryTermKey) => {
+  let output: GetGlossaryTermOutput | undefined;
+  const glue = glueClient();
+  try {
+    output = await glue.getGlossaryTerm(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, glue.getGlossaryTerm);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("GlueGlossaryTerm was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A business concept defined within a Data
  * Catalog glossary.
@@ -151,28 +172,23 @@ export const GlueGlossaryTerm = glueGlossaryTerm
     },
 
     read: async (key) => {
-      let output: GetGlossaryTermOutput | undefined;
-      const glue = glueClient();
-      try {
-        output = await glue.getGlossaryTerm(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, glue.getGlossaryTerm);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("GlueGlossaryTerm was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "ShortDescription",
+        "LongDescription",
+      ]);
       const glue = glueClient();
       try {
-        await glue.updateGlossaryTerm(updateRequest(key, params));
+        await glue.updateGlossaryTerm(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

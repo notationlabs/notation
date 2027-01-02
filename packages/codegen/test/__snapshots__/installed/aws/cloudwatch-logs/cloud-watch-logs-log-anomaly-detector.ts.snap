@@ -1,0 +1,298 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateLogAnomalyDetectorInput,
+  UpdateLogAnomalyDetectorInput,
+  GetLogAnomalyDetectorOutput,
+} from "@notation/blueprints-aws-cloudwatch-logs";
+import { values } from "@notation/blueprints-aws-cloudwatch-logs/log-anomaly-detector";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cloudWatchLogsClient } from "src/resources/utils/aws-clients";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+export type CloudWatchLogsLogAnomalyDetectorKey = {
+  AnomalyDetectorArn: string;
+};
+
+export type CloudWatchLogsLogAnomalyDetectorCreateParams = {
+  LogGroupArnList: Array<string>;
+  DetectorName?: string;
+  EvaluationFrequency?: (typeof values)["evaluationFrequency"][number];
+  FilterPattern?: string;
+  KmsKeyId?: string;
+  AnomalyVisibilityTime?: number;
+  Tags?: Record<string, string>;
+};
+
+export type CloudWatchLogsLogAnomalyDetectorUpdateParams = {
+  EvaluationFrequency?: (typeof values)["evaluationFrequency"][number];
+  FilterPattern?: string;
+  AnomalyVisibilityTime?: number;
+};
+
+export type CloudWatchLogsLogAnomalyDetectorReadResult = {
+  AnomalyDetectorStatus?: (typeof values)["anomalyDetectorStatus"][number];
+  CreationTimeStamp?: number;
+  LastModifiedTimeStamp?: number;
+};
+
+export type CloudWatchLogsLogAnomalyDetectorSchema = {
+  Key: CloudWatchLogsLogAnomalyDetectorKey;
+  CreateParams: CloudWatchLogsLogAnomalyDetectorCreateParams;
+  UpdateParams: CloudWatchLogsLogAnomalyDetectorUpdateParams;
+  ReadResult: CloudWatchLogsLogAnomalyDetectorReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type CloudWatchLogsLogAnomalyDetectorDependencies = {
+  key: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns AnomalyDetectorArn.
+// TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
+//   package yet.
+const cloudWatchLogsLogAnomalyDetector =
+  resource<CloudWatchLogsLogAnomalyDetectorSchema>({
+    type: "aws/cloudwatch-logs/CloudWatchLogsLogAnomalyDetector",
+    provider: "@notation/aws/resources",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const cloudWatchLogsLogAnomalyDetectorItems = {
+  /** The ARN of the log anomaly detector that you just created. */
+  AnomalyDetectorArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: each entry 1 to 2048 characters, each entry matching
+  //   ^[\w#+=/:,.@-]*$.
+  /**
+   * An array containing the ARN of the log group that this anomaly detector will watch.
+   *
+   * Constraint: each entry 1 to 2048 characters, each entry matching ^[\w#+=/:,.@-]*$
+   */
+  LogGroupArnList: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: check: at least 1 characters.
+  /**
+   * A name for this anomaly detector.
+   *
+   * Constraint: at least 1 characters
+   */
+  DetectorName: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** Specifies how often the anomaly detector is to run and look for anomalies. */
+  EvaluationFrequency: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.evaluationFrequency),
+  },
+  // TODO: check: 0 to 1024 characters.
+  /**
+   * You can use this parameter to limit the anomaly detection model to examine only log events that match the pattern you specify here.
+   *
+   * Constraint: 0 to 1024 characters
+   */
+  FilterPattern: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 256 characters, matching
+  //   ^arn:aws[a-z\-]*:kms:[-a-z0-9]*:[0-9]*:key/[-a-z0-9]*$.
+  // TODO: With a customer managed key, users need permission to use the key as
+  //   well as permission to the detector to retrieve anomaly information.
+  /**
+   * Optionally assigns a KMS key to secure this anomaly detector and its findings.
+   *
+   * Constraint: 0 to 256 characters, matching ^arn:aws[a-z\-]*:kms:[-a-z0-9]*:[0-9]*:key/[-a-z0-9]*$
+   */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 7 to 90.
+  /**
+   * The number of days to have visibility on an anomaly.
+   *
+   * Constraint: 7 to 90
+   */
+  AnomalyVisibilityTime: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by TagResource of
+  //   aws/cloudwatch-logs/log-group, UntagResource of
+  //   aws/cloudwatch-logs/log-group, which the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  // TODO: GetLogAnomalyDetector doesn't return it.
+  /**
+   * An optional list of key-value pairs to associate with the resource.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  /** Specifies whether the anomaly detector is currently active. */
+  AnomalyDetectorStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.anomalyDetectorStatus),
+  },
+  /** The date and time when this anomaly detector was created. */
+  CreationTimeStamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The date and time when this anomaly detector was most recently modified. */
+  LastModifiedTimeStamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+} as const;
+
+const createRequest = (
+  params: CloudWatchLogsLogAnomalyDetectorCreateParams,
+): CreateLogAnomalyDetectorInput => ({
+  logGroupArnList: params.LogGroupArnList,
+  detectorName: params.DetectorName,
+  evaluationFrequency: params.EvaluationFrequency,
+  filterPattern: params.FilterPattern,
+  kmsKeyId: params.KmsKeyId,
+  anomalyVisibilityTime: params.AnomalyVisibilityTime,
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: CloudWatchLogsLogAnomalyDetectorKey,
+  params: CloudWatchLogsLogAnomalyDetectorUpdateParams,
+): UpdateLogAnomalyDetectorInput => ({
+  anomalyDetectorArn: key.AnomalyDetectorArn,
+  evaluationFrequency: params.EvaluationFrequency,
+  filterPattern: params.FilterPattern,
+  anomalyVisibilityTime: params.AnomalyVisibilityTime,
+});
+
+const keyRequest = (key: CloudWatchLogsLogAnomalyDetectorKey) => ({
+  anomalyDetectorArn: key.AnomalyDetectorArn,
+});
+
+const readParams = (output: GetLogAnomalyDetectorOutput) => ({
+  LogGroupArnList: output.logGroupArnList,
+  DetectorName: output.detectorName,
+  EvaluationFrequency: output.evaluationFrequency,
+  FilterPattern: output.filterPattern,
+  KmsKeyId: output.kmsKeyId,
+  AnomalyVisibilityTime: output.anomalyVisibilityTime,
+  AnomalyDetectorStatus: output.anomalyDetectorStatus,
+  CreationTimeStamp: output.creationTimeStamp,
+  LastModifiedTimeStamp: output.lastModifiedTimeStamp,
+});
+
+/**
+ * Learns log patterns and detects departures from the learned baseline.
+ *
+ * Follows the blueprint `aws/cloudwatch-logs/log-anomaly-detector` at version 1.0.0.
+ */
+export const CloudWatchLogsLogAnomalyDetector = cloudWatchLogsLogAnomalyDetector
+  .defineSchema(cloudWatchLogsLogAnomalyDetectorItems)
+  .defineOperations({
+    create: async (params) => {
+      const cloudWatchLogs = cloudWatchLogsClient();
+      try {
+        const output = await cloudWatchLogs.createLogAnomalyDetector(
+          createRequest(params),
+        );
+        return { AnomalyDetectorArn: output.anomalyDetectorArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetLogAnomalyDetectorOutput | undefined;
+      const cloudWatchLogs = cloudWatchLogsClient();
+      try {
+        output = await cloudWatchLogs.getLogAnomalyDetector(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cloudWatchLogs.getLogAnomalyDetector);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "CloudWatchLogsLogAnomalyDetector was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: The update API takes the evaluation frequency, filter pattern,
+    //   anomaly visibility time, and enabled state. It has no parameters for the
+    //   detector name, monitored log group, or KMS key.
+    // TODO: Use GetLogAnomalyDetector to check for PAUSED after disabling the
+    //   detector or ANALYZING when the enabled detector is ready.
+    // TODO: the request of UpdateLogAnomalyDetector leaves out enabled, which
+    //   no field maps, though UpdateLogAnomalyDetector requires it. Use this
+    //   parameter to pause or restart the anomaly detector.
+    update: async (key, _patch, params) => {
+      const cloudWatchLogs = cloudWatchLogsClient();
+      try {
+        await cloudWatchLogs.updateLogAnomalyDetector(
+          updateRequest(key, params),
+        );
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const cloudWatchLogs = cloudWatchLogsClient();
+      try {
+        await cloudWatchLogs.deleteLogAnomalyDetector(keyRequest(key));
+      } catch (error) {
+        const known = matchError(
+          error,
+          cloudWatchLogs.deleteLogAnomalyDetector,
+        );
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<CloudWatchLogsLogAnomalyDetectorDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KmsKeyId: deps.key.output.Arn,
+  }));
+
+export type CloudWatchLogsLogAnomalyDetectorInstance = InstanceType<
+  typeof CloudWatchLogsLogAnomalyDetector
+>;

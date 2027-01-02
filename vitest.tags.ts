@@ -22,6 +22,9 @@ export const tagOptions = {
       name: "cost",
       description:
         "Uses a resource that the provider bills for outside its free tier, such as an R2 InfrequentAccess bucket. Runs only when a `--tags-filter` admits it.",
+      // AWS takes up to half an hour to create or delete some databases and
+      // clusters.
+      timeout: 3 * 60 * 60_000,
     },
     {
       name: "paid",

@@ -1,0 +1,318 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateBackupVaultInput,
+  DescribeBackupVaultOutput,
+} from "@notation/blueprints-aws-backup";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { backupClient } from "src/resources/backup/client";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "backup",
+    () => import("@notation/blueprints-aws-backup/backup-vault"),
+  )
+).values;
+
+export type BackupBackupVaultKey = {
+  BackupVaultName: string;
+};
+
+export type BackupBackupVaultCreateParams = {
+  BackupVaultName: string;
+  Tags?: Record<string, string>;
+  EncryptionKeyArn?: string;
+};
+
+export type BackupBackupVaultUpdateParams = {};
+
+export type BackupBackupVaultReadResult = {
+  BackupVaultArn?: string;
+  CreationDate?: Date;
+  VaultState?: (typeof values)["VaultState"][number];
+  VaultType?: (typeof values)["VaultType"][number];
+  CreatorRequestId?: string;
+  NumberOfRecoveryPoints?: number;
+  Locked?: boolean;
+  LockDate?: Date;
+  SourceBackupVaultArn?: string;
+  MpaSessionArn?: string;
+  LatestMpaApprovalTeamUpdate?: v.InferOutput<
+    (typeof backupBackupVaultItems)["LatestMpaApprovalTeamUpdate"]["value"]
+  >;
+  EncryptionKeyType?: (typeof values)["EncryptionKeyType"][number];
+};
+
+export type BackupBackupVaultSchema = {
+  Key: BackupBackupVaultKey;
+  CreateParams: BackupBackupVaultCreateParams;
+  UpdateParams: BackupBackupVaultUpdateParams;
+  ReadResult: BackupBackupVaultReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type BackupBackupVaultDependencies = {
+  theKMSEncryptionKey: KMSKeyInstance;
+};
+
+// TODO: write the update. The draft has none, since no step of the blueprint's
+//   update operation changes a param and sends only the key and params:
+//   AssociateBackupVaultMpaApprovalTeam, DisassociateBackupVaultMpaApprovalTeam.
+// TODO: AWS documentation and the API model are the sole evidence for this
+//   blueprint. Live API behaviour has yet to be tested.
+// TODO: MinRetentionDays is not a param, since CreateBackupVault doesn't send
+//   it. It is set by CreateLogicallyAirGappedBackupVault.
+// TODO: MaxRetentionDays is not a param, since CreateBackupVault doesn't send
+//   it. It is set by CreateLogicallyAirGappedBackupVault.
+// TODO: ApplianceArn is not a param, since CreateBackupVault doesn't send it.
+//   It is set by CreateLocalBackupVault.
+// TODO: MpaApprovalTeamArn is not a param, since CreateBackupVault doesn't send
+//   it. It is set by AssociateBackupVaultMpaApprovalTeam.
+// TODO: depend on aws/backup/backup-vault, which has no resource in the package
+//   yet.
+// TODO: depend on aws/backup-external/backup-appliance, which has no resource
+//   in the package yet.
+// TODO: depend on aws/mpa/approval-team, which has no resource in the package
+//   yet.
+const backupBackupVault = resource<BackupBackupVaultSchema>({
+  type: "aws/backup/BackupBackupVault",
+  provider: "@notation/aws/resources/backup",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const backupBackupVaultItems = {
+  // TODO: check: matching ^[a-zA-Z0-9\-\_]{2,50}$.
+  /**
+   * The name of a logical container where backups are stored.
+   *
+   * Constraint: matching ^[a-zA-Z0-9\-\_]{2,50}$
+   */
+  BackupVaultName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/backup/tags,
+  //   UntagResource of aws/backup/tags, which the update doesn't make.
+  // TODO: DescribeBackupVault doesn't return it.
+  /** The tags to assign to the backup vault. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+  // TODO: A standard vault can use the AWS Backup managed key or a customer
+  //   managed key. A local vault requires a customer managed key. A logically
+  //   air-gapped vault defaults to an AWS-owned key and accepts a customer
+  //   managed key at creation.
+  /** The server-side encryption key that is used to protect your backups; for example, arn:aws:kms:us-west-2:111122223333:key/1234abcd-12ab-34cd-56ef-1234567890ab. */
+  EncryptionKeyArn: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** An Amazon Resource Name (ARN) that uniquely identifies a backup vault; for example, arn:aws:backup:us-east-1:123456789012:backup-vault:aBackupVault. */
+  BackupVaultArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date and time a backup vault is created, in Unix format and Coordinated Universal Time (UTC). */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The current state of the vault. */
+  VaultState: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.VaultState),
+  },
+  // TODO: VaultType can be absent in Regions where logically air-gapped vaults
+  //   are unavailable.
+  /** The type of vault described. */
+  VaultType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.VaultType),
+  },
+  /** A unique string that identifies the request and allows failed requests to be retried without the risk of running the operation twice. */
+  CreatorRequestId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The number of recovery points that are stored in a backup vault. */
+  NumberOfRecoveryPoints: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** A Boolean that indicates whether Backup Vault Lock is currently protecting the backup vault. */
+  Locked: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The date and time when Backup Vault Lock configuration cannot be changed or deleted. */
+  LockDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The ARN of the source backup vault from which this restore access backup vault was created. */
+  SourceBackupVaultArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ARN of the MPA session associated with this backup vault. */
+  MpaSessionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Track the last request through PENDING to APPROVED or FAILED.
+  //   StatusMessage gives more detail about the outcome.
+  /** Information about the latest update to the MPA approval team association for this backup vault. */
+  LatestMpaApprovalTeamUpdate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The ARN of the MPA session associated with this update. */
+      MpaSessionArn: v.optional(v.string()),
+      /** The current status of the MPA approval team update. */
+      Status: v.optional(
+        v.picklist(values["LatestMpaApprovalTeamUpdate.Status"]),
+      ),
+      /** A message describing the current status of the MPA approval team update. */
+      StatusMessage: v.optional(v.string()),
+      /** The date and time when the MPA approval team update was initiated. */
+      InitiationDate: v.optional(v.date()),
+      /** The date and time when the MPA approval team update will expire. */
+      ExpiryDate: v.optional(v.date()),
+    }),
+  },
+  /** The type of encryption key used for the backup vault. */
+  EncryptionKeyType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.EncryptionKeyType),
+  },
+} as const;
+
+const createRequest = (
+  params: BackupBackupVaultCreateParams,
+): CreateBackupVaultInput => ({
+  BackupVaultName: params.BackupVaultName,
+  BackupVaultTags: params.Tags,
+  EncryptionKeyArn: params.EncryptionKeyArn,
+});
+
+const keyRequest = (key: BackupBackupVaultKey) => ({
+  BackupVaultName: key.BackupVaultName,
+});
+
+const readParams = (output: DescribeBackupVaultOutput) => ({
+  EncryptionKeyArn: output.EncryptionKeyArn,
+  BackupVaultArn: output.BackupVaultArn,
+  CreationDate: output.CreationDate,
+  VaultState: output.VaultState,
+  VaultType: output.VaultType,
+  CreatorRequestId: output.CreatorRequestId,
+  NumberOfRecoveryPoints: output.NumberOfRecoveryPoints,
+  Locked: output.Locked,
+  LockDate: output.LockDate,
+  SourceBackupVaultArn: output.SourceBackupVaultArn,
+  MpaSessionArn: output.MpaSessionArn,
+  LatestMpaApprovalTeamUpdate: output.LatestMpaApprovalTeamUpdate,
+  EncryptionKeyType: output.EncryptionKeyType,
+});
+
+/**
+ * Stores recovery points in a standard, logically air-gapped, or local vault.
+ *
+ * Follows the blueprint `aws/backup/backup-vault` at version 1.0.0.
+ */
+export const BackupBackupVault = backupBackupVault
+  .defineSchema(backupBackupVaultItems)
+  .defineOperations({
+    // TODO: make CreateBackupVault only when a standard vault is requested.
+    // TODO: after CreateBackupVault, make CreateLocalBackupVault when a local
+    //   vault is requested.
+    // TODO: after CreateBackupVault, make CreateLogicallyAirGappedBackupVault
+    //   when a logically air-gapped vault is requested.
+    // TODO: make the calls after CreateBackupVault in a try whose catch ends
+    //   with throw mapToCreatedError(error). The resource exists by then, so
+    //   deploy reads it and updates it to match the config.
+    // TODO: Create a vault before creating a backup plan. AWS Backup does not
+    //   create the default vault when called through the CLI or SDK.
+    // TODO: The appliance for a local vault must be activated and belong to the
+    //   same account and Region.
+    // TODO: the request of CreateBackupVault leaves out CreatorRequestId, which
+    //   no field maps. A unique string that identifies the request and allows
+    //   failed requests to be retried without the risk of running the operation
+    //   twice.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const backup = backupClient();
+      try {
+        await backup.createBackupVault(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeBackupVault leaves out BackupVaultAccountId,
+    //   which no field maps. The account ID of the specified backup vault.
+    read: async (key) => {
+      let output: DescribeBackupVaultOutput | undefined;
+      const backup = backupClient();
+      try {
+        output = await backup.describeBackupVault(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, backup.describeBackupVault);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("BackupBackupVault was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A standard, local, or logically air-gapped vault must be empty
+    //   before deletion. Backup plans that still name the vault will fail to
+    //   create backups.
+    delete: async (key) => {
+      const backup = backupClient();
+      try {
+        await backup.deleteBackupVault(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, backup.deleteBackupVault);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<BackupBackupVaultDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    EncryptionKeyArn: deps.theKMSEncryptionKey.output.Arn,
+  }));
+
+export type BackupBackupVaultInstance = InstanceType<typeof BackupBackupVault>;

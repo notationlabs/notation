@@ -164,6 +164,26 @@ const readParams = (output: NonNullable<GetKeylessCertificateOutput>) => ({
   Tunnel: output.tunnel,
 });
 
+const readOutput = async (key: SSLKeylessCertificateKey) => {
+  let output: GetKeylessCertificateOutput | undefined;
+  try {
+    output = await ssl.getKeylessCertificate(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, ssl.getKeylessCertificate) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output || ["deleted"].includes(String(output.status))) {
+    throw new ResourceNotFoundError("SSLKeylessCertificate was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. A zone’s edge certificate and the
  * connection settings for the key server that holds its private key.
@@ -192,22 +212,7 @@ export const SSLKeylessCertificate = sslKeylessCertificate
     },
 
     read: async (key) => {
-      let output: GetKeylessCertificateOutput | undefined;
-      try {
-        output = await ssl.getKeylessCertificate(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, ssl.getKeylessCertificate) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("SSLKeylessCertificate was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 

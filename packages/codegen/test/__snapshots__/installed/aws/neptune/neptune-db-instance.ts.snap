@@ -1,0 +1,1101 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDBInstanceInput,
+  ModifyDBInstanceInput,
+  DescribeDBInstancesOutput,
+} from "@notation/blueprints-aws-neptune";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { neptuneClient } from "src/resources/neptune/client";
+import type { NeptuneDBClusterInstance } from "src/resources/neptune/neptune-db-cluster";
+import type { NeptuneDBParameterGroupInstance } from "src/resources/neptune/neptune-db-parameter-group";
+import type { NeptuneDBSubnetGroupInstance } from "src/resources/neptune/neptune-db-subnet-group";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { NeptuneDBInstanceInstance } from "src/resources/neptune/neptune-db-instance";
+
+const values = (
+  await optionalPackage(
+    "neptune",
+    () => import("@notation/blueprints-aws-neptune/db-instance"),
+  )
+).values;
+
+export type NeptuneDBInstanceKey = {
+  DBInstanceIdentifier: string;
+};
+
+export type NeptuneDBInstanceCreateParams = {
+  DBInstanceIdentifier: string;
+  Engine: (typeof values)["Engine"][number];
+  AvailabilityZone?: string;
+  PreferredMaintenanceWindow?: string;
+  DBParameterGroupName?: string;
+  AutoMinorVersionUpgrade?: boolean;
+  PubliclyAccessible?: boolean;
+  Tags?: v.InferOutput<(typeof neptuneDBInstanceItems)["Tags"]["value"]>;
+  DBClusterIdentifier: string;
+  TdeCredentialArn?: string;
+  TdeCredentialPassword?: string;
+  CopyTagsToSnapshot?: boolean;
+  MonitoringInterval?: number;
+  MonitoringRoleArn?: string;
+  PromotionTier?: number;
+  EnabledCloudwatchLogsExports?: Array<string>;
+  DeletionProtection?: boolean;
+  DBInstanceClass: string;
+  DBSecurityGroupNames?: Array<string>;
+  MultiAZ?: boolean;
+  Iops?: number;
+};
+
+export type NeptuneDBInstanceUpdateParams = {
+  PreferredMaintenanceWindow?: string;
+  DBParameterGroupName?: string;
+  AutoMinorVersionUpgrade?: boolean;
+  PubliclyAccessible?: boolean;
+  TdeCredentialArn?: string;
+  TdeCredentialPassword?: string;
+  CopyTagsToSnapshot?: boolean;
+  MonitoringInterval?: number;
+  MonitoringRoleArn?: string;
+  PromotionTier?: number;
+  EnabledCloudwatchLogsExports?: Array<string>;
+  DeletionProtection?: boolean;
+  DBInstanceClass: string;
+  DBSecurityGroupNames?: Array<string>;
+  MultiAZ?: boolean;
+  Iops?: number;
+};
+
+export type NeptuneDBInstanceReadResult = {
+  DBName?: string;
+  MasterUsername?: string;
+  PreferredBackupWindow?: string;
+  CharacterSetName?: string;
+  StorageEncrypted?: boolean;
+  KmsKeyId?: string;
+  Timezone?: string;
+  IAMDatabaseAuthenticationEnabled?: boolean;
+  PerformanceInsightsKMSKeyId?: string;
+  DBInstanceStatus?: string;
+  Endpoint?: v.InferOutput<
+    (typeof neptuneDBInstanceItems)["Endpoint"]["value"]
+  >;
+  InstanceCreateTime?: Date;
+  DBParameterGroups?: v.InferOutput<
+    (typeof neptuneDBInstanceItems)["DBParameterGroups"]["value"]
+  >;
+  DBSubnetGroup?: v.InferOutput<
+    (typeof neptuneDBInstanceItems)["DBSubnetGroup"]["value"]
+  >;
+  LatestRestorableTime?: Date;
+  ReadReplicaSourceDBInstanceIdentifier?: string;
+  ReadReplicaDBInstanceIdentifiers?: Array<string>;
+  ReadReplicaDBClusterIdentifiers?: Array<string>;
+  OptionGroupMemberships?: v.InferOutput<
+    (typeof neptuneDBInstanceItems)["OptionGroupMemberships"]["value"]
+  >;
+  SecondaryAvailabilityZone?: string;
+  StatusInfos?: v.InferOutput<
+    (typeof neptuneDBInstanceItems)["StatusInfos"]["value"]
+  >;
+  DbiResourceId?: string;
+  DomainMemberships?: v.InferOutput<
+    (typeof neptuneDBInstanceItems)["DomainMemberships"]["value"]
+  >;
+  EnhancedMonitoringResourceArn?: string;
+  DBInstanceArn?: string;
+  NetworkType?: string;
+  PerformanceInsightsEnabled?: boolean;
+  AllocatedStorage?: number;
+  BackupRetentionPeriod?: number;
+  DBSecurityGroups?: v.InferOutput<
+    (typeof neptuneDBInstanceItems)["DBSecurityGroups"]["value"]
+  >;
+  VpcSecurityGroups?: v.InferOutput<
+    (typeof neptuneDBInstanceItems)["VpcSecurityGroups"]["value"]
+  >;
+  PendingModifiedValues?: v.InferOutput<
+    (typeof neptuneDBInstanceItems)["PendingModifiedValues"]["value"]
+  >;
+  EngineVersion?: string;
+  LicenseModel?: string;
+  StorageType?: string;
+};
+
+export type NeptuneDBInstanceSchema = {
+  Key: NeptuneDBInstanceKey;
+  CreateParams: NeptuneDBInstanceCreateParams;
+  UpdateParams: NeptuneDBInstanceUpdateParams;
+  ReadResult: NeptuneDBInstanceReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type NeptuneDBInstanceDependencies = {
+  dbCluster: NeptuneDBClusterInstance;
+  dbParameterGroup: NeptuneDBParameterGroupInstance;
+  dbSubnetGroup: NeptuneDBSubnetGroupInstance;
+  role: IAMRoleInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  dbInstance: NeptuneDBInstanceInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: DbInstancePort is not a param, since CreateDBInstance doesn't send it.
+//   It is set by ModifyDBInstance.
+// TODO: CACertificateIdentifier is not a param, since CreateDBInstance doesn't
+//   send it. It is set by ModifyDBInstance.
+const neptuneDBInstance = resource<NeptuneDBInstanceSchema>({
+  type: "aws/neptune/NeptuneDBInstance",
+  provider: "@notation/aws/resources/neptune",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const neptuneDBInstanceItems = {
+  // TODO: check: Must contain from 1 to 63 letters, numbers, or hyphens. First
+  //   character must be a letter. Cannot end with a hyphen or contain two
+  //   consecutive hyphens.
+  /**
+   * The DB instance identifier.
+   *
+   * Constraint: Must contain from 1 to 63 letters, numbers, or hyphens. First character must be a letter. Cannot end with a hyphen or contain two consecutive hyphens.
+   */
+  DBInstanceIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** Not supported. */
+  DBName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The name of the database engine to be used for this instance. */
+  Engine: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.Engine),
+  },
+  /** Not supported by Neptune. */
+  MasterUsername: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The EC2 Availability Zone that the DB instance is created in */
+  AvailabilityZone: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: CreateDBInstance: Minimum 30-minute window. ModifyDBInstance:
+  //   Must be at least 30 minutes.
+  /**
+   * The time range each week during which system maintenance can occur, in Universal Coordinated Time (UTC).
+   *
+   * Constraint: CreateDBInstance: Minimum 30-minute window. ModifyDBInstance: Must be at least 30 minutes
+   */
+  PreferredMaintenanceWindow: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: CreateDBInstance: Must be 1 to 255 letters, numbers, or
+  //   hyphens. First character must be a letter Cannot end with a hyphen or
+  //   contain two consecutive hyphens ModifyDBInstance: The DB parameter group
+  //   must be in the same DB parameter group family as this DB instance.
+  // TODO: DescribeDBInstances returns the group name and its apply status in
+  //   DBParameterGroups, including pending-reboot if the instance still needs a
+  //   reboot.
+  // TODO: DescribeDBInstances doesn't return it.
+  /**
+   * The name of the DB parameter group to associate with this DB instance.
+   *
+   * Constraint: CreateDBInstance: Must be 1 to 255 letters, numbers, or hyphens. First character must be a letter Cannot end with a hyphen or contain two consecutive hyphens ModifyDBInstance: The DB parameter group must be in the same DB parameter group family as this DB instance.
+   */
+  DBParameterGroupName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: Must be in the format hh24:mi-hh24:mi Must be in Universal
+  //   Time Coordinated (UTC) Must not conflict with the preferred maintenance
+  //   window Must be at least 30 minutes.
+  /**
+   * The daily time range during which automated backups are created.
+   *
+   * Constraint: Must be in the format hh24:mi-hh24:mi Must be in Universal Time Coordinated (UTC) Must not conflict with the preferred maintenance window Must be at least 30 minutes
+   */
+  PreferredBackupWindow: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Indicates that minor engine upgrades are applied automatically to the DB instance during the maintenance window. */
+  AutoMinorVersionUpgrade: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** (Not supported by Neptune) */
+  CharacterSetName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: The API supports a public IP address if the DB subnet group and
+  //   associated VPC allow public access. Security group rules still govern
+  //   connections.
+  /** Indicates whether the DB instance is publicly accessible. */
+  PubliclyAccessible: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: immutable, since it is changed by AddTagsToResource of
+  //   aws/neptune/tags, RemoveTagsFromResource of aws/neptune/tags, which the
+  //   update doesn't make.
+  // TODO: DescribeDBInstances doesn't return it.
+  /** The tags to assign to the new instance. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /** A key is the required name of the tag. */
+        Key: v.optional(v.string()),
+        /** A value is the optional value of the tag. */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The identifier of the DB cluster that the instance will belong to. */
+  DBClusterIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ARN from the key store with which to associate the instance for TDE encryption. */
+  TdeCredentialArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeDBInstances doesn't return it.
+  /** The password for the given ARN from the key store in order to access the device. */
+  TdeCredentialPassword: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies whether the DB instance is encrypted. */
+  StorageEncrypted: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The Amazon KMS key identifier for an encrypted DB instance. */
+  KmsKeyId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** True to copy all tags from the DB instance to snapshots of the DB instance, and otherwise false. */
+  CopyTagsToSnapshot: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: check: 0, 1, 5, 10, 15, 30 or 60 seconds. Zero disables Enhanced
+  //   Monitoring.
+  /**
+   * The interval, in seconds, between points when Enhanced Monitoring metrics are collected for the DB instance.
+   *
+   * Constraint: 0, 1, 5, 10, 15, 30 or 60 seconds. Zero disables Enhanced Monitoring.
+   */
+  MonitoringInterval: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Enhanced Monitoring requires this role ARN when MonitoringInterval is
+  //   nonzero. Supply a nonzero interval if you specify the role.
+  /** The ARN for the IAM role that permits Neptune to send enhanced monitoring metrics to Amazon CloudWatch Logs. */
+  MonitoringRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0–15. Lower values have higher promotion priority. Defaults to
+  //   1.
+  /**
+   * A value that specifies the order in which an Read Replica is promoted to the primary instance after a failure of the existing primary instance.
+   *
+   * Constraint: 0–15. Lower values have higher promotion priority. Defaults to 1.
+   */
+  PromotionTier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The time zone of the DB instance. */
+  Timezone: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: Neptune sets IAM database authentication on the cluster and returns
+  //   its effective state on the instance.
+  /** Not supported by Neptune (ignored). */
+  IAMDatabaseAuthenticationEnabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** (Not supported by Neptune) */
+  PerformanceInsightsKMSKeyId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The list of log types that need to be enabled for exporting to CloudWatch Logs. */
+  EnabledCloudwatchLogsExports: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  // TODO: The API model exposes an instance-level field on create and modify.
+  //   The Neptune guide describes deletion protection as a cluster-level setting
+  //   and states that it does not block DeleteDBInstance.
+  /** A value that indicates whether the DB instance has deletion protection enabled. */
+  DeletionProtection: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** Specifies the current state of this database. */
+  DBInstanceStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies the connection endpoint. */
+  Endpoint: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Specifies the DNS address of the DB instance. */
+      Address: v.optional(v.string()),
+      /** Specifies the port that the database engine is listening on. */
+      Port: v.optional(v.pipe(v.number(), v.integer())),
+      /** Specifies the ID that Amazon Route 53 assigns when you create a hosted zone. */
+      HostedZoneId: v.optional(v.string()),
+    }),
+  },
+  /** Provides the date and time the DB instance was created. */
+  InstanceCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** Provides the list of DB parameter groups applied to this DB instance. */
+  DBParameterGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the DB parameter group. */
+        DBParameterGroupName: v.optional(v.string()),
+        /** The status of parameter updates. */
+        ParameterApplyStatus: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Specifies information on the subnet group associated with the DB instance, including the name, description, and subnets in the subnet group. */
+  DBSubnetGroup: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The name of the DB subnet group. */
+      DBSubnetGroupName: v.optional(v.string()),
+      /** Provides the description of the DB subnet group. */
+      DBSubnetGroupDescription: v.optional(v.string()),
+      /** Provides the VpcId of the DB subnet group. */
+      VpcId: v.optional(v.string()),
+      /** Provides the status of the DB subnet group. */
+      SubnetGroupStatus: v.optional(v.string()),
+      /** Contains a list of Subnet elements. */
+      Subnets: v.optional(
+        v.array(
+          v.object({
+            /** Specifies the identifier of the subnet. */
+            SubnetIdentifier: v.optional(v.string()),
+            /** Specifies the EC2 Availability Zone that the subnet is in. */
+            SubnetAvailabilityZone: v.optional(
+              v.object({
+                /** The name of the availability zone. */
+                Name: v.optional(v.string()),
+              }),
+            ),
+            /** Specifies the status of the subnet. */
+            SubnetStatus: v.optional(v.string()),
+          }),
+        ),
+      ),
+      /** The Amazon Resource Name (ARN) for the DB subnet group. */
+      DBSubnetGroupArn: v.optional(v.string()),
+      /** The network types supported by the DB subnet group. */
+      SupportedNetworkTypes: v.optional(v.array(v.string())),
+    }),
+  },
+  /** Specifies the latest time to which a database can be restored with point-in-time restore. */
+  LatestRestorableTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** Contains the identifier of the source DB instance if this DB instance is a Read Replica. */
+  ReadReplicaSourceDBInstanceIdentifier: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Contains one or more identifiers of the Read Replicas associated with this DB instance. */
+  ReadReplicaDBInstanceIdentifiers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** Contains one or more identifiers of DB clusters that are Read Replicas of this DB instance. */
+  ReadReplicaDBClusterIdentifiers: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** (Not supported by Neptune) */
+  OptionGroupMemberships: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** Not supported by Neptune. */
+        OptionGroupName: v.optional(v.string()),
+        /** Not supported by Neptune. */
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** If present, specifies the name of the secondary Availability Zone for a DB instance with multi-AZ support. */
+  SecondaryAvailabilityZone: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of a Read Replica. */
+  StatusInfos: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** This value is currently "read replication." */
+        StatusType: v.optional(v.string()),
+        /** Boolean value that is true if the instance is operating normally, or false if the instance is in an error state. */
+        Normal: v.optional(v.boolean()),
+        /** Status of the DB instance. */
+        Status: v.optional(v.string()),
+        /** Details of the error if there is an error for the instance. */
+        Message: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The Amazon Region-unique, immutable identifier for the DB instance. */
+  DbiResourceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Not supported */
+  DomainMemberships: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The identifier of the Active Directory Domain. */
+        Domain: v.optional(v.string()),
+        /** The status of the DB instance's Active Directory Domain membership, such as joined, pending-join, failed etc). */
+        Status: v.optional(v.string()),
+        /** The fully qualified domain name of the Active Directory Domain. */
+        FQDN: v.optional(v.string()),
+        /** The name of the IAM role to be used when making API calls to the Directory Service. */
+        IAMRoleName: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the Amazon CloudWatch Logs log stream that receives the Enhanced Monitoring metrics data for the DB instance. */
+  EnhancedMonitoringResourceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) for the DB instance. */
+  DBInstanceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The network type of the DB instance. */
+  NetworkType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** (Not supported by Neptune) */
+  PerformanceInsightsEnabled: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The compute and memory capacity of the DB instance, for example, db.m4.large . Not all DB instance classes are available in all Amazon Regions. */
+  DBInstanceClass: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: DescribeDBInstances doesn't return it.
+  /** A list of DB security groups to associate with this DB instance. Default: The default DB security group for the database engine. */
+  DBSecurityGroupNames: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** Specifies if the DB instance is a Multi-AZ deployment. You can't set the AvailabilityZone parameter if the MultiAZ parameter is set to true. */
+  MultiAZ: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The amount of Provisioned IOPS (input/output operations per second) to be initially allocated for the DB instance. */
+  Iops: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Not supported by Neptune. */
+  AllocatedStorage: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Specifies the number of days for which automatic DB snapshots are retained. */
+  BackupRetentionPeriod: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** Provides List of DB security group elements containing only DBSecurityGroup.Name and DBSecurityGroup.Status subelements. */
+  DBSecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the DB security group. */
+        DBSecurityGroupName: v.optional(v.string()),
+        /** The status of the DB security group. */
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Provides a list of VPC security group elements that the DB instance belongs to. */
+  VpcSecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The name of the VPC security group. */
+        VpcSecurityGroupId: v.optional(v.string()),
+        /** The status of the VPC security group. */
+        Status: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** Specifies that changes to the DB instance are pending. This element is only included when changes are pending. Specific changes are identified by subelements. */
+  PendingModifiedValues: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** Contains the new DBInstanceClass for the DB instance that will be applied or is currently being applied. */
+      DBInstanceClass: v.optional(v.string()),
+      /** Contains the new AllocatedStorage size for the DB instance that will be applied or is currently being applied. */
+      AllocatedStorage: v.optional(v.pipe(v.number(), v.integer())),
+      /** Not supported by Neptune. */
+      MasterUserPassword: v.optional(v.string()),
+      /** Specifies the pending port for the DB instance. */
+      Port: v.optional(v.pipe(v.number(), v.integer())),
+      /** Specifies the pending number of days for which automated backups are retained. */
+      BackupRetentionPeriod: v.optional(v.pipe(v.number(), v.integer())),
+      /** Indicates that the Single-AZ DB instance is to change to a Multi-AZ deployment. */
+      MultiAZ: v.optional(v.boolean()),
+      /** Indicates the database engine version. */
+      EngineVersion: v.optional(v.string()),
+      /** Not supported by Neptune. */
+      LicenseModel: v.optional(v.string()),
+      /** Specifies the new Provisioned IOPS value for the DB instance that will be applied or is currently being applied. */
+      Iops: v.optional(v.pipe(v.number(), v.integer())),
+      /** Contains the new DBInstanceIdentifier for the DB instance that will be applied or is currently being applied. */
+      DBInstanceIdentifier: v.optional(v.string()),
+      /** Not applicable. In Neptune the storage type is managed at the DB Cluster level. */
+      StorageType: v.optional(v.string()),
+      /** Specifies the identifier of the CA certificate for the DB instance. */
+      CACertificateIdentifier: v.optional(v.string()),
+      /** The new DB subnet group for the DB instance. */
+      DBSubnetGroupName: v.optional(v.string()),
+      /** This PendingCloudwatchLogsExports structure specifies pending changes to which CloudWatch logs are enabled and which are disabled. */
+      PendingCloudwatchLogsExports: v.optional(
+        v.object({
+          /** Log types that are in the process of being deactivated. After they are deactivated, these log types aren't exported to CloudWatch Logs. */
+          LogTypesToEnable: v.optional(v.array(v.string())),
+          /** Log types that are in the process of being enabled. After they are enabled, these log types are exported to CloudWatch Logs. */
+          LogTypesToDisable: v.optional(v.array(v.string())),
+        }),
+      ),
+    }),
+  },
+  /** Indicates the database engine version. */
+  EngineVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** License model information for this DB instance. */
+  LicenseModel: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Specifies the storage type associated with the DB instance. */
+  StorageType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: NeptuneDBInstanceCreateParams,
+): CreateDBInstanceInput => ({
+  DBInstanceIdentifier: params.DBInstanceIdentifier,
+  DBInstanceClass: params.DBInstanceClass,
+  Engine: params.Engine,
+  DBSecurityGroups: params.DBSecurityGroupNames,
+  AvailabilityZone: params.AvailabilityZone,
+  PreferredMaintenanceWindow: params.PreferredMaintenanceWindow,
+  DBParameterGroupName: params.DBParameterGroupName,
+  MultiAZ: params.MultiAZ,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  Iops: params.Iops,
+  PubliclyAccessible: params.PubliclyAccessible,
+  Tags: params.Tags,
+  DBClusterIdentifier: params.DBClusterIdentifier,
+  TdeCredentialArn: params.TdeCredentialArn,
+  TdeCredentialPassword: params.TdeCredentialPassword,
+  CopyTagsToSnapshot: params.CopyTagsToSnapshot,
+  MonitoringInterval: params.MonitoringInterval,
+  MonitoringRoleArn: params.MonitoringRoleArn,
+  PromotionTier: params.PromotionTier,
+  EnableCloudwatchLogsExports: params.EnabledCloudwatchLogsExports,
+  DeletionProtection: params.DeletionProtection,
+});
+
+const updateRequest = (
+  key: NeptuneDBInstanceKey,
+  params: NeptuneDBInstanceUpdateParams,
+): ModifyDBInstanceInput => ({
+  DBInstanceIdentifier: key.DBInstanceIdentifier,
+  NewDBInstanceIdentifier: key.DBInstanceIdentifier,
+  DBInstanceClass: params.DBInstanceClass,
+  DBSecurityGroups: params.DBSecurityGroupNames,
+  DBParameterGroupName: params.DBParameterGroupName,
+  PreferredMaintenanceWindow: params.PreferredMaintenanceWindow,
+  MultiAZ: params.MultiAZ,
+  AutoMinorVersionUpgrade: params.AutoMinorVersionUpgrade,
+  Iops: params.Iops,
+  TdeCredentialArn: params.TdeCredentialArn,
+  TdeCredentialPassword: params.TdeCredentialPassword,
+  CopyTagsToSnapshot: params.CopyTagsToSnapshot,
+  MonitoringInterval: params.MonitoringInterval,
+  PubliclyAccessible: params.PubliclyAccessible,
+  MonitoringRoleArn: params.MonitoringRoleArn,
+  PromotionTier: params.PromotionTier,
+  DeletionProtection: params.DeletionProtection,
+});
+
+const keyRequest = (key: NeptuneDBInstanceKey) => ({
+  DBInstanceIdentifier: key.DBInstanceIdentifier,
+});
+
+const readParams = (
+  output: NonNullable<DescribeDBInstancesOutput["DBInstances"]>[number],
+) => ({
+  DBName: output.DBName,
+  Engine: output.Engine,
+  MasterUsername: output.MasterUsername,
+  AvailabilityZone: output.AvailabilityZone,
+  PreferredMaintenanceWindow: output.PreferredMaintenanceWindow,
+  PreferredBackupWindow: output.PreferredBackupWindow,
+  AutoMinorVersionUpgrade: output.AutoMinorVersionUpgrade,
+  CharacterSetName: output.CharacterSetName,
+  PubliclyAccessible: output.PubliclyAccessible,
+  DBClusterIdentifier: output.DBClusterIdentifier,
+  TdeCredentialArn: output.TdeCredentialArn,
+  StorageEncrypted: output.StorageEncrypted,
+  KmsKeyId: output.KmsKeyId,
+  CopyTagsToSnapshot: output.CopyTagsToSnapshot,
+  MonitoringInterval: output.MonitoringInterval,
+  MonitoringRoleArn: output.MonitoringRoleArn,
+  PromotionTier: output.PromotionTier,
+  Timezone: output.Timezone,
+  IAMDatabaseAuthenticationEnabled: output.IAMDatabaseAuthenticationEnabled,
+  PerformanceInsightsKMSKeyId: output.PerformanceInsightsKMSKeyId,
+  EnabledCloudwatchLogsExports: output.EnabledCloudwatchLogsExports,
+  DeletionProtection: output.DeletionProtection,
+  DBInstanceStatus: output.DBInstanceStatus,
+  Endpoint: output.Endpoint,
+  InstanceCreateTime: output.InstanceCreateTime,
+  DBParameterGroups: output.DBParameterGroups,
+  DBSubnetGroup: output.DBSubnetGroup,
+  LatestRestorableTime: output.LatestRestorableTime,
+  ReadReplicaSourceDBInstanceIdentifier:
+    output.ReadReplicaSourceDBInstanceIdentifier,
+  ReadReplicaDBInstanceIdentifiers: output.ReadReplicaDBInstanceIdentifiers,
+  ReadReplicaDBClusterIdentifiers: output.ReadReplicaDBClusterIdentifiers,
+  OptionGroupMemberships: output.OptionGroupMemberships,
+  SecondaryAvailabilityZone: output.SecondaryAvailabilityZone,
+  StatusInfos: output.StatusInfos,
+  DbiResourceId: output.DbiResourceId,
+  DomainMemberships: output.DomainMemberships,
+  EnhancedMonitoringResourceArn: output.EnhancedMonitoringResourceArn,
+  DBInstanceArn: output.DBInstanceArn,
+  NetworkType: output.NetworkType,
+  PerformanceInsightsEnabled: output.PerformanceInsightsEnabled,
+  DBInstanceClass: output.DBInstanceClass,
+  MultiAZ: output.MultiAZ,
+  Iops: output.Iops,
+  AllocatedStorage: output.AllocatedStorage,
+  BackupRetentionPeriod: output.BackupRetentionPeriod,
+  DBSecurityGroups: output.DBSecurityGroups,
+  VpcSecurityGroups: output.VpcSecurityGroups,
+  PendingModifiedValues: output.PendingModifiedValues,
+  EngineVersion: output.EngineVersion,
+  LicenseModel: output.LicenseModel,
+  StorageType: output.StorageType,
+});
+
+/**
+ * Creates a new DB instance.
+ *
+ * Follows the blueprint `aws/neptune/db-instance` at version 1.0.0.
+ */
+export const NeptuneDBInstance = neptuneDBInstance
+  .defineSchema(neptuneDBInstanceItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   DBInstanceAlreadyExists already exists.
+    // TODO: Create the DB cluster first. The first instance in an empty cluster
+    //   becomes its writer. Further instances are replicas.
+    // TODO: Instance networking security groups, backup retention, backup
+    //   windows, storage type, encryption and IAM database authentication are
+    //   controlled by the cluster. The instance engine version follows the
+    //   cluster.
+    // TODO: the request of CreateDBInstance leaves out DBName, which no field
+    //   maps. Not supported.
+    // TODO: the request of CreateDBInstance leaves out AllocatedStorage, which
+    //   no field maps. Not supported by Neptune.
+    // TODO: the request of CreateDBInstance leaves out MasterUsername, which no
+    //   field maps. Not supported by Neptune.
+    // TODO: the request of CreateDBInstance leaves out MasterUserPassword,
+    //   which no field maps. Not supported by Neptune.
+    // TODO: the request of CreateDBInstance leaves out VpcSecurityGroupIds,
+    //   which no field maps. A list of EC2 VPC security groups to associate with
+    //   this DB instance. Not applicable. The associated list of EC2 VPC security
+    //   groups is managed by the DB cluster. For more information, see
+    //   CreateDBCluster . Default: The default EC2 VPC security group for the DB
+    //   subnet group's VPC.
+    // TODO: the request of CreateDBInstance leaves out BackupRetentionPeriod,
+    //   which no field maps. The number of days for which automated backups are
+    //   retained. Not applicable. The retention period for automated backups is
+    //   managed by the DB cluster. For more information, see CreateDBCluster .
+    //   Default: 1 Constraints: Must be a value from 0 to 35 Cannot be set to 0
+    //   if the DB instance is a source to Read Replicas.
+    // TODO: the request of CreateDBInstance leaves out PreferredBackupWindow,
+    //   which no field maps. The daily time range during which automated backups
+    //   are created. Not applicable. The daily time range for creating automated
+    //   backups is managed by the DB cluster. For more information, see
+    //   CreateDBCluster .
+    // TODO: the request of CreateDBInstance leaves out Port, which no field
+    //   maps. The port number on which the database accepts connections. Not
+    //   applicable. The port is managed by the DB cluster. For more information,
+    //   see CreateDBCluster . Default: 8182 Type: Integer.
+    // TODO: the request of CreateDBInstance leaves out EngineVersion, which no
+    //   field maps. The version number of the database engine to use. Currently,
+    //   setting this parameter has no effect.
+    // TODO: the request of CreateDBInstance leaves out LicenseModel, which no
+    //   field maps. License model information for this DB instance. Valid values:
+    //   license-included | bring-your-own-license | general-public-license.
+    // TODO: the request of CreateDBInstance leaves out OptionGroupName, which
+    //   no field maps. (Not supported by Neptune).
+    // TODO: the request of CreateDBInstance leaves out CharacterSetName, which
+    //   no field maps. (Not supported by Neptune).
+    // TODO: the request of CreateDBInstance leaves out StorageType, which no
+    //   field maps. Not applicable. In Neptune the storage type is managed at the
+    //   DB Cluster level.
+    // TODO: the request of CreateDBInstance leaves out StorageEncrypted, which
+    //   no field maps. Specifies whether the DB instance is encrypted. Not
+    //   applicable. The encryption for DB instances is managed by the DB cluster.
+    //   For more information, see CreateDBCluster . Default: false.
+    // TODO: the request of CreateDBInstance leaves out KmsKeyId, which no field
+    //   maps. The Amazon KMS key identifier for an encrypted DB instance. The KMS
+    //   key identifier is the Amazon Resource Name (ARN) for the KMS encryption
+    //   key. If you are creating a DB instance with the same Amazon account that
+    //   owns the KMS encryption key used to encrypt the new DB instance, then you
+    //   can use the KMS key alias instead of the ARN for the KMS encryption key.
+    //   Not applicable. The KMS key identifier is managed by the DB cluster. For
+    //   more information, see CreateDBCluster . If the StorageEncrypted parameter
+    //   is true, and you do not specify a value for the KmsKeyId parameter, then
+    //   Amazon Neptune will use your default encryption key. Amazon KMS creates
+    //   the default encryption key for your Amazon account. Your Amazon account
+    //   has a different default encryption key for each Amazon Region.
+    // TODO: the request of CreateDBInstance leaves out Domain, which no field
+    //   maps. Specify the Active Directory Domain to create the instance in.
+    // TODO: the request of CreateDBInstance leaves out DomainIAMRoleName, which
+    //   no field maps. Specify the name of the IAM role to be used when making
+    //   API calls to the Directory Service.
+    // TODO: the request of CreateDBInstance leaves out Timezone, which no field
+    //   maps. The time zone of the DB instance.
+    // TODO: the request of CreateDBInstance leaves out
+    //   EnableIAMDatabaseAuthentication, which no field maps. Not supported by
+    //   Neptune (ignored).
+    // TODO: the request of CreateDBInstance leaves out
+    //   EnablePerformanceInsights, which no field maps. (Not supported by
+    //   Neptune).
+    // TODO: the request of CreateDBInstance leaves out
+    //   PerformanceInsightsKMSKeyId, which no field maps. (Not supported by
+    //   Neptune).
+    // TODO: the request of CreateDBInstance leaves out DBSubnetGroupName, since
+    //   DBSubnetGroup is an output, which the params don't have.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const neptune = neptuneClient();
+      try {
+        await neptune.createDBInstance(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeDBInstances leaves out Filters, which no
+    //   field maps. A filter that specifies one or more DB instances to describe.
+    //   Supported filters: db-cluster-id - Accepts DB cluster identifiers and DB
+    //   cluster Amazon Resource Names (ARNs). The results list will only include
+    //   information about the DB instances associated with the DB clusters
+    //   identified by these ARNs. engine - Accepts an engine name (such as
+    //   neptune ), and restricts the results list to DB instances created by that
+    //   engine. For example, to invoke this API from the Amazon CLI and filter so
+    //   that only Neptune DB instances are returned, you could use the following
+    //   command:.
+    // TODO: the request of DescribeDBInstances leaves out Filters[].Name, which
+    //   no field maps, though DescribeDBInstances requires it. This parameter is
+    //   not currently supported.
+    // TODO: the request of DescribeDBInstances leaves out Filters[].Values,
+    //   which no field maps, though DescribeDBInstances requires it. This
+    //   parameter is not currently supported.
+    // TODO: the request of DescribeDBInstances leaves out MaxRecords, which no
+    //   field maps. The maximum number of records to include in the response. If
+    //   more records exist than the specified MaxRecords value, a pagination
+    //   token called a marker is included in the response so that the remaining
+    //   results can be retrieved. Default: 100 Constraints: Minimum 20, maximum
+    //   100.
+    // TODO: the request of DescribeDBInstances leaves out Marker, which no
+    //   field maps. An optional pagination token provided by a previous
+    //   DescribeDBInstances request. If this parameter is specified, the response
+    //   includes only records beyond the marker, up to the value specified by
+    //   MaxRecords .
+    // TODO: DescribeDBInstances returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeDBInstancesOutput | undefined;
+      const neptune = neptuneClient();
+      try {
+        output = await neptune.describeDBInstances(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, neptune.describeDBInstances);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.DBInstances?.find(
+        (entry) => entry.DBInstanceIdentifier === key.DBInstanceIdentifier,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("NeptuneDBInstance was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Changing the instance class or subnet group causes an outage and
+    //   normally waits until the maintenance window unless ApplyImmediately is
+    //   true. A group association changes immediately, but its parameter values
+    //   take effect after a manual reboot without failover.
+    // TODO: Changing the maintenance window can reboot the instance if pending
+    //   reboot work exists and the new window includes the current time.
+    // TODO: the request of ModifyDBInstance leaves out AllocatedStorage, which
+    //   no field maps. Not supported by Neptune.
+    // TODO: the request of ModifyDBInstance leaves out VpcSecurityGroupIds,
+    //   which no field maps. A list of EC2 VPC security groups to authorize on
+    //   this DB instance. This change is asynchronously applied as soon as
+    //   possible. Not applicable. The associated list of EC2 VPC security groups
+    //   is managed by the DB cluster. For more information, see ModifyDBCluster .
+    //   Constraints: If supplied, must match existing VpcSecurityGroupIds.
+    // TODO: the request of ModifyDBInstance leaves out ApplyImmediately, which
+    //   no field maps. Specifies whether the modifications in this request and
+    //   any pending modifications are asynchronously applied as soon as possible,
+    //   regardless of the PreferredMaintenanceWindow setting for the DB instance.
+    //   If this parameter is set to false , changes to the DB instance are
+    //   applied during the next maintenance window. Some parameter changes can
+    //   cause an outage and are applied on the next call to RebootDBInstance , or
+    //   the next failure reboot. Default: false.
+    // TODO: the request of ModifyDBInstance leaves out MasterUserPassword,
+    //   which no field maps. Not supported by Neptune.
+    // TODO: the request of ModifyDBInstance leaves out BackupRetentionPeriod,
+    //   which no field maps. Not applicable. The retention period for automated
+    //   backups is managed by the DB cluster. For more information, see
+    //   ModifyDBCluster . Default: Uses existing setting.
+    // TODO: the request of ModifyDBInstance leaves out PreferredBackupWindow,
+    //   which no field maps. The daily time range during which automated backups
+    //   are created if automated backups are enabled. Not applicable. The daily
+    //   time range for creating automated backups is managed by the DB cluster.
+    //   For more information, see ModifyDBCluster . Constraints: Must be in the
+    //   format hh24:mi-hh24:mi Must be in Universal Time Coordinated (UTC) Must
+    //   not conflict with the preferred maintenance window Must be at least 30
+    //   minutes.
+    // TODO: the request of ModifyDBInstance leaves out EngineVersion, which no
+    //   field maps. The version number of the database engine to upgrade to.
+    //   Currently, setting this parameter has no effect. To upgrade your database
+    //   engine to the most recent release, use the ApplyPendingMaintenanceAction
+    //   API.
+    // TODO: the request of ModifyDBInstance leaves out
+    //   AllowMajorVersionUpgrade, which no field maps. Indicates that major
+    //   version upgrades are allowed. Changing this parameter doesn't result in
+    //   an outage and the change is asynchronously applied as soon as possible.
+    // TODO: the request of ModifyDBInstance leaves out LicenseModel, which no
+    //   field maps. Not supported by Neptune.
+    // TODO: the request of ModifyDBInstance leaves out OptionGroupName, which
+    //   no field maps. (Not supported by Neptune).
+    // TODO: the request of ModifyDBInstance leaves out StorageType, which no
+    //   field maps. Not applicable. In Neptune the storage type is managed at the
+    //   DB Cluster level.
+    // TODO: the request of ModifyDBInstance leaves out Domain, which no field
+    //   maps. Not supported.
+    // TODO: the request of ModifyDBInstance leaves out DomainIAMRoleName, which
+    //   no field maps. Not supported.
+    // TODO: the request of ModifyDBInstance leaves out
+    //   EnableIAMDatabaseAuthentication, which no field maps. True to enable
+    //   mapping of Amazon Identity and Access Management (IAM) accounts to
+    //   database accounts, and otherwise false. You can enable IAM database
+    //   authentication for the following database engines Not applicable. Mapping
+    //   Amazon IAM accounts to database accounts is managed by the DB cluster.
+    //   For more information, see ModifyDBCluster . Default: false.
+    // TODO: the request of ModifyDBInstance leaves out
+    //   EnablePerformanceInsights, which no field maps. (Not supported by
+    //   Neptune).
+    // TODO: the request of ModifyDBInstance leaves out
+    //   PerformanceInsightsKMSKeyId, which no field maps. (Not supported by
+    //   Neptune).
+    // TODO: the request of ModifyDBInstance leaves out
+    //   CloudwatchLogsExportConfiguration, which no field maps. The configuration
+    //   setting for the log types to be enabled for export to CloudWatch Logs for
+    //   a specific DB instance or DB cluster.
+    // TODO: the request of ModifyDBInstance leaves out
+    //   CloudwatchLogsExportConfiguration.EnableLogTypes, which no field maps.
+    //   The list of log types to enable.
+    // TODO: the request of ModifyDBInstance leaves out
+    //   CloudwatchLogsExportConfiguration.DisableLogTypes, which no field maps.
+    //   The list of log types to disable.
+    // TODO: the request of ModifyDBInstance leaves out DBSubnetGroupName, since
+    //   DBSubnetGroup is an output, which the params don't have.
+    // TODO: the request of ModifyDBInstance leaves out CACertificateIdentifier,
+    //   since the create doesn't send CACertificateIdentifier. The blueprint
+    //   doesn't record whether ModifyDBInstance keeps the value of a field that
+    //   it leaves out.
+    // TODO: the request of ModifyDBInstance leaves out DBPortNumber, since the
+    //   create doesn't send DbInstancePort. The blueprint doesn't record whether
+    //   ModifyDBInstance keeps the value of a field that it leaves out.
+    update: async (key, _patch, params) => {
+      const neptune = neptuneClient();
+      try {
+        await neptune.modifyDBInstance(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Cluster deletion protection still permits DeleteDBInstance.
+    //   Deleting the last instance with the API leaves the cluster and its data
+    //   in place. For failed, incompatible-restore or incompatible-network
+    //   instances, set SkipFinalSnapshot to true. A creating instance cannot take
+    //   a final snapshot.
+    // TODO: the request of DeleteDBInstance leaves out SkipFinalSnapshot, which
+    //   no field maps. Determines whether a final DB snapshot is created before
+    //   the DB instance is deleted. If true is specified, no DBSnapshot is
+    //   created. If false is specified, a DB snapshot is created before the DB
+    //   instance is deleted. Note that when a DB instance is in a failure state
+    //   and has a status of 'failed', 'incompatible-restore', or
+    //   'incompatible-network', it can only be deleted when the SkipFinalSnapshot
+    //   parameter is set to "true". Specify true when deleting a Read Replica.
+    //   The FinalDBSnapshotIdentifier parameter must be specified if
+    //   SkipFinalSnapshot is false . Default: false.
+    // TODO: the request of DeleteDBInstance leaves out
+    //   FinalDBSnapshotIdentifier, which no field maps. The DBSnapshotIdentifier
+    //   of the new DBSnapshot created when SkipFinalSnapshot is set to false .
+    //   Specifying this parameter and also setting the SkipFinalSnapshot
+    //   parameter to true results in an error. Constraints: Must be 1 to 255
+    //   letters or numbers. First character must be a letter Cannot end with a
+    //   hyphen or contain two consecutive hyphens Cannot be specified when
+    //   deleting a Read Replica.
+    delete: async (key) => {
+      const neptune = neptuneClient();
+      try {
+        await neptune.deleteDBInstance(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, neptune.deleteDBInstance);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<NeptuneDBInstanceDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    DBClusterIdentifier: deps.dbCluster.output.DBClusterIdentifier,
+    DBParameterGroupName: deps.dbParameterGroup.output.DBParameterGroupName,
+    MonitoringRoleArn: deps.role.output.Arn,
+    DBInstanceIdentifier: deps.dbInstance.output.DBInstanceIdentifier,
+  }));
+
+export type NeptuneDBInstanceInstance = InstanceType<typeof NeptuneDBInstance>;

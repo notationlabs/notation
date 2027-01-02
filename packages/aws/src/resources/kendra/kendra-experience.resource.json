@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/kendra/experience",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "IndexId": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes RoleArn. Set the value that you want instead."
+    },
+    "Configuration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes Configuration. Set the value that you want instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint says that CreateExperience creates the resource, and that the response includes the resource ID. It records no lookup by name and no answer that returns an existing experience, and lists ConflictException for a conflict. The resource never sends a ClientToken.",
+  "omitRequests": ["ClientToken"]
+}

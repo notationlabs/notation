@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/devops-guru/notification-channel",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AddNotificationChannel registers the SNS topic and returns the ID of the new channel, which AWS assigns. It lists ConflictException with status 409 for a conflict, and no idempotency token.",
+  "fields": {
+    "Config": {
+      "external": true
+    }
+  }
+}

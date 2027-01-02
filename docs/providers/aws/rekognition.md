@@ -1,6 +1,6 @@
 # Amazon Rekognition
 
-Amazon Rekognition finds faces and objects in images. Notation manages collections, which store faces to search, and datasets, which train your own labels.
+Amazon Rekognition finds faces and objects in images. Notation manages collections, which store faces to search, and projects and datasets, which train your own labels.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -8,6 +8,7 @@ Amazon Rekognition finds faces and objects in images. Notation manages collectio
 | :------------------------------------- | :------------------------------------------- | :----------- |
 | [`RekognitionCollection`](#collection) | A store of faces to search                   | **Untested** |
 | [`RekognitionDataset`](#dataset)       | Images with labels, to train or test a model | **Untested** |
+| [`RekognitionProject`](#project) | A model that you train on your own images | **Untested** |
 
 Rekognition is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -28,6 +29,22 @@ export const staff = new RekognitionCollection("photos:staff", {
 Your app adds the faces, such as with `IndexFaces`. Only `Tags` can change, and deploy fails if the collection already exists.
 
 **If you remove the collection from your code, deploy deletes all its faces and users.** You can't restore them. The collection also keeps the version of the face model that it was created with.
+
+## Project
+
+A project holds the datasets and the versions of a model. This creates a Custom Labels project:
+
+```ts [infra/photos.ts]
+import { RekognitionProject } from "@notation/aws/resources/rekognition";
+
+export const photos = new RekognitionProject("photos", {
+  config: { ProjectName: "shop-photos", Feature: "CUSTOM_LABELS" },
+});
+```
+
+Use the output `ProjectArn` as the `ProjectArn` of a [dataset](#dataset). For a model that adapts content moderation, set `Feature` to `"CONTENT_MODERATION"`. `AutoUpdate` then says whether AWS trains it again by itself. Only `Tags` can change.
+
+**Before you destroy a project, delete its model versions and datasets.** Notation doesn't manage the versions. The destroy also deletes the policies of the project.
 
 ## Dataset
 
@@ -50,7 +67,6 @@ export const training = new RekognitionDataset("photos:training", {
 });
 ```
 
-- Notation doesn't manage the project, so create it first.
 - `DatasetType` is `"TRAIN"` or `"TEST"`.
 - `DatasetSource` can have the `DatasetArn` of a dataset to copy instead. Leave it out for an empty dataset.
 
@@ -64,5 +80,6 @@ Deploy waits until the import has finished. Only `Tags` can change. Deploy doesn
 | :--------- | :------------------------------------------------------------------------------------------------------------------ |
 | Collection | `CreateCollection`, `DescribeCollection` and `DeleteCollection` of `rekognition`                                    |
 | Dataset    | `CreateDataset`, `DescribeDataset` and `DeleteDataset` of `rekognition`, and `ListDatasetEntries` to copy a dataset |
+| Project | `CreateProject`, `DescribeProjects`, `DeleteProject`, `ListTagsForResource`, `TagResource` and `UntagResource` of `rekognition` |
 
 Both also need `ListTagsForResource`, `TagResource` and `UntagResource` of `rekognition`.

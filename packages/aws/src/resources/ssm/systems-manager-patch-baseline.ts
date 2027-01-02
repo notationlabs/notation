@@ -12,6 +12,10 @@ import {
 } from "src/resources/utils/errors";
 import { optionalPackage } from "src/resources/utils/optional-package";
 import { tagList, type Tags } from "src/resources/utils/tags";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 import { systemsManagerClient } from "./client";
 import { knownError } from "./errors";
 import { readTags, writeTags } from "./tags";
@@ -281,14 +285,22 @@ export const SystemsManagerPatchBaseline =
     // Replace clears the fields that the request leaves out.
     update: async ({ BaselineId }, patch, params) => {
       if (Object.keys(patch).some((name) => name !== "Tags")) {
+        const live = await getBaseline(BaselineId);
+        const unset = unsetSettings(patch, params, live, [
+          "Description",
+          "AvailableSecurityUpdatesComplianceStatus",
+        ]);
         try {
           await systemsManagerClient().updatePatchBaseline({
             BaselineId,
-            ...baselineRequest(params),
+            ...baselineRequest({ ...params, ...unset }),
             Replace: true,
           });
         } catch (error) {
-          throw mapToStandardError(error, { known: knownError(error) });
+          throw explainUnsetSettings(
+            mapToStandardError(error, { known: knownError(error) }),
+            unset,
+          );
         }
       }
       if ("Tags" in patch) {

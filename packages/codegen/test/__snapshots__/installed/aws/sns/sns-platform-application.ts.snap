@@ -1,0 +1,460 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreatePlatformApplicationInput,
+  SetPlatformApplicationAttributesInput,
+  GetPlatformApplicationAttributesOutput,
+} from "@notation/blueprints-aws-sns";
+import { values } from "@notation/blueprints-aws-sns/platform-application";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { snsClient } from "src/resources/utils/aws-clients";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+
+export type SNSPlatformApplicationKey = {
+  PlatformApplicationArn: string;
+};
+
+export type SNSPlatformApplicationCreateParams = {
+  Name: string;
+  Platform: (typeof values)["Platform"][number];
+  PlatformPrincipal?: string;
+  PlatformCredential: string;
+  EventEndpointCreated?: string;
+  EventEndpointDeleted?: string;
+  EventEndpointUpdated?: string;
+  EventDeliveryFailure?: string;
+  EventDeliveryAttemptFailure?: string;
+  SuccessFeedbackRoleArn?: string;
+  FailureFeedbackRoleArn?: string;
+  SuccessFeedbackSampleRate?: string;
+  ApplePlatformTeamID?: string;
+  ApplePlatformBundleID?: string;
+};
+
+export type SNSPlatformApplicationUpdateParams = {
+  PlatformPrincipal?: string;
+  PlatformCredential: string;
+  EventEndpointCreated?: string;
+  EventEndpointDeleted?: string;
+  EventEndpointUpdated?: string;
+  EventDeliveryFailure?: string;
+  EventDeliveryAttemptFailure?: string;
+  SuccessFeedbackRoleArn?: string;
+  FailureFeedbackRoleArn?: string;
+  SuccessFeedbackSampleRate?: string;
+  ApplePlatformTeamID?: string;
+  ApplePlatformBundleID?: string;
+};
+
+export type SNSPlatformApplicationReadResult = {
+  AuthenticationMethod?: string;
+  AppleCertificateExpirationDate?: string;
+};
+
+export type SNSPlatformApplicationSchema = {
+  Key: SNSPlatformApplicationKey;
+  CreateParams: SNSPlatformApplicationCreateParams;
+  UpdateParams: SNSPlatformApplicationUpdateParams;
+  ReadResult: SNSPlatformApplicationReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SNSPlatformApplicationDependencies = {
+  role: IAMRoleInstance;
+};
+
+// TODO: The ARN is made of the Region, account, platform and name, so deleting
+//   and creating again gives the same ARN.
+// TODO: No test published to an enabled endpoint, so what EventDeliveryFailure
+//   events carry, and what feedback roles log, were not observed.
+// TODO: The same name on two platforms makes two applications.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns PlatformApplicationArn.
+// TODO: Enabled is not a param, since CreatePlatformApplication doesn't send
+//   it. It is set by SetPlatformApplicationAttributes.
+// TODO: depend on aws/sns/topic, which has no resource in the package yet.
+const snsPlatformApplication = resource<SNSPlatformApplicationSchema>({
+  type: "aws/sns/SNSPlatformApplication",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const snsPlatformApplicationItems = {
+  /** The application’s ARN, `arn:aws:sns:{region}:{account}:app/{platform}/{name}`. */
+  PlatformApplicationArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 256 ASCII letters, digits, underscores, hyphens and
+  //   periods.
+  // TODO: AWS refuses in CreatePlatformApplication with
+  //   InvalidParameterException invalid input: more than 256 characters.
+  // TODO: AWS refuses in CreatePlatformApplication with
+  //   InvalidParameterException invalid input: a character other than a-z, A-Z,
+  //   0-9, _, - and .
+  // TODO: GetPlatformApplicationAttributes doesn't return it.
+  /**
+   * The application’s name, part of its ARN.
+   *
+   * Constraint: 1 to 256 ASCII letters, digits, underscores, hyphens and periods.
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses in CreatePlatformApplication with
+  //   InvalidParameterException invalid input: MPNS or a platform that SNS does
+  //   not know.
+  // TODO: GetPlatformApplicationAttributes doesn't return it.
+  /** The push service that the application sends through. */
+  Platform: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.picklist(values.Platform),
+  },
+  // TODO: check: For a certificate, the PEM certificate; for a signing key, its
+  //   key ID; for ADM, Baidu and WNS, the identifier that the service issues. GCM
+  //   has none.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: for APNs with a certificate's private key, an expired
+  //   certificate or a principal that is not a certificate.
+  // TODO: required when Platform is ADM or APNS or APNS_SANDBOX or BAIDU or WNS
+  //   or MPNS, which the schema may not check.
+  // TODO: For APNs, an update must send PlatformPrincipal and
+  //   PlatformCredential together, even to change one of them.
+  /**
+   * The identity that the push service issued.
+   *
+   * Constraint: For a certificate, the PEM certificate; for a signing key, its key ID; for ADM, Baidu and WNS, the identifier that the service issues. GCM has none.
+   */
+  PlatformPrincipal: {
+    propertyType: "param",
+    presence: "optional",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: SNS does not check that the certificate and the private key belong
+  //   together.
+  // TODO: An APNs certificate expires after a year and has to be replaced with
+  //   an update; a signing key does not expire.
+  /** The secret that goes with the principal: a private key, a signing key or an API key. */
+  PlatformCredential: {
+    propertyType: "param",
+    presence: "required",
+    sensitive: true,
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: a value that is not an ARN.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: the ARN of a topic in another Region.
+  // TODO: when the aws/sns/topic doesn't exist, AWS accepts the call.
+  /**
+   * The ARN of the topic that receives an event when an endpoint is added.
+   *
+   * Default: the read leaves it out.
+   */
+  EventEndpointCreated: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: a value that is not an ARN.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: the ARN of a topic in another Region.
+  // TODO: when the aws/sns/topic doesn't exist, AWS accepts the call.
+  /**
+   * The ARN of the topic that receives an event when an endpoint is deleted.
+   *
+   * Default: the read leaves it out.
+   */
+  EventEndpointDeleted: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: a value that is not an ARN.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: the ARN of a topic in another Region.
+  // TODO: when the aws/sns/topic doesn't exist, AWS accepts the call.
+  /**
+   * The ARN of the topic that receives an event when an attribute of an endpoint changes.
+   *
+   * Default: the read leaves it out.
+   */
+  EventEndpointUpdated: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: a value that is not an ARN.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: the ARN of a topic in another Region.
+  // TODO: when the aws/sns/topic doesn't exist, AWS accepts the call.
+  /**
+   * The ARN of the topic that receives an event when a delivery to an endpoint fails permanently.
+   *
+   * Default: the read leaves it out.
+   */
+  EventDeliveryFailure: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: a value that is not an ARN.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: the ARN of a topic in another Region.
+  // TODO: when the aws/sns/topic doesn't exist, AWS accepts the call.
+  /**
+   * A topic ARN that the error table names. The API reference lists no such event, and what it publishes was not observed.
+   *
+   * Default: the read leaves it out.
+   */
+  EventDeliveryAttemptFailure: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: a value that is not a role ARN.
+  // TODO: when the aws/iam/role doesn't exist, AWS refuses the call with
+  //   AuthorizationErrorException permission.
+  // TODO: An empty string is stored: the attribute is then read as an empty
+  //   string, not left out.
+  /**
+   * The IAM role with which SNS writes CloudWatch logs of successful deliveries.
+   *
+   * Default: the read leaves it out.
+   */
+  SuccessFeedbackRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: a value that is not a role ARN.
+  // TODO: when the aws/iam/role doesn't exist, AWS refuses the call with
+  //   AuthorizationErrorException permission.
+  // TODO: An empty string is stored: the attribute is then read as an empty
+  //   string, not left out.
+  /**
+   * The IAM role with which SNS writes CloudWatch logs of failed deliveries.
+   *
+   * Default: the read leaves it out.
+   */
+  FailureFeedbackRoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: An integer from 0 to 100, as a string.
+  // TODO: AWS refuses in every call that sets it with InvalidParameterException
+  //   invalid input: a value that is not an integer from 0 to 100, such as `101`,
+  //   `-1`, `x` or an empty string.
+  /**
+   * The percentage of successful deliveries that are logged.
+   *
+   * Constraint: An integer from 0 to 100, as a string.
+   *
+   * Default: the read leaves it out.
+   */
+  SuccessFeedbackSampleRate: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: required when AuthenticationMethod is Token, which the schema may not
+  //   check.
+  // TODO: accepted only when AuthenticationMethod is Token.
+  // TODO: It cannot be changed on its own: an update that names it must also
+  //   send the principal, the credential and the other ID.
+  /** The Apple developer account’s team ID, for a signing key. */
+  ApplePlatformTeamID: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: required when AuthenticationMethod is Token, which the schema may not
+  //   check.
+  // TODO: accepted only when AuthenticationMethod is Token.
+  // TODO: It cannot be changed on its own: an update that names it must also
+  //   send the principal, the credential and the other ID.
+  /** The app’s bundle ID, for a signing key. */
+  ApplePlatformBundleID: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The kind of credential in use. */
+  AuthenticationMethod: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** When the APNs certificate expires. */
+  AppleCertificateExpirationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: SNSPlatformApplicationCreateParams,
+): CreatePlatformApplicationInput => ({
+  Name: params.Name,
+  Platform: params.Platform,
+  Attributes: {
+    PlatformPrincipal: params.PlatformPrincipal,
+    PlatformCredential: params.PlatformCredential,
+    EventEndpointCreated: params.EventEndpointCreated,
+    EventEndpointDeleted: params.EventEndpointDeleted,
+    EventEndpointUpdated: params.EventEndpointUpdated,
+    EventDeliveryFailure: params.EventDeliveryFailure,
+    EventDeliveryAttemptFailure: params.EventDeliveryAttemptFailure,
+    SuccessFeedbackRoleArn: params.SuccessFeedbackRoleArn,
+    FailureFeedbackRoleArn: params.FailureFeedbackRoleArn,
+    SuccessFeedbackSampleRate: params.SuccessFeedbackSampleRate,
+    ApplePlatformTeamID: params.ApplePlatformTeamID,
+    ApplePlatformBundleID: params.ApplePlatformBundleID,
+  },
+});
+
+const updateRequest = (
+  key: SNSPlatformApplicationKey,
+  params: SNSPlatformApplicationUpdateParams,
+): SetPlatformApplicationAttributesInput => ({
+  PlatformApplicationArn: key.PlatformApplicationArn,
+  Attributes: {
+    PlatformPrincipal: params.PlatformPrincipal,
+    PlatformCredential: params.PlatformCredential,
+    EventEndpointCreated: params.EventEndpointCreated ?? "",
+    EventEndpointDeleted: params.EventEndpointDeleted ?? "",
+    EventEndpointUpdated: params.EventEndpointUpdated ?? "",
+    EventDeliveryFailure: params.EventDeliveryFailure ?? "",
+    EventDeliveryAttemptFailure: params.EventDeliveryAttemptFailure ?? "",
+    SuccessFeedbackRoleArn: params.SuccessFeedbackRoleArn,
+    FailureFeedbackRoleArn: params.FailureFeedbackRoleArn,
+    SuccessFeedbackSampleRate: params.SuccessFeedbackSampleRate,
+    ApplePlatformTeamID: params.ApplePlatformTeamID,
+    ApplePlatformBundleID: params.ApplePlatformBundleID,
+  },
+});
+
+const keyRequest = (key: SNSPlatformApplicationKey) => ({
+  PlatformApplicationArn: key.PlatformApplicationArn,
+});
+
+const readParams = (output: GetPlatformApplicationAttributesOutput) => ({
+  EventEndpointCreated: output.Attributes?.EventEndpointCreated,
+  EventEndpointDeleted: output.Attributes?.EventEndpointDeleted,
+  EventEndpointUpdated: output.Attributes?.EventEndpointUpdated,
+  EventDeliveryFailure: output.Attributes?.EventDeliveryFailure,
+  EventDeliveryAttemptFailure: output.Attributes?.EventDeliveryAttemptFailure,
+  SuccessFeedbackRoleArn: output.Attributes?.SuccessFeedbackRoleArn,
+  FailureFeedbackRoleArn: output.Attributes?.FailureFeedbackRoleArn,
+  SuccessFeedbackSampleRate: output.Attributes?.SuccessFeedbackSampleRate,
+  ApplePlatformTeamID: output.Attributes?.ApplePlatformTeamID,
+  ApplePlatformBundleID: output.Attributes?.ApplePlatformBundleID,
+  AuthenticationMethod: output.Attributes?.AuthenticationMethod,
+  AppleCertificateExpirationDate:
+    output.Attributes?.AppleCertificateExpirationDate,
+});
+
+/**
+ * The credentials with which SNS sends push notifications through one push
+ * service.
+ *
+ * Follows the blueprint `aws/sns/platform-application` at version 1.1.0.
+ */
+export const SNSPlatformApplication = snsPlatformApplication
+  .defineSchema(snsPlatformApplicationItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "refused", with
+    //   InvalidParameterException already exists.
+    // TODO: Which platforms accept a credential depends on the push service:
+    //   SNS refused made-up credentials for ADM, Baidu, GCM, WNS and APNs, and
+    //   accepted a self-signed certificate and a generated signing key for APNs.
+    // TODO: the request of CreatePlatformApplication leaves out
+    //   Attributes.Enabled, which no field maps. Accepted and ignored.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const sns = snsClient();
+      try {
+        const output = await sns.createPlatformApplication(
+          createRequest(params),
+        );
+        return { PlatformApplicationArn: output.PlatformApplicationArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the read can show the old state for 24 seconds after the read.
+    // TODO: Reads trail writes by about 20 seconds, even a first read made just
+    //   after an update. Wait that long before trusting a read, and do not read
+    //   an unchanged answer as a failed update.
+    read: async (key) => {
+      let output: GetPlatformApplicationAttributesOutput | undefined;
+      const sns = snsClient();
+      try {
+        output = await sns.getPlatformApplicationAttributes(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sns.getPlatformApplicationAttributes);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("SNSPlatformApplication was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of SetPlatformApplicationAttributes leaves out
+    //   Attributes.Enabled, since the create doesn't send Enabled.
+    update: async (key, _patch, params) => {
+      const sns = snsClient();
+      try {
+        await sns.setPlatformApplicationAttributes(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting an application deletes its endpoints.
+    delete: async (key) => {
+      const sns = snsClient();
+      try {
+        await sns.deletePlatformApplication(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<SNSPlatformApplicationDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    SuccessFeedbackRoleArn: deps.role.output.Arn,
+    FailureFeedbackRoleArn: deps.role.output.Arn,
+  }));
+
+export type SNSPlatformApplicationInstance = InstanceType<
+  typeof SNSPlatformApplication
+>;

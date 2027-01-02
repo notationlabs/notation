@@ -1,16 +1,23 @@
 # AWS AppSync
 
-AWS AppSync hosts two kinds of API: GraphQL APIs, and Event APIs that send messages to subscribers over WebSockets. These resources manage what an API does with a request, and the domain name that it's reached at.
+AWS AppSync hosts two kinds of API: GraphQL APIs, and Event APIs that send messages to subscribers over WebSockets. These resources manage the APIs, what they do with a request, and the domain names that they're reached at.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
+| [`AppSyncGraphqlApi`](#graphql-api) | A GraphQL API, without its schema | **Untested** |
+| [`AppSyncGraphqlSchema`](#graphql-schema) | The schema of a GraphQL API | **Untested** |
+| [`AppSyncSourceApiAssociation`](#source-api-association) | A source API of a merged API | **Untested** |
+| [`AppSyncApi`](#event-api) | An Event API | **Untested** |
+| [`AppSyncAccessKey`](#access-key) | A key that clients send to an API | **Untested** |
 | [`AppSyncDataSource`](#data-source) | A backend that an API reads from or writes to | **Untested** |
 | [`AppSyncResolver`](#resolver) | The code that answers a field of a GraphQL schema | **Untested** |
+| [`AppSyncFunction`](#function) | A step that several resolvers can share | **Untested** |
 | [`AppSyncApiCache`](#api-cache) | A cache for the responses of a GraphQL API | **Untested** |
 | [`AppSyncChannelNamespace`](#channel-namespace) | Who can use a group of channels of an Event API | **Untested** |
 | [`AppSyncDomainName`](#domain-name) | A domain name of your own for an API | **Untested** |
+| [`AppSyncDomainNameApiAssociation`](#connect-a-domain-name) | The API that answers at a domain name | **Untested** |
 
 AppSync is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -18,15 +25,179 @@ AppSync is an [optional service](./overview.md#optional-services), so install it
 @pm.add("@notation/blueprints-aws-appsync")
 ```
 
-Notation doesn't manage the APIs themselves, their schemas or pipeline functions. Create them outside Notation and use their IDs in your code.
-
 ## What the resources have in common
 
 Import the classes from the path of the service, `@notation/aws/resources/appsync`.
 
-- **Names and `ApiId` are fixed.** Deploy refuses a change of them, and fails if the resource already exists.
+- **`ApiId` is fixed**, and so are the names of data sources, resolvers, channel namespaces and domains. Deploy refuses a change of them, and fails if the resource already exists.
+- **Names of APIs and functions aren't unique.** If a create is interrupted, look in AppSync for an API or function that it left behind before you deploy again.
 - **Some settings are required**, such as `Description` and `MetricsConfig`. AWS doesn't document whether an update that leaves out a setting also clears it.
 - **Check AWS after you remove an optional setting.** Deploy leaves it out of the update. If each later deploy plans the same change, AWS has kept the old value.
+
+## GraphQL API
+
+A GraphQL API answers queries from one endpoint. This one lets in the users of a Cognito user pool:
+
+```ts [infra/graphql.ts]
+import { AppSyncGraphqlApi } from "@notation/aws/resources/appsync";
+
+export const api = new AppSyncGraphqlApi("graphql", {
+  config: {
+    GraphqlApiName: "shop",
+    AuthenticationType: "AMAZON_COGNITO_USER_POOLS",
+    UserPoolConfig: {
+      userPoolId: "eu-west-1_AbCdEfGhI",
+      awsRegion: "eu-west-1",
+      defaultAction: "ALLOW",
+    },
+    IntrospectionConfig: "DISABLED",
+    QueryDepthLimit: 10,
+  },
+});
+```
+
+The output `Uris` has the address of the API under `GRAPHQL`. The other outputs are `Arn` and `Dns`. Pass `api.outputRef("ApiId")` to the data sources, resolvers and functions of the API.
+
+A resolver belongs to a field of the schema. Declare the [schema](#graphql-schema) too, and deploy it before the resolvers.
+
+| Parameter | Description |
+| :--- | :--- |
+| `GraphqlApiName` | Required |
+| `AuthenticationType` | Required. `"API_KEY"`, `"AWS_IAM"`, `"AMAZON_COGNITO_USER_POOLS"`, `"OPENID_CONNECT"` or `"AWS_LAMBDA"`. The last three take their settings in `UserPoolConfig`, `OpenIDConnectConfig` and `LambdaAuthorizerConfig` |
+| `AdditionalAuthenticationProviders` | More ways to sign in |
+| `ApiType` | `"GRAPHQL"` or `"MERGED"`, which joins other APIs. Can't change |
+| `MergedApiExecutionRoleArn` | The role that a merged API uses |
+| `Visibility` | `"GLOBAL"` or `"PRIVATE"`, for use from a VPC only. Can't change |
+| `LogConfig`, `EnhancedMetricsConfig`, `XrayEnabled` | Logs, metrics and traces |
+| `IntrospectionConfig` | Whether clients can read the schema. Defaults to `"ENABLED"` |
+| `QueryDepthLimit`, `ResolverCountLimit` | Limits for a query. Default to `0`, which is the limit of AWS |
+| `OwnerContact` | Who to ask about the API |
+| `Tags` | An object with a value for each key |
+
+**Notation doesn't manage the environment variables of an API**, because they can hold secrets that the state would store as plain text.
+
+**Destroying the API deletes everything in it**, such as its schema, data sources and resolvers.
+
+## GraphQL schema
+
+The schema says what clients can ask a GraphQL API:
+
+```ts [infra/graphql.ts]
+import { AppSyncGraphqlSchema } from "@notation/aws/resources/appsync";
+
+export const schema = new AppSyncGraphqlSchema("graphql:schema", {
+  config: {
+    ApiId: api.outputRef("ApiId"),
+    Definition: `
+      type Order { id: ID! total: Float }
+      type Query { order(id: ID!): Order }
+    `,
+  },
+});
+```
+
+**Pass `schema.outputRef("ApiId")` to the resolvers**, in place of the ID from the API. Deploy then waits for the schema before it creates them.
+
+`ApiId` is fixed. `Definition` is the whole schema, up to 1 MB. Each change replaces the schema of the API. Deploy waits until AppSync has checked the new schema, and fails with its message if it has an error.
+
+- **A change can break clients and resolvers**, for example if you remove a field. Deploy doesn't compare the schemas.
+- **Deploy doesn't notice if someone changes the schema outside Notation**, because AppSync returns it in another form. The next change in your code overwrites it.
+- **Create refuses an API that already has a schema.** To replace that schema, set `OverwriteExisting` to `true`.
+- **Destroy leaves the schema in the API**, because AppSync can't delete one. It goes with the API.
+
+AWS doesn't document whether the API keeps its old schema after it refuses a new one. Try a large change on another stage first.
+
+A merged API takes its schema from its [source APIs](#source-api-association), so don't declare one for it.
+
+## Source API association
+
+A merged API joins the schemas of several source APIs. This adds the API above to `merged`, an `AppSyncGraphqlApi` with the `ApiType` `"MERGED"`:
+
+```ts [infra/merged.ts]
+import { AppSyncSourceApiAssociation } from "@notation/aws/resources/appsync";
+
+export const shop = new AppSyncSourceApiAssociation("merged:shop", {
+  config: {
+    MergedApiIdentifier: merged.outputRef("ApiId"),
+    SourceApiIdentifier: schema.outputRef("ApiId"),
+    Description: "Orders and products",
+    SourceApiAssociationConfig: { mergeType: "AUTO_MERGE" },
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `MergedApiIdentifier` | Required, fixed. The ID of the merged API, which must be in the account that you deploy to |
+| `SourceApiIdentifier` | Required, fixed. The ID of the source API, or its ARN if another account has it |
+| `Description` | Deploy can change it, but refuses to remove it |
+| `SourceApiAssociationConfig` | With the `mergeType` `"AUTO_MERGE"`, AppSync also merges each later change of the source API. Defaults to `"MANUAL_MERGE"`, where someone has to start each later merge |
+
+The outputs are `AssociationId` and `AssociationArn`.
+
+A source API can only belong to one merged API. The merged API must allow the main `AuthenticationType` of each source API.
+
+Create waits for the first merge, and fails with the message of AppSync if the schemas conflict. After you fix the conflict, deploy again to repeat the merge. Deploy doesn't watch later merges, so check them in AppSync.
+
+Create refuses a source API that the merged API already has. If a create is interrupted, look in AppSync for an association that it left behind before you deploy again.
+
+**After a delete, the merged API no longer answers for the types and fields of the source API.** The source API itself stays.
+
+## Event API
+
+An Event API sends messages to subscribers over WebSockets. `EventConfig` sets who can connect, publish and subscribe:
+
+```ts [infra/events.ts]
+import { AppSyncApi } from "@notation/aws/resources/appsync";
+
+export const events = new AppSyncApi("events", {
+  config: {
+    ApiName: "shop-events",
+    EventConfig: {
+      authProviders: [{ authType: "AWS_IAM" }],
+      connectionAuthModes: [{ authType: "AWS_IAM" }],
+      defaultPublishAuthModes: [{ authType: "AWS_IAM" }],
+      defaultSubscribeAuthModes: [{ authType: "AWS_IAM" }],
+    },
+  },
+});
+```
+
+`ApiName` and `EventConfig` are required. `OwnerContact` and `Tags` are optional. All of them can change. The output `Dns` has the addresses of the API, and `ApiArn` is its ARN. Declare its channels with a [channel namespace](#channel-namespace).
+
+**Destroying the API deletes its channel namespaces and API keys.**
+
+## Access key
+
+A client sends this key to an API that allows the authentication type `"API_KEY"`:
+
+```ts [infra/graphql.ts]
+import { AppSyncAccessKey } from "@notation/aws/resources/appsync";
+
+export const webKey = new AppSyncAccessKey("graphql:web-key", {
+  config: {
+    ApiId: api.outputRef("ApiId"),
+    Expires: Date.UTC(2027, 11, 1) / 1000, // <- 1 December 2027
+    Description: "The web shop",
+  },
+});
+```
+
+The class isn't called `AppSyncApiKey`, because that name is already a type for the ID of an `AppSyncApi`.
+
+**The key is a secret, and the state doesn't have it.** AppSync uses the key as its own ID, so the state has only the SHA-256 hash, as the output `KeyHash`. Give the key to a resource that takes a credential with `webKey.credentials.KeyValue`, or read it in the AppSync console.
+
+| Parameter | Description |
+| :--- | :--- |
+| `ApiId` | Required, fixed. A GraphQL API or an Event API |
+| `Expires` | Required. When the key expires, in seconds since 1970 and at a full hour. At most 365 days after the deploy that sets it |
+| `Description` | Deploy can change it, but refuses to remove it. Don't put the key in it |
+
+**Set a later `Expires` and deploy before the key expires.** An expired key works again if you deploy a later `Expires` within 60 days. After that, AppSync deletes it, and deploy makes another key.
+
+To change the key itself, declare a second one with a new ID. Move your clients to it, then remove the first. **Destroying a key locks out every client that still uses it**, so deploy and destroy ask you to approve that.
+
+If a create is interrupted, AppSync can have made a key that Notation doesn't know. Delete each key in AppSync that nobody uses.
 
 ## Data source
 
@@ -37,7 +208,7 @@ import { AppSyncDataSource } from "@notation/aws/resources/appsync";
 
 export const orders = new AppSyncDataSource("graphql:orders", {
   config: {
-    ApiId: "abcdefghijklmnopqrstuvwxyz",
+    ApiId: api.outputRef("ApiId"),
     DataSourceName: "orders",
     Description: "The orders table",
     Type: "AMAZON_DYNAMODB",
@@ -70,7 +241,7 @@ import { AppSyncResolver } from "@notation/aws/resources/appsync";
 
 export const getOrder = new AppSyncResolver("graphql:get-order", {
   config: {
-    ApiId: "abcdefghijklmnopqrstuvwxyz",
+    ApiId: schema.outputRef("ApiId"), // <- waits for the schema
     TypeName: "Query",
     FieldName: "order",
     DataSourceName: orders.outputRef("DataSourceName"),
@@ -94,6 +265,33 @@ export const getOrder = new AppSyncResolver("graphql:get-order", {
 
 The field has no resolver after a delete.
 
+## Function
+
+A function is a step that a pipeline resolver runs. Several resolvers can share it:
+
+```ts [infra/graphql.ts]
+import { AppSyncFunction } from "@notation/aws/resources/appsync";
+
+export const loadOrder = new AppSyncFunction("graphql:load-order", {
+  config: {
+    ApiId: api.outputRef("ApiId"),
+    FunctionName: "loadOrder",
+    DataSourceName: orders.outputRef("DataSourceName"),
+    Runtime: { name: "APPSYNC_JS", runtimeVersion: "1.0.0" },
+    Code: `
+      import { util } from "@aws-appsync/utils";
+      export const request = (ctx) => ({
+        operation: "GetItem",
+        key: util.dynamodb.toMapValues({ id: ctx.args.id }),
+      });
+      export const response = (ctx) => ctx.result;
+    `,
+  },
+});
+```
+
+Give the output `FunctionId` to a resolver in `PipelineConfig.functions`. Everything except `ApiId` can change. Like a resolver, a function takes either `Code` with `Runtime`, or the two mapping templates.
+
 ## API cache
 
 A GraphQL API can have one cache, which runs on an instance that AWS bills for each hour:
@@ -103,7 +301,7 @@ import { AppSyncApiCache } from "@notation/aws/resources/appsync";
 
 export const cache = new AppSyncApiCache("graphql:cache", {
   config: {
-    ApiId: "abcdefghijklmnopqrstuvwxyz",
+    ApiId: api.outputRef("ApiId"),
     Type: "SMALL",
     ApiCachingBehavior: "PER_RESOLVER_CACHING",
     Ttl: 300,
@@ -125,7 +323,7 @@ import { AppSyncChannelNamespace } from "@notation/aws/resources/appsync";
 
 export const deliveries = new AppSyncChannelNamespace("events:deliveries", {
   config: {
-    ApiId: "zyxwvutsrqponmlkjihgfedcba",
+    ApiId: events.outputRef("ApiId"),
     ChannelNamespaceName: "deliveries",
     PublishAuthModes: [{ authType: "AWS_IAM" }],
     SubscribeAuthModes: [{ authType: "AMAZON_COGNITO_USER_POOLS" }],
@@ -157,9 +355,33 @@ export const domain = new AppSyncDomainName("graphql:domain", {
 
 The certificate must be in `us-east-1` and cover the name. Point a DNS record of your domain at the output `AppsyncDomainName`. For an alias record in Route 53, also use the output `HostedZoneId`.
 
-**Notation doesn't connect the domain name to an API.** Do that in the AppSync console or with the AWS CLI.
+Then [connect it to an API](#connect-a-domain-name).
 
 `CertificateArn` can't change, and deploy doesn't notice if it differs from your code. After a delete, AWS no longer has the domain that your DNS record points to.
+
+## Connect a domain name
+
+A domain name answers for one API:
+
+```ts [infra/graphql.ts]
+import { AppSyncDomainNameApiAssociation } from "@notation/aws/resources/appsync";
+
+export const connection = new AppSyncDomainNameApiAssociation(
+  "graphql:domain:api",
+  {
+    config: {
+      DomainName: domain.outputRef("DomainName"),
+      ApiId: api.outputRef("ApiId"),
+    },
+  },
+);
+```
+
+`DomainName` is fixed, and must be in lowercase. Deploy can connect the name to another `ApiId` in place. AWS doesn't document whether requests fail during the change. A private API can't have a domain name.
+
+Deploy waits until AppSync has connected the API, and fails with its message if it can't. The next deploy tries again. Deploy refuses a domain name that already has an API.
+
+**The API no longer answers at the domain name after a delete.** The name and the API stay.
 
 ## Permissions
 
@@ -167,9 +389,16 @@ Deploy needs these permissions of `appsync`:
 
 | Resource | Permissions |
 | :--- | :--- |
+| GraphQL API | `CreateGraphqlApi`, `GetGraphqlApi`, `UpdateGraphqlApi` and `DeleteGraphqlApi`, with `iam:PassRole` for the roles |
+| GraphQL schema | `StartSchemaCreation` and `GetSchemaCreationStatus` |
+| Source API association | `AssociateSourceGraphqlApi`, `GetSourceApiAssociation`, `ListSourceApiAssociations`, `UpdateSourceApiAssociation`, `StartSchemaMerge` and `DisassociateSourceGraphqlApi`. Some requests also need `AssociateMergedGraphqlApi` |
+| Event API | `CreateApi`, `GetApi`, `UpdateApi` and `DeleteApi`, with `iam:PassRole` for the log role |
+| Function | `CreateFunction`, `GetFunction`, `UpdateFunction` and `DeleteFunction` |
+| Access key | `CreateApiKey`, `ListApiKeys`, `UpdateApiKey` and `DeleteApiKey` |
 | Data source | `CreateDataSource`, `GetDataSource`, `UpdateDataSource` and `DeleteDataSource`, with `iam:PassRole` for `ServiceRoleArn` |
 | Resolver | `CreateResolver`, `GetResolver`, `UpdateResolver` and `DeleteResolver` |
 | API cache | `CreateApiCache`, `GetApiCache`, `UpdateApiCache` and `DeleteApiCache` |
 | Channel namespace | `CreateChannelNamespace`, `GetChannelNamespace`, `UpdateChannelNamespace` and `DeleteChannelNamespace` |
 | Domain name | `CreateDomainName`, `GetDomainName`, `UpdateDomainName` and `DeleteDomainName`. AWS also needs permission to update CloudFront distributions and describe the certificate |
-| Channel namespace and domain name with `Tags` | `TagResource` and `UntagResource` |
+| Connection of a domain name | `AssociateApi`, `GetApiAssociation` and `DisassociateApi` |
+| APIs, channel namespace and domain name with `Tags` | `TagResource` and `UntagResource` |

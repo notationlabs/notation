@@ -1,0 +1,233 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import type {
+  CreateSchedulingPolicyInput,
+  UpdateSchedulingPolicyInput,
+  DescribeSchedulingPoliciesOutput,
+} from "@notation/blueprints-aws-batch";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { batchClient } from "src/resources/batch/client";
+
+const values = (
+  await optionalPackage(
+    "batch",
+    () => import("@notation/blueprints-aws-batch/scheduling-policy"),
+  )
+).values;
+
+export type BatchSchedulingPolicyKey = {
+  Arn: string;
+};
+
+export type BatchSchedulingPolicyCreateParams = {
+  SchedulingPolicyName: string;
+  QuotaSharePolicy?: v.InferOutput<
+    (typeof batchSchedulingPolicyItems)["QuotaSharePolicy"]["value"]
+  >;
+  FairsharePolicy?: v.InferOutput<
+    (typeof batchSchedulingPolicyItems)["FairsharePolicy"]["value"]
+  >;
+  Tags?: Record<string, string>;
+};
+
+export type BatchSchedulingPolicyUpdateParams = {
+  QuotaSharePolicy?: v.InferOutput<
+    (typeof batchSchedulingPolicyItems)["QuotaSharePolicy"]["value"]
+  >;
+  FairsharePolicy?: v.InferOutput<
+    (typeof batchSchedulingPolicyItems)["FairsharePolicy"]["value"]
+  >;
+};
+
+export type BatchSchedulingPolicyReadResult = {};
+
+export type BatchSchedulingPolicySchema = {
+  Key: BatchSchedulingPolicyKey;
+  CreateParams: BatchSchedulingPolicyCreateParams;
+  UpdateParams: BatchSchedulingPolicyUpdateParams;
+  ReadResult: BatchSchedulingPolicyReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns Arn.
+const batchSchedulingPolicy = resource<BatchSchedulingPolicySchema>({
+  type: "aws/batch/BatchSchedulingPolicy",
+  provider: "@notation/aws/resources/batch",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const batchSchedulingPolicyItems = {
+  /** The Amazon Resource Name (ARN) of the scheduling policy. */
+  Arn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name of the fair-share scheduling policy. */
+  SchedulingPolicyName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The quota share scheduling policy details. */
+  QuotaSharePolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The strategy that determines how idle resources are assigned to quota shares that are borrowing capacity. */
+      idleResourceAssignmentStrategy: v.picklist(
+        values["quotaSharePolicy.idleResourceAssignmentStrategy"],
+      ),
+    }),
+  },
+  // TODO: Share identifiers and wildcard prefixes cannot overlap. Unlisted
+  //   shares have weight 1.0. Lower weights give priority to the share.
+  // TODO: fairsharePolicy.shareDecaySeconds: AWS Batch uses a minimum window of
+  //   600 seconds, including when the request specifies zero. The maximum is
+  //   604800 seconds.
+  /** The fair-share scheduling policy details. */
+  FairsharePolicy: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The amount of time (in seconds) to use to calculate a fair-share percentage for each share identifier in use. */
+      shareDecaySeconds: v.optional(v.pipe(v.number(), v.integer())),
+      /** A value used to reserve some of the available maximum vCPU for share identifiers that aren't already used. */
+      computeReservation: v.optional(v.pipe(v.number(), v.integer())),
+      /** An array of SharedIdentifier objects that contain the weights for the share identifiers for the fair-share policy. */
+      shareDistribution: v.optional(
+        v.array(
+          v.object({
+            /** A share identifier or share identifier prefix. */
+            shareIdentifier: v.string(),
+            /** The weight factor for the share identifier. */
+            weightFactor: v.optional(v.number()),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/batch/tags,
+  //   UntagResource of aws/batch/tags, which the update doesn't make.
+  // TODO: check: 1 to 50 entries.
+  /**
+   * The tags that you apply to the scheduling policy to help you categorize and organize your resources.
+   *
+   * Constraint: 1 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.record(v.string(), v.string()),
+  },
+} as const;
+
+const createRequest = (
+  params: BatchSchedulingPolicyCreateParams,
+): CreateSchedulingPolicyInput => ({
+  name: params.SchedulingPolicyName,
+  quotaSharePolicy: params.QuotaSharePolicy,
+  fairsharePolicy: params.FairsharePolicy,
+  tags: params.Tags,
+});
+
+const updateRequest = (
+  key: BatchSchedulingPolicyKey,
+  params: BatchSchedulingPolicyUpdateParams,
+): UpdateSchedulingPolicyInput => ({
+  arn: key.Arn,
+  quotaSharePolicy: params.QuotaSharePolicy,
+  fairsharePolicy: params.FairsharePolicy,
+});
+
+const readRequest = (key: BatchSchedulingPolicyKey) => ({});
+
+const deleteRequest = (key: BatchSchedulingPolicyKey) => ({ arn: key.Arn });
+
+const readParams = (
+  output: NonNullable<
+    DescribeSchedulingPoliciesOutput["schedulingPolicies"]
+  >[number],
+) => ({
+  SchedulingPolicyName: output.name,
+  QuotaSharePolicy: output.quotaSharePolicy,
+  FairsharePolicy: output.fairsharePolicy,
+  Tags: output.tags,
+});
+
+/**
+ * The fair-share or quota-share scheduling configuration for a job queue.
+ *
+ * Follows the blueprint `aws/batch/scheduling-policy` at version 1.0.0.
+ */
+export const BatchSchedulingPolicy = batchSchedulingPolicy
+  .defineSchema(batchSchedulingPolicyItems)
+  .defineOperations({
+    // TODO: Choose either fairsharePolicy or quotaSharePolicy when supplying
+    //   policy details.
+    create: async (params) => {
+      const batch = batchClient();
+      try {
+        const output = await batch.createSchedulingPolicy(
+          createRequest(params),
+        );
+        return { Arn: output.arn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeSchedulingPolicies leaves out arns, which no
+    //   field maps, though DescribeSchedulingPolicies requires it. Supply the
+    //   ARNs of the scheduling policies to describe.
+    // TODO: DescribeSchedulingPolicies sends no field of the key, so the
+    //   request doesn't name the resource.
+    read: async (key) => {
+      let output: DescribeSchedulingPoliciesOutput | undefined;
+      const batch = batchClient();
+      try {
+        output = await batch.describeSchedulingPolicies(readRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+      const entry = output?.schedulingPolicies?.find(
+        (entry) => entry.arn === key.Arn,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("BatchSchedulingPolicy was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    update: async (key, _patch, params) => {
+      const batch = batchClient();
+      try {
+        await batch.updateSchedulingPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const batch = batchClient();
+      try {
+        await batch.deleteSchedulingPolicy(deleteRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  });
+
+export type BatchSchedulingPolicyInstance = InstanceType<
+  typeof BatchSchedulingPolicy
+>;

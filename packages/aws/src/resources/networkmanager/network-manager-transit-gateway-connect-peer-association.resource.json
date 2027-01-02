@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/networkmanager/transit-gateway-connect-peer-association",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "deletedStates": {
+    "State": ["DELETED"]
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The request names one global network and one Connect peer, which are the key. The peer has at most one association with a device and link, so an existing one has the same key. Its transit gateway can be registered in only one global network.",
+    "readEvidence": "TransitGatewayConnectPeerArn has only one form, and the read asks for it in the same global network and compares it with the association that AWS returns."
+  },
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "DeviceId": {
+      "external": true
+    },
+    "LinkId": {
+      "external": true
+    }
+  }
+}

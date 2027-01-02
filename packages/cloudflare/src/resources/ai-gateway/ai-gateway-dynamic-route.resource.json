@@ -1,0 +1,21 @@
+{
+  "blueprint": "cloudflare/ai-gateway/dynamic-route",
+  "level": "standard",
+  "blood": true,
+  "deletes": "saved versions of the route",
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A dynamic route can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "gateway_id": {
+      "external": true
+    },
+    "name": {
+      "name": "RouteName"
+    }
+  },
+  "updateCalls": [
+    "PATCH /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/routes/{id}"
+  ],
+  "rejectReplacement": "Cloudflare can't change the elements of a route in place through this resource. A replacement would delete the route and its saved versions, and requests to the route would fail in between."
+}

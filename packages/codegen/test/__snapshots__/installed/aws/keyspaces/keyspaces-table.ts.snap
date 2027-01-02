@@ -1,0 +1,871 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateTableInput,
+  UpdateTableInput,
+  GetTableOutput,
+} from "@notation/blueprints-aws-keyspaces";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { keyspacesClient } from "src/resources/keyspaces/client";
+import type { KeyspacesKeyspaceInstance } from "src/resources/keyspaces/keyspaces-keyspace";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "keyspaces",
+    () => import("@notation/blueprints-aws-keyspaces/table"),
+  )
+).values;
+
+export type KeyspacesTableKey = {
+  KeyspaceName: string;
+  TableName: string;
+};
+
+export type KeyspacesTableCreateParams = {
+  KeyspaceName: string;
+  TableName: string;
+  SchemaDefinition: v.InferOutput<
+    (typeof keyspacesTableItems)["SchemaDefinition"]["value"]
+  >;
+  Comment?: v.InferOutput<(typeof keyspacesTableItems)["Comment"]["value"]>;
+  CapacitySpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["CapacitySpecification"]["value"]
+  >;
+  EncryptionSpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["EncryptionSpecification"]["value"]
+  >;
+  PointInTimeRecovery?: v.InferOutput<
+    (typeof keyspacesTableItems)["PointInTimeRecovery"]["value"]
+  >;
+  Ttl?: v.InferOutput<(typeof keyspacesTableItems)["Ttl"]["value"]>;
+  DefaultTimeToLive?: number;
+  Tags?: v.InferOutput<(typeof keyspacesTableItems)["Tags"]["value"]>;
+  ClientSideTimestamps?: v.InferOutput<
+    (typeof keyspacesTableItems)["ClientSideTimestamps"]["value"]
+  >;
+  AutoScalingSpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["AutoScalingSpecification"]["value"]
+  >;
+  ReplicaSpecifications?: v.InferOutput<
+    (typeof keyspacesTableItems)["ReplicaSpecifications"]["value"]
+  >;
+  CdcSpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["CdcSpecification"]["value"]
+  >;
+  WarmThroughputSpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["WarmThroughputSpecification"]["value"]
+  >;
+};
+
+export type KeyspacesTableUpdateParams = {
+  SchemaDefinition: v.InferOutput<
+    (typeof keyspacesTableItems)["SchemaDefinition"]["value"]
+  >;
+  CapacitySpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["CapacitySpecification"]["value"]
+  >;
+  EncryptionSpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["EncryptionSpecification"]["value"]
+  >;
+  PointInTimeRecovery?: v.InferOutput<
+    (typeof keyspacesTableItems)["PointInTimeRecovery"]["value"]
+  >;
+  Ttl?: v.InferOutput<(typeof keyspacesTableItems)["Ttl"]["value"]>;
+  DefaultTimeToLive?: number;
+  ClientSideTimestamps?: v.InferOutput<
+    (typeof keyspacesTableItems)["ClientSideTimestamps"]["value"]
+  >;
+  AutoScalingSpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["AutoScalingSpecification"]["value"]
+  >;
+  ReplicaSpecifications?: v.InferOutput<
+    (typeof keyspacesTableItems)["ReplicaSpecifications"]["value"]
+  >;
+  CdcSpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["CdcSpecification"]["value"]
+  >;
+  WarmThroughputSpecification?: v.InferOutput<
+    (typeof keyspacesTableItems)["WarmThroughputSpecification"]["value"]
+  >;
+};
+
+export type KeyspacesTableReadResult = {
+  ResourceArn?: string;
+  CreationTimestamp?: Date;
+  Status?: (typeof values)["status"][number];
+  LatestStreamArn?: string;
+};
+
+export type KeyspacesTableSchema = {
+  Key: KeyspacesTableKey;
+  CreateParams: KeyspacesTableCreateParams;
+  UpdateParams: KeyspacesTableUpdateParams;
+  ReadResult: KeyspacesTableReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type KeyspacesTableDependencies = {
+  keyspace: KeyspacesKeyspaceInstance;
+  kMSKey: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const keyspacesTable = resource<KeyspacesTableSchema>({
+  type: "aws/keyspaces/KeyspacesTable",
+  provider: "@notation/aws/resources/keyspaces",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const keyspacesTableItems = {
+  // TODO: check: 1 to 48 characters, matching ^[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$.
+  // TODO: when the aws/keyspaces/keyspace doesn't exist, AWS refuses the call
+  //   with ResourceNotFoundException not found.
+  /**
+   * The name of the keyspace that the table is going to be created in.
+   *
+   * Constraint: 1 to 48 characters, matching ^[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$
+   */
+  KeyspaceName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 48 characters, matching ^[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$.
+  /**
+   * The name of the table.
+   *
+   * Constraint: 1 to 48 characters, matching ^[a-zA-Z0-9][a-zA-Z0-9_]{0,47}$
+   */
+  TableName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: schemaDefinition.allColumns: check: at least 1 entries.
+  // TODO: schemaDefinition.allColumns: a change keeps the entries that it
+  //   leaves out.
+  // TODO: schemaDefinition.allColumns[].type: A column can reference an
+  //   existing user-defined type in the same keyspace.
+  // TODO: schemaDefinition.partitionKeys: check: at least 1 entries.
+  /** The schemaDefinition consists of the following parameters. */
+  SchemaDefinition: {
+    propertyType: "param",
+    presence: "required",
+    value: v.object({
+      /**
+       * The regular columns of the table.
+       *
+       * Constraint: at least 1 entries
+       */
+      allColumns: v.array(
+        v.object({
+          /** The name of the column. */
+          name: v.string(),
+          /** The data type of the column. */
+          type: v.string(),
+        }),
+      ),
+      /**
+       * The columns that are part of the partition key of the table .
+       *
+       * Constraint: at least 1 entries
+       */
+      partitionKeys: v.array(
+        v.object({
+          /** The name(s) of the partition key column(s). */
+          name: v.string(),
+        }),
+      ),
+      /** The columns that are part of the clustering key of the table. */
+      clusteringKeys: v.optional(
+        v.array(
+          v.object({
+            /** The name(s) of the clustering column(s). */
+            name: v.string(),
+            /** Sets the ascendant (ASC) or descendant (DESC) order modifier. */
+            orderBy: v.picklist(
+              values["schemaDefinition.clusteringKeys[].orderBy"],
+            ),
+          }),
+        ),
+      ),
+      /** The columns that have been defined as STATIC. */
+      staticColumns: v.optional(
+        v.array(
+          v.object({
+            /** The name of the static column. */
+            name: v.string(),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** This parameter allows to enter a description of the table. */
+  Comment: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.object({
+      /** An optional description of the table. */
+      message: v.string(),
+    }),
+  },
+  // TODO: Provisioned capacity decreases allow four changes per UTC day, plus
+  //   another decrease when there has been no decrease in the last hour, for up
+  //   to 27 per day. Changes take effect when the alteration completes.
+  // TODO: capacitySpecification.readCapacityUnits: check: at least 1.
+  // TODO: capacitySpecification.readCapacityUnits: required when
+  //   capacitySpecification.throughputMode is PROVISIONED, which the schema may
+  //   not check.
+  // TODO: capacitySpecification.writeCapacityUnits: check: at least 1.
+  // TODO: capacitySpecification.writeCapacityUnits: required when
+  //   capacitySpecification.throughputMode is PROVISIONED, which the schema may
+  //   not check.
+  // TODO: capacitySpecification.lastUpdateToPayPerRequestTimestamp: an output
+  //   inside an input value, left out.
+  /** Specifies the read/write throughput capacity mode for the table. */
+  CapacitySpecification: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.variant("throughputMode", [
+      v.object({
+        /**
+         * The read/write throughput capacity mode for a table.
+         *
+         * Default: `PAY_PER_REQUEST`.
+         */
+        throughputMode: v.literal("PAY_PER_REQUEST"),
+        /**
+         * The throughput capacity specified for read operations defined in read capacity units (RCUs).
+         *
+         * Constraint: at least 1
+         */
+        readCapacityUnits: v.optional(v.pipe(v.number(), v.integer())),
+        /**
+         * The throughput capacity specified for write operations defined in write capacity units (WCUs).
+         *
+         * Constraint: at least 1
+         */
+        writeCapacityUnits: v.optional(v.pipe(v.number(), v.integer())),
+      }),
+      v.object({
+        /**
+         * The read/write throughput capacity mode for a table.
+         *
+         * Default: `PAY_PER_REQUEST`.
+         */
+        throughputMode: v.literal("PROVISIONED"),
+        /**
+         * The throughput capacity specified for read operations defined in read capacity units (RCUs).
+         *
+         * Constraint: at least 1
+         */
+        readCapacityUnits: v.pipe(v.number(), v.integer()),
+        /**
+         * The throughput capacity specified for write operations defined in write capacity units (WCUs).
+         *
+         * Constraint: at least 1
+         */
+        writeCapacityUnits: v.pipe(v.number(), v.integer()),
+      }),
+    ]),
+  },
+  // TODO: A customer-managed key must remain accessible to Amazon Keyspaces.
+  //   During a restore, Amazon Keyspaces must have access to the source table's
+  //   key even when the target uses another encryption setting.
+  // TODO: The encryption-option change quota allows four changes in the first
+  //   six hours of a 24-hour window and one for each subsequent six-hour interval
+  //   without a change. Switching to an AWS-owned key is permitted even when the
+  //   quota is exhausted.
+  // TODO: encryptionSpecification.kmsKeyIdentifier: check: 1 to 5096
+  //   characters.
+  // TODO: encryptionSpecification.kmsKeyIdentifier: required when
+  //   encryptionSpecification.type is CUSTOMER_MANAGED_KMS_KEY, which the schema
+  //   may not check.
+  /** Specifies how the encryption key for encryption at rest is managed for the table. */
+  EncryptionSpecification: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.variant("type", [
+      v.object({
+        /**
+         * The encryption option specified for the table.
+         *
+         * Default: `AWS_OWNED_KMS_KEY`.
+         */
+        type: v.literal("CUSTOMER_MANAGED_KMS_KEY"),
+        /**
+         * The Amazon Resource Name (ARN) of the customer managed KMS key, for example kms_key_identifier:ARN.
+         *
+         * Constraint: 1 to 5096 characters
+         */
+        kmsKeyIdentifier: v.string(),
+      }),
+      v.object({
+        /**
+         * The encryption option specified for the table.
+         *
+         * Default: `AWS_OWNED_KMS_KEY`.
+         */
+        type: v.literal("AWS_OWNED_KMS_KEY"),
+        /**
+         * The Amazon Resource Name (ARN) of the customer managed KMS key, for example kms_key_identifier:ARN.
+         *
+         * Constraint: 1 to 5096 characters
+         */
+        kmsKeyIdentifier: v.optional(v.string()),
+      }),
+    ]),
+  },
+  // TODO: pointInTimeRecovery.earliestRestorableTimestamp: an output inside an
+  //   input value, left out.
+  /** Specifies if pointInTimeRecovery is enabled or disabled for the table. */
+  PointInTimeRecovery: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The options are:
+       *
+       * Default: `DISABLED`.
+       */
+      status: v.picklist(values["pointInTimeRecovery.status"]),
+    }),
+  },
+  // TODO: ttl.status: This feature starts disabled unless enabled on creation.
+  //   The API model only declares ENABLED for the status member.
+  /** Enables Time to Live custom settings for the table. */
+  Ttl: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Shows how to enable custom Time to Live (TTL) settings for the specified table. */
+      status: v.picklist(values["ttl.status"]),
+    }),
+  },
+  // TODO: check: 0 to 630720000.
+  // TODO: Set the default TTL to zero to stop automatically expiring new rows.
+  //   Changes to default TTL do not change the TTL of existing rows. Setting zero
+  //   leaves the TTL feature enabled.
+  /**
+   * The default Time to Live setting in seconds for the table.
+   *
+   * Constraint: 0 to 630720000
+   *
+   * Default: `0`.
+   */
+  DefaultTimeToLive: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/keyspaces/tags,
+  //   UntagResource of aws/keyspaces/tags, which the update doesn't make.
+  // TODO: check: 1 to 60 entries.
+  // TODO: Tags specified when creating a multi-Region table apply to every
+  //   replica. Stream tags can initially inherit table tags. Later updates to
+  //   table tags do not change stream tags.
+  // TODO: tags[].key: check: 1 to 128 characters.
+  // TODO: tags[].value: check: 1 to 256 characters.
+  // TODO: GetTable doesn't return it.
+  /**
+   * A list of key-value pair tags to be attached to the resource.
+   *
+   * Constraint: 1 to 60 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key of the tag.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        key: v.string(),
+        /**
+         * The value of the tag.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        value: v.string(),
+      }),
+    ),
+  },
+  // TODO: clientSideTimestamps.status: This feature starts disabled unless
+  //   enabled on creation. The API model only declares ENABLED for the status
+  //   member.
+  /** Enables client-side timestamps for the table. */
+  ClientSideTimestamps: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** Shows how to enable client-side timestamps settings for the specified table. */
+      status: v.picklist(values["clientSideTimestamps.status"]),
+    }),
+  },
+  // TODO: Auto scaling starts disabled. It applies to provisioned capacity.
+  //   Once enabled, bounds and scaling policy settings can be updated
+  //   independently.
+  // TODO: To enable auto scaling for a capacity dimension, provide its minimum,
+  //   maximum and target tracking policy. Set autoScalingDisabled to false to
+  //   enable it. The target utilization is a percentage from 20 through 90.
+  // TODO: autoScalingSpecification.writeCapacityAutoScaling.minimumUnits:
+  //   check: at least 1.
+  // TODO: autoScalingSpecification.writeCapacityAutoScaling.maximumUnits:
+  //   check: at least 1.
+  // TODO:
+  //   autoScalingSpecification.writeCapacityAutoScaling.scalingPolicy.targetTrackingScalingPolicyConfiguration.targetValue:
+  //   check: 20 to 90 percent when configuring target tracking.
+  // TODO: autoScalingSpecification.readCapacityAutoScaling.minimumUnits: check:
+  //   at least 1.
+  // TODO: autoScalingSpecification.readCapacityAutoScaling.maximumUnits: check:
+  //   at least 1.
+  // TODO:
+  //   autoScalingSpecification.readCapacityAutoScaling.scalingPolicy.targetTrackingScalingPolicyConfiguration.targetValue:
+  //   check: 20 to 90 percent when configuring target tracking.
+  // TODO: GetTable doesn't return it.
+  /** The optional auto scaling settings for a table in provisioned capacity mode. */
+  AutoScalingSpecification: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The auto scaling settings for the table's write capacity. */
+      writeCapacityAutoScaling: v.optional(
+        v.object({
+          /** This optional parameter enables auto scaling for the table if set to false. */
+          autoScalingDisabled: v.optional(v.boolean()),
+          /**
+           * The minimum level of throughput the table should always be ready to support.
+           *
+           * Constraint: at least 1
+           */
+          minimumUnits: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Manage costs by specifying the maximum amount of throughput to provision.
+           *
+           * Constraint: at least 1
+           */
+          maximumUnits: v.optional(v.pipe(v.number(), v.integer())),
+          /** Amazon Keyspaces supports the target tracking auto scaling policy. */
+          scalingPolicy: v.optional(
+            v.object({
+              /** Auto scaling scales up capacity automatically when traffic exceeds this target utilization rate, and then back down when it falls below the target. */
+              targetTrackingScalingPolicyConfiguration: v.optional(
+                v.object({
+                  /** Specifies if scale-in is enabled. */
+                  disableScaleIn: v.optional(v.boolean()),
+                  /** Specifies a scale-in cool down period. */
+                  scaleInCooldown: v.optional(v.pipe(v.number(), v.integer())),
+                  /** Specifies a scale out cool down period. */
+                  scaleOutCooldown: v.optional(v.pipe(v.number(), v.integer())),
+                  /**
+                   * Specifies the target value for the target tracking auto scaling policy.
+                   *
+                   * Constraint: 20 to 90 percent when configuring target tracking
+                   */
+                  targetValue: v.number(),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /** The auto scaling settings for the table's read capacity. */
+      readCapacityAutoScaling: v.optional(
+        v.object({
+          /** This optional parameter enables auto scaling for the table if set to false. */
+          autoScalingDisabled: v.optional(v.boolean()),
+          /**
+           * The minimum level of throughput the table should always be ready to support.
+           *
+           * Constraint: at least 1
+           */
+          minimumUnits: v.optional(v.pipe(v.number(), v.integer())),
+          /**
+           * Manage costs by specifying the maximum amount of throughput to provision.
+           *
+           * Constraint: at least 1
+           */
+          maximumUnits: v.optional(v.pipe(v.number(), v.integer())),
+          /** Amazon Keyspaces supports the target tracking auto scaling policy. */
+          scalingPolicy: v.optional(
+            v.object({
+              /** Auto scaling scales up capacity automatically when traffic exceeds this target utilization rate, and then back down when it falls below the target. */
+              targetTrackingScalingPolicyConfiguration: v.optional(
+                v.object({
+                  /** Specifies if scale-in is enabled. */
+                  disableScaleIn: v.optional(v.boolean()),
+                  /** Specifies a scale-in cool down period. */
+                  scaleInCooldown: v.optional(v.pipe(v.number(), v.integer())),
+                  /** Specifies a scale out cool down period. */
+                  scaleOutCooldown: v.optional(v.pipe(v.number(), v.integer())),
+                  /**
+                   * Specifies the target value for the target tracking auto scaling policy.
+                   *
+                   * Constraint: 20 to 90 percent when configuring target tracking
+                   */
+                  targetValue: v.number(),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+    }),
+  },
+  // TODO: check: at least 1 entries.
+  // TODO: You can adjust read auto scaling settings for an individual Region.
+  //   With auto scaling enabled on a multi-Region table, you cannot disable auto
+  //   scaling for only one replica.
+  // TODO: replicaSpecifications[].region: check: 2 to 25 characters.
+  // TODO: replicaSpecifications[].readCapacityUnits: check: at least 1.
+  // TODO: replicaSpecifications[].readCapacityAutoScaling.minimumUnits: check:
+  //   at least 1.
+  // TODO: replicaSpecifications[].readCapacityAutoScaling.maximumUnits: check:
+  //   at least 1.
+  // TODO:
+  //   replicaSpecifications[].readCapacityAutoScaling.scalingPolicy.targetTrackingScalingPolicyConfiguration.targetValue:
+  //   check: 20 to 90 percent when configuring target tracking.
+  // TODO: replicaSpecifications[].status: an output inside an input value, left
+  //   out.
+  // TODO: replicaSpecifications[].capacitySpecification: an output inside an
+  //   input value, left out.
+  // TODO: replicaSpecifications[].warmThroughputSpecification: an output inside
+  //   an input value, left out.
+  // TODO: replicaSpecifications[].autoScalingSpecification: an output inside an
+  //   input value, left out.
+  // TODO:
+  //   replicaSpecifications[].autoScalingSpecification.writeCapacityAutoScaling.scalingPolicy.targetTrackingScalingPolicyConfiguration.targetValue:
+  //   check: 20 to 90 percent when configuring target tracking.
+  // TODO: GetTable doesn't return it.
+  /**
+   * The optional Amazon Web Services Region specific settings of a multi-Region table.
+   *
+   * Constraint: at least 1 entries
+   */
+  ReplicaSpecifications: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * The Amazon Web Services Region.
+         *
+         * Constraint: 2 to 25 characters
+         */
+        region: v.string(),
+        /**
+         * The provisioned read capacity units for the multi-Region table in the specified Amazon Web Services Region.
+         *
+         * Constraint: at least 1
+         */
+        readCapacityUnits: v.optional(v.pipe(v.number(), v.integer())),
+        /** The read capacity auto scaling settings for the multi-Region table in the specified Amazon Web Services Region. */
+        readCapacityAutoScaling: v.optional(
+          v.object({
+            /** This optional parameter enables auto scaling for the table if set to false. */
+            autoScalingDisabled: v.optional(v.boolean()),
+            /**
+             * The minimum level of throughput the table should always be ready to support.
+             *
+             * Constraint: at least 1
+             */
+            minimumUnits: v.optional(v.pipe(v.number(), v.integer())),
+            /**
+             * Manage costs by specifying the maximum amount of throughput to provision.
+             *
+             * Constraint: at least 1
+             */
+            maximumUnits: v.optional(v.pipe(v.number(), v.integer())),
+            /** Amazon Keyspaces supports the target tracking auto scaling policy. */
+            scalingPolicy: v.optional(
+              v.object({
+                /** Auto scaling scales up capacity automatically when traffic exceeds this target utilization rate, and then back down when it falls below the target. */
+                targetTrackingScalingPolicyConfiguration: v.optional(
+                  v.object({
+                    /** Specifies if scale-in is enabled. */
+                    disableScaleIn: v.optional(v.boolean()),
+                    /** Specifies a scale-in cool down period. */
+                    scaleInCooldown: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                    /** Specifies a scale out cool down period. */
+                    scaleOutCooldown: v.optional(
+                      v.pipe(v.number(), v.integer()),
+                    ),
+                    /**
+                     * Specifies the target value for the target tracking auto scaling policy.
+                     *
+                     * Constraint: 20 to 90 percent when configuring target tracking
+                     */
+                    targetValue: v.number(),
+                  }),
+                ),
+              }),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: CreateTable can enable a stream at creation. UpdateTable can enable
+  //   or disable a stream for an existing table, including an individual replica
+  //   when called in its Region. Use GetTable to check for ENABLED or DISABLED
+  //   after transitional states ENABLING or DISABLING. Records remain readable
+  //   for 24 hours after disabling.
+  // TODO: Enabling CDC requires the AWSServiceRoleForAmazonKeyspacesCDC
+  //   service-linked role for publishing stream metrics. The caller needs
+  //   permission to create it if it does not exist.
+  // TODO: New tables start with CDC disabled unless the caller enables it.
+  // TODO: cdcSpecification.viewType: To change the view type, disable the
+  //   stream and enable a new stream with the desired view.
+  // TODO: cdcSpecification.tags: check: 1 to 60 entries.
+  // TODO: cdcSpecification.tags: The CDC specification can set tags when
+  //   enabling a stream. Existing stream tags are managed via TagResource and
+  //   UntagResource using its stream ARN.
+  // TODO: cdcSpecification.tags[].key: check: 1 to 128 characters.
+  // TODO: cdcSpecification.tags[].value: check: 1 to 256 characters.
+  /** The CDC stream settings of the table. */
+  CdcSpecification: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The status of the CDC stream. */
+      status: v.picklist(values["cdcSpecification.status"]),
+      /**
+       * The view type specifies the changes Amazon Keyspaces records for each changed row in the stream.
+       *
+       * Default: `NEW_AND_OLD_IMAGES`.
+       */
+      viewType: v.optional(v.picklist(values["cdcSpecification.viewType"])),
+      /**
+       * The tags (key-value pairs) that you want to apply to the stream.
+       *
+       * Constraint: 1 to 60 entries
+       */
+      tags: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The key of the tag.
+             *
+             * Constraint: 1 to 128 characters
+             */
+            key: v.string(),
+            /**
+             * The value of the tag.
+             *
+             * Constraint: 1 to 256 characters
+             */
+            value: v.string(),
+          }),
+        ),
+      ),
+      /** Specifies that the stream inherits the tags from the table. */
+      propagateTags: v.optional(
+        v.picklist(values["cdcSpecification.propagateTags"]),
+      ),
+    }),
+  },
+  // TODO: You can raise read and write warm throughput independently. A table
+  //   update applies the settings to all replicas. Poll
+  //   warmThroughputSpecification.status for AVAILABLE after changing warm
+  //   throughput. UPDATING means the change is still being applied.
+  // TODO: warmThroughputSpecification.readUnitsPerSecond: check: at least 1.
+  // TODO: warmThroughputSpecification.writeUnitsPerSecond: check: at least 1.
+  // TODO: warmThroughputSpecification.status: an output inside an input value,
+  //   left out.
+  /** Specifies the warm throughput settings for the table. */
+  WarmThroughputSpecification: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The number of read capacity units per second to pre-warm the table for read capacity throughput.
+       *
+       * Constraint: at least 1
+       */
+      readUnitsPerSecond: v.optional(v.pipe(v.number(), v.integer())),
+      /**
+       * The number of write capacity units per second to pre-warm the table for write capacity throughput.
+       *
+       * Constraint: at least 1
+       */
+      writeUnitsPerSecond: v.optional(v.pipe(v.number(), v.integer())),
+    }),
+  },
+  /** The unique identifier of the table in the format of an Amazon Resource Name (ARN). */
+  ResourceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The creation timestamp of the specified table. */
+  CreationTimestamp: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: while CREATING or UPDATING, blocks DeleteTable.
+  /** The current status of the specified table. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  // TODO: The stream is a taggable resource. Use its own ARN when managing
+  //   stream tags.
+  /** The Amazon Resource Name (ARN) of the stream. */
+  LatestStreamArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: KeyspacesTableCreateParams,
+): CreateTableInput => ({
+  keyspaceName: params.KeyspaceName,
+  tableName: params.TableName,
+  schemaDefinition: params.SchemaDefinition,
+  comment: params.Comment,
+  capacitySpecification: params.CapacitySpecification,
+  encryptionSpecification: params.EncryptionSpecification,
+  pointInTimeRecovery: params.PointInTimeRecovery,
+  ttl: params.Ttl,
+  defaultTimeToLive: params.DefaultTimeToLive,
+  tags: params.Tags,
+  clientSideTimestamps: params.ClientSideTimestamps,
+  autoScalingSpecification: params.AutoScalingSpecification,
+  replicaSpecifications: params.ReplicaSpecifications,
+  cdcSpecification: params.CdcSpecification,
+  warmThroughputSpecification: params.WarmThroughputSpecification,
+});
+
+const updateRequest = (
+  key: KeyspacesTableKey,
+  params: KeyspacesTableUpdateParams,
+): UpdateTableInput => ({
+  keyspaceName: key.KeyspaceName,
+  tableName: key.TableName,
+  addColumns: params.SchemaDefinition?.allColumns,
+  capacitySpecification: params.CapacitySpecification,
+  encryptionSpecification: params.EncryptionSpecification,
+  pointInTimeRecovery: params.PointInTimeRecovery,
+  ttl: params.Ttl,
+  defaultTimeToLive: params.DefaultTimeToLive,
+  clientSideTimestamps: params.ClientSideTimestamps,
+  autoScalingSpecification: params.AutoScalingSpecification,
+  replicaSpecifications: params.ReplicaSpecifications,
+  cdcSpecification: params.CdcSpecification,
+  warmThroughputSpecification: params.WarmThroughputSpecification,
+});
+
+const keyRequest = (key: KeyspacesTableKey) => ({
+  keyspaceName: key.KeyspaceName,
+  tableName: key.TableName,
+});
+
+const readParams = (output: GetTableOutput) => ({
+  SchemaDefinition: output.schemaDefinition,
+  Comment: output.comment,
+  CapacitySpecification: output.capacitySpecification,
+  EncryptionSpecification: output.encryptionSpecification,
+  PointInTimeRecovery: output.pointInTimeRecovery,
+  Ttl: output.ttl,
+  DefaultTimeToLive: output.defaultTimeToLive,
+  ClientSideTimestamps: output.clientSideTimestamps,
+  CdcSpecification: output.cdcSpecification,
+  WarmThroughputSpecification: output.warmThroughputSpecification,
+  ResourceArn: output.resourceArn,
+  CreationTimestamp: output.creationTimestamp,
+  Status: output.status,
+  LatestStreamArn: output.latestStreamArn,
+});
+
+/**
+ * A Cassandra table in a Keyspaces keyspace, including its schema, capacity,
+ * recovery, and CDC settings.
+ *
+ * Follows the blueprint `aws/keyspaces/table` at version 1.0.0.
+ */
+export const KeyspacesTable = keyspacesTable
+  .defineSchema(keyspacesTableItems)
+  .defineOperations({
+    // TODO: RestoreTable can make the step instead of CreateTable.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ConflictException refused.
+    create: async (params) => {
+      const keyspaces = keyspacesClient();
+      try {
+        await keyspaces.createTable(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetTable, make GetTableAutoScalingSettings when The table's
+    //   auto scaling settings are needed.
+    read: async (key) => {
+      let output: GetTableOutput | undefined;
+      const keyspaces = keyspacesClient();
+      try {
+        output = await keyspaces.getTable(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, keyspaces.getTable);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("KeyspacesTable was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const keyspaces = keyspacesClient();
+      try {
+        await keyspaces.updateTable(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: DeleteTable deletes all table data. Repeating a delete while the
+    //   table is DELETING succeeds. AWS documents a conflict with CREATING or
+    //   UPDATING tables.
+    delete: async (key) => {
+      const keyspaces = keyspacesClient();
+      try {
+        await keyspaces.deleteTable(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, keyspaces.deleteTable);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<KeyspacesTableDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    KeyspaceName: deps.keyspace.output.KeyspaceName,
+  }));
+
+export type KeyspacesTableInstance = InstanceType<typeof KeyspacesTable>;

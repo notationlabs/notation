@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/workmail/access-control-rule",
+  "level": "untested",
+  "acceptCreateRace": {
+    "createEvidence": "Putting a rule replaces only the rule with the same name in the same organization.",
+    "readEvidence": "ListAccessControlRules takes the same organization ID and returns the name of every rule, without pages."
+  },
+  "deletes": false,
+  "fields": {
+    "OrganizationId": {
+      "external": true
+    },
+    "UserIds": {
+      "external": true
+    },
+    "NotUserIds": {
+      "external": true
+    },
+    "ImpersonationRoleIds": {
+      "external": true
+    },
+    "NotImpersonationRoleIds": {
+      "external": true
+    }
+  }
+}

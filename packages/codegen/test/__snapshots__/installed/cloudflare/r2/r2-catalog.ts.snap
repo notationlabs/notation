@@ -158,8 +158,6 @@ const r2CatalogItems = {
     presence: "optional",
     value: v.picklist(values.credential_status),
   },
-  // TODO: GET /accounts/{account_id}/basin-catalog/{bucket_name} doesn't return
-  //   it.
   /** The table maintenance settings. */
   MaintenanceConfig: {
     propertyType: "computed",
@@ -219,6 +217,7 @@ const readParams = (output: GetCatalogOutput) => ({
   Status: output.status,
   Jurisdiction: output.jurisdiction,
   CredentialStatus: output.credential_status,
+  MaintenanceConfig: output.maintenance_config,
 });
 
 /**

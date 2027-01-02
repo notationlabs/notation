@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/application-signals/service-level-objective",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": ["UpdateServiceLevelObjective"],
+  "fields": {
+    "Description": {
+      "clear": ""
+    },
+    "SliConfig": {
+      "rejectClear": "AWS keeps SliConfig when an update leaves it out, and can't switch the objective to the other kind. Declare a new objective instead.",
+      "writeOnly": true
+    },
+    "RequestBasedSliConfig": {
+      "rejectClear": "AWS keeps RequestBasedSliConfig when an update leaves it out, and can't switch the objective to the other kind. Declare a new objective instead.",
+      "writeOnly": true
+    },
+    "Goal": {
+      "required": true
+    },
+    "BurnRateConfigurations": {
+      "clear": []
+    },
+    "AutoInvestigationEnabled": {
+      "rejectClear": "AWS keeps AutoInvestigationEnabled when an update leaves it out. Set it to false instead."
+    }
+  }
+}

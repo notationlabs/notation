@@ -71,6 +71,72 @@ pub fn delete_dataset(input: blueprints.cloudflare.ai_gateway.DeleteDatasetInput
     blueprints.runtime.cloudflare.result<blueprints.cloudflare.ai_gateway.DeleteDatasetOutput>(answer, true)
 }
 
+/// `POST /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/routes`
+pub fn create_dynamic_route(input: blueprints.cloudflare.ai_gateway.CreateDynamicRouteInput) -> blueprints.Reply<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "elements", input.elements)
+    blueprints.runtime.put(mut body, "name", input.name)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/routes",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("gateway_id", blueprints.runtime.Encode.encode(input.gateway_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, status: .Some(400) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/routes/{id}`
+pub fn get_dynamic_route(input: blueprints.cloudflare.ai_gateway.GetDynamicRouteInput) -> blueprints.Reply<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/routes/{id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("gateway_id", blueprints.runtime.Encode.encode(input.gateway_id)),
+            ("id", blueprints.runtime.Encode.encode(input.id)),
+        ],
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, status: .Some(400) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutput>(answer, true)
+}
+
+/// `PATCH /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/routes/{id}`
+pub fn update_dynamic_route(input: blueprints.cloudflare.ai_gateway.UpdateDynamicRouteInput) -> blueprints.Reply<std.json.Value> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "name", input.name)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PATCH /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/routes/{id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("gateway_id", blueprints.runtime.Encode.encode(input.gateway_id)),
+            ("id", blueprints.runtime.Encode.encode(input.id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, status: .Some(400) },
+    ] }?
+    blueprints.runtime.cloudflare.result<std.json.Value>(answer, false)
+}
+
+/// `DELETE /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/routes/{id}`
+pub fn delete_dynamic_route(input: blueprints.cloudflare.ai_gateway.DeleteDynamicRouteInput) -> blueprints.Reply<blueprints.cloudflare.ai_gateway.DeleteDynamicRouteOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/routes/{id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("gateway_id", blueprints.runtime.Encode.encode(input.gateway_id)),
+            ("id", blueprints.runtime.Encode.encode(input.id)),
+        ],
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, status: .Some(400) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.ai_gateway.DeleteDynamicRouteOutput>(answer, true)
+}
+
 /// `POST /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/policies`
 pub fn create_policy(input: blueprints.cloudflare.ai_gateway.CreatePolicyInput) -> blueprints.Reply<blueprints.cloudflare.ai_gateway.CreatePolicyOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
     let body = std.json.object()
@@ -147,6 +213,80 @@ pub fn delete_policy(input: blueprints.cloudflare.ai_gateway.DeletePolicyInput) 
         blueprints.ErrorEntry { kind: .NotFound, code: .Some("7002"), status: .Some(404) },
     ] }?
     blueprints.runtime.cloudflare.result<blueprints.cloudflare.ai_gateway.DeletePolicyOutput>(answer, true)
+}
+
+/// `POST /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/provider_configs`
+pub fn create_provider_key(input: blueprints.cloudflare.ai_gateway.CreateProviderKeyInput) -> blueprints.Reply<blueprints.cloudflare.ai_gateway.CreateProviderKeyOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "alias", input.alias)
+    blueprints.runtime.put(mut body, "aws_role", input.aws_role)
+    blueprints.runtime.put(mut body, "default_config", input.default_config)
+    blueprints.runtime.put(mut body, "provider_slug", input.provider_slug)
+    blueprints.runtime.put(mut body, "rate_limit", input.rate_limit)
+    blueprints.runtime.put(mut body, "rate_limit_period", input.rate_limit_period)
+    blueprints.runtime.put(mut body, "secret", input.secret)
+    blueprints.runtime.put(mut body, "secret_id", input.secret_id)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "POST /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/provider_configs",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("gateway_id", blueprints.runtime.Encode.encode(input.gateway_id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, code: .Some("7001"), status: .Some(400) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.ai_gateway.CreateProviderKeyOutput>(answer, true)
+}
+
+/// `GET /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/provider_configs/{id}`
+pub fn get_provider_key(input: blueprints.cloudflare.ai_gateway.GetProviderKeyInput) -> blueprints.Reply<blueprints.cloudflare.ai_gateway.GetProviderKeyOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "GET /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/provider_configs/{id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("gateway_id", blueprints.runtime.Encode.encode(input.gateway_id)),
+            ("id", blueprints.runtime.Encode.encode(input.id)),
+        ],
+    }) { [
+        blueprints.ErrorEntry { kind: .NotFound, code: .Some("7002"), status: .Some(404) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.ai_gateway.GetProviderKeyOutput>(answer, true)
+}
+
+/// `PUT /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/provider_configs/{id}`
+pub fn update_provider_key(input: blueprints.cloudflare.ai_gateway.UpdateProviderKeyInput) -> blueprints.Reply<blueprints.cloudflare.ai_gateway.UpdateProviderKeyOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let body = std.json.object()
+    blueprints.runtime.put(mut body, "aws_role", input.aws_role)
+    blueprints.runtime.put(mut body, "secret", input.secret)
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "PUT /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/provider_configs/{id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("gateway_id", blueprints.runtime.Encode.encode(input.gateway_id)),
+            ("id", blueprints.runtime.Encode.encode(input.id)),
+        ],
+        body: .Some(body.finish()),
+    }) { [
+        blueprints.ErrorEntry { kind: .InvalidInput, code: .Some("7001"), status: .Some(400) },
+        blueprints.ErrorEntry { kind: .NotFound, code: .Some("7002"), status: .Some(404) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.ai_gateway.UpdateProviderKeyOutput>(answer, true)
+}
+
+/// `DELETE /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/provider_configs/{id}`
+pub fn delete_provider_key(input: blueprints.cloudflare.ai_gateway.DeleteProviderKeyInput) -> blueprints.Reply<blueprints.cloudflare.ai_gateway.DeleteProviderKeyOutput> needs { blueprints.cloudflare.Http } fails { blueprints.Error } {
+    let answer = blueprints.runtime.cloudflare.call(blueprints.runtime.cloudflare.Call {
+        name: "DELETE /accounts/{account_id}/ai-gateway/gateways/{gateway_id}/provider_configs/{id}",
+        path: [
+            ("account_id", blueprints.runtime.Encode.encode(input.account_id)),
+            ("gateway_id", blueprints.runtime.Encode.encode(input.gateway_id)),
+            ("id", blueprints.runtime.Encode.encode(input.id)),
+        ],
+    }) { [
+        blueprints.ErrorEntry { kind: .NotFound, code: .Some("7002"), status: .Some(404) },
+    ] }?
+    blueprints.runtime.cloudflare.result<blueprints.cloudflare.ai_gateway.DeleteProviderKeyOutput>(answer, true)
 }
 
 @derive(Eq)
@@ -485,6 +625,502 @@ impl blueprints.runtime.Decode for DeleteDatasetOutput {
             created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
             enable: blueprints.runtime.expected<bool>(value, "enable", path, mut unexpected),
             filters: blueprints.runtime.expected<Vec<blueprints.cloudflare.ai_gateway.DeleteDatasetOutputFilters>>(value, "filters", path, mut unexpected),
+            gateway_id: blueprints.runtime.expected<str>(value, "gateway_id", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            modified_at: blueprints.runtime.expected<str>(value, "modified_at", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub enum DynamicRouteElementsType {
+    Start
+    Conditional
+    Percentage
+    Rate
+    Model
+    End
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn DynamicRouteElementsType.text(x: DynamicRouteElementsType) -> str {
+    match x {
+        .Start => "start",
+        .Conditional => "conditional",
+        .Percentage => "percentage",
+        .Rate => "rate",
+        .Model => "model",
+        .End => "end",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn DynamicRouteElementsType.of(text: str) -> DynamicRouteElementsType {
+    match text {
+        "start" => .Start,
+        "conditional" => .Conditional,
+        "percentage" => .Percentage,
+        "rate" => .Rate,
+        "model" => .Model,
+        "end" => .End,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for DynamicRouteElementsType {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for DynamicRouteElementsType {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(DynamicRouteElementsType.of(text)) } else { .None }
+    }
+}
+
+@derive(Eq)
+pub enum DynamicRouteElementsPropertiesLimitType {
+    Count
+    Cost
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn DynamicRouteElementsPropertiesLimitType.text(x: DynamicRouteElementsPropertiesLimitType) -> str {
+    match x {
+        .Count => "count",
+        .Cost => "cost",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn DynamicRouteElementsPropertiesLimitType.of(text: str) -> DynamicRouteElementsPropertiesLimitType {
+    match text {
+        "count" => .Count,
+        "cost" => .Cost,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for DynamicRouteElementsPropertiesLimitType {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for DynamicRouteElementsPropertiesLimitType {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(DynamicRouteElementsPropertiesLimitType.of(text)) } else { .None }
+    }
+}
+
+pub struct CreateDynamicRouteInputElementsProperties {
+    pub conditions: Option<std.json.Value> = .None
+    pub key: Option<str> = .None
+    pub limit: Option<f64> = .None
+    pub limit_type: Option<blueprints.cloudflare.ai_gateway.DynamicRouteElementsPropertiesLimitType> = .None
+    pub window: Option<f64> = .None
+    pub model: Option<str> = .None
+    pub provider: Option<str> = .None
+    pub retries: Option<f64> = .None
+    pub timeout: Option<f64> = .None
+}
+
+impl blueprints.runtime.Encode for CreateDynamicRouteInputElementsProperties {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "conditions", x.conditions)
+        blueprints.runtime.put(mut out, "key", x.key)
+        blueprints.runtime.put(mut out, "limit", x.limit)
+        blueprints.runtime.put(mut out, "limitType", x.limit_type)
+        blueprints.runtime.put(mut out, "window", x.window)
+        blueprints.runtime.put(mut out, "model", x.model)
+        blueprints.runtime.put(mut out, "provider", x.provider)
+        blueprints.runtime.put(mut out, "retries", x.retries)
+        blueprints.runtime.put(mut out, "timeout", x.timeout)
+        .Some(out.finish())
+    }
+}
+
+pub struct CreateDynamicRouteInputElements {
+    pub id: str
+    pub outputs: std.json.Value
+    pub type: blueprints.cloudflare.ai_gateway.DynamicRouteElementsType
+    pub properties: Option<blueprints.cloudflare.ai_gateway.CreateDynamicRouteInputElementsProperties> = .None
+}
+
+impl blueprints.runtime.Encode for CreateDynamicRouteInputElements {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "id", x.id)
+        blueprints.runtime.put(mut out, "outputs", x.outputs)
+        blueprints.runtime.put(mut out, "type", x.type)
+        blueprints.runtime.put(mut out, "properties", x.properties)
+        .Some(out.finish())
+    }
+}
+
+pub struct CreateDynamicRouteInput {
+    pub account_id: str
+    pub gateway_id: str
+    pub elements: Vec<blueprints.cloudflare.ai_gateway.CreateDynamicRouteInputElements>
+    pub name: str
+}
+
+@derive(Eq)
+pub struct CreateDynamicRouteOutputDeployment {
+    pub created_at: Option<str>
+    pub deployment_id: Option<str>
+    pub version_id: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateDynamicRouteOutputDeployment {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateDynamicRouteOutputDeployment {
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            deployment_id: blueprints.runtime.expected<str>(value, "deployment_id", path, mut unexpected),
+            version_id: blueprints.runtime.expected<str>(value, "version_id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateDynamicRouteOutputElementsProperties {
+    pub conditions: Option<std.json.Value>
+    pub key: Option<str>
+    pub limit: Option<f64>
+    pub limit_type: Option<blueprints.cloudflare.ai_gateway.DynamicRouteElementsPropertiesLimitType>
+    pub window: Option<f64>
+    pub model: Option<str>
+    pub provider: Option<str>
+    pub retries: Option<f64>
+    pub timeout: Option<f64>
+}
+
+impl blueprints.runtime.Decode for CreateDynamicRouteOutputElementsProperties {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateDynamicRouteOutputElementsProperties {
+            conditions: blueprints.runtime.optional<std.json.Value>(value, "conditions", path, mut unexpected),
+            key: blueprints.runtime.optional<str>(value, "key", path, mut unexpected),
+            limit: blueprints.runtime.optional<f64>(value, "limit", path, mut unexpected),
+            limit_type: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.DynamicRouteElementsPropertiesLimitType>(value, "limitType", path, mut unexpected),
+            window: blueprints.runtime.optional<f64>(value, "window", path, mut unexpected),
+            model: blueprints.runtime.optional<str>(value, "model", path, mut unexpected),
+            provider: blueprints.runtime.optional<str>(value, "provider", path, mut unexpected),
+            retries: blueprints.runtime.optional<f64>(value, "retries", path, mut unexpected),
+            timeout: blueprints.runtime.optional<f64>(value, "timeout", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateDynamicRouteOutputElements {
+    pub id: Option<str>
+    pub outputs: Option<std.json.Value>
+    pub type: Option<blueprints.cloudflare.ai_gateway.DynamicRouteElementsType>
+    pub properties: Option<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutputElementsProperties>
+}
+
+impl blueprints.runtime.Decode for CreateDynamicRouteOutputElements {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateDynamicRouteOutputElements {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            outputs: blueprints.runtime.expected<std.json.Value>(value, "outputs", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.ai_gateway.DynamicRouteElementsType>(value, "type", path, mut unexpected),
+            properties: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutputElementsProperties>(value, "properties", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub enum DynamicRouteVersionActive {
+    True
+    False
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn DynamicRouteVersionActive.text(x: DynamicRouteVersionActive) -> str {
+    match x {
+        .True => "true",
+        .False => "false",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn DynamicRouteVersionActive.of(text: str) -> DynamicRouteVersionActive {
+    match text {
+        "true" => .True,
+        "false" => .False,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for DynamicRouteVersionActive {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for DynamicRouteVersionActive {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(DynamicRouteVersionActive.of(text)) } else { .None }
+    }
+}
+
+@derive(Eq)
+pub struct CreateDynamicRouteOutputVersion {
+    pub active: Option<blueprints.cloudflare.ai_gateway.DynamicRouteVersionActive>
+    pub created_at: Option<str>
+    pub data: Option<str>
+    pub is_valid: Option<bool>
+    pub version_id: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateDynamicRouteOutputVersion {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateDynamicRouteOutputVersion {
+            active: blueprints.runtime.expected<blueprints.cloudflare.ai_gateway.DynamicRouteVersionActive>(value, "active", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            data: blueprints.runtime.expected<str>(value, "data", path, mut unexpected),
+            is_valid: blueprints.runtime.expected<bool>(value, "is_valid", path, mut unexpected),
+            version_id: blueprints.runtime.expected<str>(value, "version_id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateDynamicRouteOutput {
+    pub created_at: Option<str>
+    pub deployment: Option<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutputDeployment>
+    pub elements: Option<Vec<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutputElements>>
+    pub gateway_id: Option<str>
+    pub id: Option<str>
+    pub modified_at: Option<str>
+    pub name: Option<str>
+    pub version: Option<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutputVersion>
+}
+
+impl blueprints.runtime.Decode for CreateDynamicRouteOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateDynamicRouteOutput {
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            deployment: blueprints.runtime.expected<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutputDeployment>(value, "deployment", path, mut unexpected),
+            elements: blueprints.runtime.expected<Vec<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutputElements>>(value, "elements", path, mut unexpected),
+            gateway_id: blueprints.runtime.expected<str>(value, "gateway_id", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            modified_at: blueprints.runtime.expected<str>(value, "modified_at", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            version: blueprints.runtime.expected<blueprints.cloudflare.ai_gateway.CreateDynamicRouteOutputVersion>(value, "version", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetDynamicRouteInput {
+    pub account_id: str
+    pub gateway_id: str
+    pub id: str
+}
+
+@derive(Eq)
+pub struct GetDynamicRouteOutputDeployment {
+    pub created_at: Option<str>
+    pub deployment_id: Option<str>
+    pub version_id: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetDynamicRouteOutputDeployment {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetDynamicRouteOutputDeployment {
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            deployment_id: blueprints.runtime.expected<str>(value, "deployment_id", path, mut unexpected),
+            version_id: blueprints.runtime.expected<str>(value, "version_id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetDynamicRouteOutputElementsProperties {
+    pub conditions: Option<std.json.Value>
+    pub key: Option<str>
+    pub limit: Option<f64>
+    pub limit_type: Option<blueprints.cloudflare.ai_gateway.DynamicRouteElementsPropertiesLimitType>
+    pub window: Option<f64>
+    pub model: Option<str>
+    pub provider: Option<str>
+    pub retries: Option<f64>
+    pub timeout: Option<f64>
+}
+
+impl blueprints.runtime.Decode for GetDynamicRouteOutputElementsProperties {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetDynamicRouteOutputElementsProperties {
+            conditions: blueprints.runtime.optional<std.json.Value>(value, "conditions", path, mut unexpected),
+            key: blueprints.runtime.optional<str>(value, "key", path, mut unexpected),
+            limit: blueprints.runtime.optional<f64>(value, "limit", path, mut unexpected),
+            limit_type: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.DynamicRouteElementsPropertiesLimitType>(value, "limitType", path, mut unexpected),
+            window: blueprints.runtime.optional<f64>(value, "window", path, mut unexpected),
+            model: blueprints.runtime.optional<str>(value, "model", path, mut unexpected),
+            provider: blueprints.runtime.optional<str>(value, "provider", path, mut unexpected),
+            retries: blueprints.runtime.optional<f64>(value, "retries", path, mut unexpected),
+            timeout: blueprints.runtime.optional<f64>(value, "timeout", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetDynamicRouteOutputElements {
+    pub id: Option<str>
+    pub outputs: Option<std.json.Value>
+    pub type: Option<blueprints.cloudflare.ai_gateway.DynamicRouteElementsType>
+    pub properties: Option<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutputElementsProperties>
+}
+
+impl blueprints.runtime.Decode for GetDynamicRouteOutputElements {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetDynamicRouteOutputElements {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            outputs: blueprints.runtime.expected<std.json.Value>(value, "outputs", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.ai_gateway.DynamicRouteElementsType>(value, "type", path, mut unexpected),
+            properties: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutputElementsProperties>(value, "properties", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetDynamicRouteOutputVersion {
+    pub active: Option<blueprints.cloudflare.ai_gateway.DynamicRouteVersionActive>
+    pub created_at: Option<str>
+    pub data: Option<str>
+    pub is_valid: Option<bool>
+    pub version_id: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetDynamicRouteOutputVersion {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetDynamicRouteOutputVersion {
+            active: blueprints.runtime.expected<blueprints.cloudflare.ai_gateway.DynamicRouteVersionActive>(value, "active", path, mut unexpected),
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            data: blueprints.runtime.expected<str>(value, "data", path, mut unexpected),
+            is_valid: blueprints.runtime.expected<bool>(value, "is_valid", path, mut unexpected),
+            version_id: blueprints.runtime.expected<str>(value, "version_id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetDynamicRouteOutput {
+    pub created_at: Option<str>
+    pub deployment: Option<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutputDeployment>
+    pub elements: Option<Vec<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutputElements>>
+    pub gateway_id: Option<str>
+    pub id: Option<str>
+    pub modified_at: Option<str>
+    pub name: Option<str>
+    pub version: Option<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutputVersion>
+}
+
+impl blueprints.runtime.Decode for GetDynamicRouteOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetDynamicRouteOutput {
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            deployment: blueprints.runtime.expected<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutputDeployment>(value, "deployment", path, mut unexpected),
+            elements: blueprints.runtime.expected<Vec<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutputElements>>(value, "elements", path, mut unexpected),
+            gateway_id: blueprints.runtime.expected<str>(value, "gateway_id", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            modified_at: blueprints.runtime.expected<str>(value, "modified_at", path, mut unexpected),
+            name: blueprints.runtime.expected<str>(value, "name", path, mut unexpected),
+            version: blueprints.runtime.expected<blueprints.cloudflare.ai_gateway.GetDynamicRouteOutputVersion>(value, "version", path, mut unexpected),
+        })
+    }
+}
+
+pub struct UpdateDynamicRouteInput {
+    pub account_id: str
+    pub gateway_id: str
+    pub id: str
+    pub name: str
+}
+
+pub struct DeleteDynamicRouteInput {
+    pub account_id: str
+    pub gateway_id: str
+    pub id: str
+}
+
+@derive(Eq)
+pub struct DeleteDynamicRouteOutputElementsProperties {
+    pub conditions: Option<std.json.Value>
+    pub key: Option<str>
+    pub limit: Option<f64>
+    pub limit_type: Option<blueprints.cloudflare.ai_gateway.DynamicRouteElementsPropertiesLimitType>
+    pub window: Option<f64>
+    pub model: Option<str>
+    pub provider: Option<str>
+    pub retries: Option<f64>
+    pub timeout: Option<f64>
+}
+
+impl blueprints.runtime.Decode for DeleteDynamicRouteOutputElementsProperties {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteDynamicRouteOutputElementsProperties {
+            conditions: blueprints.runtime.optional<std.json.Value>(value, "conditions", path, mut unexpected),
+            key: blueprints.runtime.optional<str>(value, "key", path, mut unexpected),
+            limit: blueprints.runtime.optional<f64>(value, "limit", path, mut unexpected),
+            limit_type: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.DynamicRouteElementsPropertiesLimitType>(value, "limitType", path, mut unexpected),
+            window: blueprints.runtime.optional<f64>(value, "window", path, mut unexpected),
+            model: blueprints.runtime.optional<str>(value, "model", path, mut unexpected),
+            provider: blueprints.runtime.optional<str>(value, "provider", path, mut unexpected),
+            retries: blueprints.runtime.optional<f64>(value, "retries", path, mut unexpected),
+            timeout: blueprints.runtime.optional<f64>(value, "timeout", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct DeleteDynamicRouteOutputElements {
+    pub id: Option<str>
+    pub outputs: Option<std.json.Value>
+    pub type: Option<blueprints.cloudflare.ai_gateway.DynamicRouteElementsType>
+    pub properties: Option<blueprints.cloudflare.ai_gateway.DeleteDynamicRouteOutputElementsProperties>
+}
+
+impl blueprints.runtime.Decode for DeleteDynamicRouteOutputElements {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteDynamicRouteOutputElements {
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            outputs: blueprints.runtime.expected<std.json.Value>(value, "outputs", path, mut unexpected),
+            type: blueprints.runtime.expected<blueprints.cloudflare.ai_gateway.DynamicRouteElementsType>(value, "type", path, mut unexpected),
+            properties: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.DeleteDynamicRouteOutputElementsProperties>(value, "properties", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct DeleteDynamicRouteOutput {
+    pub created_at: Option<str>
+    pub elements: Option<Vec<blueprints.cloudflare.ai_gateway.DeleteDynamicRouteOutputElements>>
+    pub gateway_id: Option<str>
+    pub id: Option<str>
+    pub modified_at: Option<str>
+    pub name: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteDynamicRouteOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteDynamicRouteOutput {
+            created_at: blueprints.runtime.expected<str>(value, "created_at", path, mut unexpected),
+            elements: blueprints.runtime.expected<Vec<blueprints.cloudflare.ai_gateway.DeleteDynamicRouteOutputElements>>(value, "elements", path, mut unexpected),
             gateway_id: blueprints.runtime.expected<str>(value, "gateway_id", path, mut unexpected),
             id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
             modified_at: blueprints.runtime.expected<str>(value, "modified_at", path, mut unexpected),
@@ -1084,6 +1720,373 @@ impl blueprints.runtime.Decode for DeletePolicyOutput {
         if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
         .Some(DeletePolicyOutput {
             id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub enum ProviderKeyAwsRoleSourceIdentity {
+    Uuid
+    Email
+    /// A value that the blueprint doesn't list.
+    Other(str)
+}
+
+pub fn ProviderKeyAwsRoleSourceIdentity.text(x: ProviderKeyAwsRoleSourceIdentity) -> str {
+    match x {
+        .Uuid => "uuid",
+        .Email => "email",
+        .Other(text) => text.clone(),
+    }
+}
+
+pub fn ProviderKeyAwsRoleSourceIdentity.of(text: str) -> ProviderKeyAwsRoleSourceIdentity {
+    match text {
+        "uuid" => .Uuid,
+        "email" => .Email,
+        _ => .Other(text.clone()),
+    }
+}
+
+impl blueprints.runtime.Encode for ProviderKeyAwsRoleSourceIdentity {
+    fn encode(x: Self) -> Option<std.json.Value> { .Some(.Str(x.text())) }
+}
+
+impl blueprints.runtime.Decode for ProviderKeyAwsRoleSourceIdentity {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if blueprints.runtime.read<str>(value, path, mut unexpected) is .Some(text) { .Some(ProviderKeyAwsRoleSourceIdentity.of(text)) } else { .None }
+    }
+}
+
+pub struct CreateProviderKeyInputAwsRole {
+    pub identity_tracking: Option<bool> = .None
+    pub role_arn: str
+    pub source_identity: Option<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity> = .None
+    pub sts_region: str
+}
+
+impl blueprints.runtime.Encode for CreateProviderKeyInputAwsRole {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "identity_tracking", x.identity_tracking)
+        blueprints.runtime.put(mut out, "role_arn", x.role_arn)
+        blueprints.runtime.put(mut out, "source_identity", x.source_identity)
+        blueprints.runtime.put(mut out, "sts_region", x.sts_region)
+        .Some(out.finish())
+    }
+}
+
+pub struct CreateProviderKeyInput {
+    pub account_id: str
+    pub gateway_id: str
+    pub alias: str
+    pub aws_role: Option<blueprints.cloudflare.ai_gateway.CreateProviderKeyInputAwsRole> = .None
+    pub default_config: bool
+    pub provider_slug: str
+    pub rate_limit: Option<f64> = .None
+    pub rate_limit_period: Option<f64> = .None
+    pub secret: Option<str> = .None
+    pub secret_id: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct CreateProviderKeyOutputAwsRole {
+    pub identity_tracking: Option<bool>
+    pub role_arn: Option<str>
+    pub source_identity: Option<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity>
+    pub sts_region: Option<str>
+    pub oidc_audience: Option<str>
+    pub oidc_issuer: Option<str>
+    pub oidc_subject: Option<str>
+    pub role_session_name: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateProviderKeyOutputAwsRole {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateProviderKeyOutputAwsRole {
+            identity_tracking: blueprints.runtime.optional<bool>(value, "identity_tracking", path, mut unexpected),
+            role_arn: blueprints.runtime.expected<str>(value, "role_arn", path, mut unexpected),
+            source_identity: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity>(value, "source_identity", path, mut unexpected),
+            sts_region: blueprints.runtime.expected<str>(value, "sts_region", path, mut unexpected),
+            oidc_audience: blueprints.runtime.expected<str>(value, "oidc_audience", path, mut unexpected),
+            oidc_issuer: blueprints.runtime.expected<str>(value, "oidc_issuer", path, mut unexpected),
+            oidc_subject: blueprints.runtime.expected<str>(value, "oidc_subject", path, mut unexpected),
+            role_session_name: blueprints.runtime.expected<str>(value, "role_session_name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct CreateProviderKeyOutput {
+    pub alias: Option<str>
+    pub aws_role: Option<blueprints.cloudflare.ai_gateway.CreateProviderKeyOutputAwsRole>
+    pub default_config: Option<bool>
+    pub gateway_id: Option<str>
+    pub id: Option<str>
+    pub last_used_at: Option<str>
+    pub modified_at: Option<str>
+    pub provider_slug: Option<str>
+    pub rate_limit: Option<f64>
+    pub rate_limit_period: Option<f64>
+    pub secret_id: Option<str>
+    pub secret_name: Option<str>
+    pub secret_preview: Option<str>
+}
+
+impl blueprints.runtime.Decode for CreateProviderKeyOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(CreateProviderKeyOutput {
+            alias: blueprints.runtime.expected<str>(value, "alias", path, mut unexpected),
+            aws_role: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.CreateProviderKeyOutputAwsRole>(value, "aws_role", path, mut unexpected),
+            default_config: blueprints.runtime.expected<bool>(value, "default_config", path, mut unexpected),
+            gateway_id: blueprints.runtime.expected<str>(value, "gateway_id", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            last_used_at: blueprints.runtime.expected<str>(value, "last_used_at", path, mut unexpected),
+            modified_at: blueprints.runtime.expected<str>(value, "modified_at", path, mut unexpected),
+            provider_slug: blueprints.runtime.expected<str>(value, "provider_slug", path, mut unexpected),
+            rate_limit: blueprints.runtime.optional<f64>(value, "rate_limit", path, mut unexpected),
+            rate_limit_period: blueprints.runtime.expected<f64>(value, "rate_limit_period", path, mut unexpected),
+            secret_id: blueprints.runtime.optional<str>(value, "secret_id", path, mut unexpected),
+            secret_name: blueprints.runtime.expected<str>(value, "secret_name", path, mut unexpected),
+            secret_preview: blueprints.runtime.expected<str>(value, "secret_preview", path, mut unexpected),
+        })
+    }
+}
+
+pub struct GetProviderKeyInput {
+    pub account_id: str
+    pub gateway_id: str
+    pub id: str
+}
+
+@derive(Eq)
+pub struct GetProviderKeyOutputAwsRole {
+    pub identity_tracking: Option<bool>
+    pub role_arn: Option<str>
+    pub source_identity: Option<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity>
+    pub sts_region: Option<str>
+    pub oidc_audience: Option<str>
+    pub oidc_issuer: Option<str>
+    pub oidc_subject: Option<str>
+    pub role_session_name: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetProviderKeyOutputAwsRole {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetProviderKeyOutputAwsRole {
+            identity_tracking: blueprints.runtime.optional<bool>(value, "identity_tracking", path, mut unexpected),
+            role_arn: blueprints.runtime.expected<str>(value, "role_arn", path, mut unexpected),
+            source_identity: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity>(value, "source_identity", path, mut unexpected),
+            sts_region: blueprints.runtime.expected<str>(value, "sts_region", path, mut unexpected),
+            oidc_audience: blueprints.runtime.expected<str>(value, "oidc_audience", path, mut unexpected),
+            oidc_issuer: blueprints.runtime.expected<str>(value, "oidc_issuer", path, mut unexpected),
+            oidc_subject: blueprints.runtime.expected<str>(value, "oidc_subject", path, mut unexpected),
+            role_session_name: blueprints.runtime.expected<str>(value, "role_session_name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct GetProviderKeyOutput {
+    pub alias: Option<str>
+    pub aws_role: Option<blueprints.cloudflare.ai_gateway.GetProviderKeyOutputAwsRole>
+    pub default_config: Option<bool>
+    pub gateway_id: Option<str>
+    pub id: Option<str>
+    pub last_used_at: Option<str>
+    pub modified_at: Option<str>
+    pub provider_slug: Option<str>
+    pub rate_limit: Option<f64>
+    pub rate_limit_period: Option<f64>
+    pub secret_id: Option<str>
+    pub secret_name: Option<str>
+    pub secret_preview: Option<str>
+}
+
+impl blueprints.runtime.Decode for GetProviderKeyOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(GetProviderKeyOutput {
+            alias: blueprints.runtime.expected<str>(value, "alias", path, mut unexpected),
+            aws_role: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.GetProviderKeyOutputAwsRole>(value, "aws_role", path, mut unexpected),
+            default_config: blueprints.runtime.expected<bool>(value, "default_config", path, mut unexpected),
+            gateway_id: blueprints.runtime.expected<str>(value, "gateway_id", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            last_used_at: blueprints.runtime.expected<str>(value, "last_used_at", path, mut unexpected),
+            modified_at: blueprints.runtime.expected<str>(value, "modified_at", path, mut unexpected),
+            provider_slug: blueprints.runtime.expected<str>(value, "provider_slug", path, mut unexpected),
+            rate_limit: blueprints.runtime.optional<f64>(value, "rate_limit", path, mut unexpected),
+            rate_limit_period: blueprints.runtime.expected<f64>(value, "rate_limit_period", path, mut unexpected),
+            secret_id: blueprints.runtime.optional<str>(value, "secret_id", path, mut unexpected),
+            secret_name: blueprints.runtime.expected<str>(value, "secret_name", path, mut unexpected),
+            secret_preview: blueprints.runtime.expected<str>(value, "secret_preview", path, mut unexpected),
+        })
+    }
+}
+
+pub struct UpdateProviderKeyInputAwsRole {
+    pub identity_tracking: Option<bool> = .None
+    pub role_arn: Option<str> = .None
+    pub source_identity: Option<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity> = .None
+    pub sts_region: Option<str> = .None
+}
+
+impl blueprints.runtime.Encode for UpdateProviderKeyInputAwsRole {
+    fn encode(x: Self) -> Option<std.json.Value> {
+        let out = std.json.object()
+        blueprints.runtime.put(mut out, "identity_tracking", x.identity_tracking)
+        blueprints.runtime.put(mut out, "role_arn", x.role_arn)
+        blueprints.runtime.put(mut out, "source_identity", x.source_identity)
+        blueprints.runtime.put(mut out, "sts_region", x.sts_region)
+        .Some(out.finish())
+    }
+}
+
+pub struct UpdateProviderKeyInput {
+    pub account_id: str
+    pub gateway_id: str
+    pub id: str
+    pub aws_role: Option<blueprints.cloudflare.ai_gateway.UpdateProviderKeyInputAwsRole> = .None
+    pub secret: Option<str> = .None
+}
+
+@derive(Eq)
+pub struct UpdateProviderKeyOutputAwsRole {
+    pub identity_tracking: Option<bool>
+    pub role_arn: Option<str>
+    pub source_identity: Option<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity>
+    pub sts_region: Option<str>
+    pub oidc_audience: Option<str>
+    pub oidc_issuer: Option<str>
+    pub oidc_subject: Option<str>
+    pub role_session_name: Option<str>
+}
+
+impl blueprints.runtime.Decode for UpdateProviderKeyOutputAwsRole {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateProviderKeyOutputAwsRole {
+            identity_tracking: blueprints.runtime.optional<bool>(value, "identity_tracking", path, mut unexpected),
+            role_arn: blueprints.runtime.expected<str>(value, "role_arn", path, mut unexpected),
+            source_identity: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity>(value, "source_identity", path, mut unexpected),
+            sts_region: blueprints.runtime.expected<str>(value, "sts_region", path, mut unexpected),
+            oidc_audience: blueprints.runtime.expected<str>(value, "oidc_audience", path, mut unexpected),
+            oidc_issuer: blueprints.runtime.expected<str>(value, "oidc_issuer", path, mut unexpected),
+            oidc_subject: blueprints.runtime.expected<str>(value, "oidc_subject", path, mut unexpected),
+            role_session_name: blueprints.runtime.expected<str>(value, "role_session_name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct UpdateProviderKeyOutput {
+    pub alias: Option<str>
+    pub aws_role: Option<blueprints.cloudflare.ai_gateway.UpdateProviderKeyOutputAwsRole>
+    pub default_config: Option<bool>
+    pub gateway_id: Option<str>
+    pub id: Option<str>
+    pub last_used_at: Option<str>
+    pub modified_at: Option<str>
+    pub provider_slug: Option<str>
+    pub rate_limit: Option<f64>
+    pub rate_limit_period: Option<f64>
+    pub secret_id: Option<str>
+    pub secret_name: Option<str>
+    pub secret_preview: Option<str>
+}
+
+impl blueprints.runtime.Decode for UpdateProviderKeyOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(UpdateProviderKeyOutput {
+            alias: blueprints.runtime.expected<str>(value, "alias", path, mut unexpected),
+            aws_role: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.UpdateProviderKeyOutputAwsRole>(value, "aws_role", path, mut unexpected),
+            default_config: blueprints.runtime.expected<bool>(value, "default_config", path, mut unexpected),
+            gateway_id: blueprints.runtime.expected<str>(value, "gateway_id", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            last_used_at: blueprints.runtime.expected<str>(value, "last_used_at", path, mut unexpected),
+            modified_at: blueprints.runtime.expected<str>(value, "modified_at", path, mut unexpected),
+            provider_slug: blueprints.runtime.expected<str>(value, "provider_slug", path, mut unexpected),
+            rate_limit: blueprints.runtime.optional<f64>(value, "rate_limit", path, mut unexpected),
+            rate_limit_period: blueprints.runtime.expected<f64>(value, "rate_limit_period", path, mut unexpected),
+            secret_id: blueprints.runtime.optional<str>(value, "secret_id", path, mut unexpected),
+            secret_name: blueprints.runtime.expected<str>(value, "secret_name", path, mut unexpected),
+            secret_preview: blueprints.runtime.expected<str>(value, "secret_preview", path, mut unexpected),
+        })
+    }
+}
+
+pub struct DeleteProviderKeyInput {
+    pub account_id: str
+    pub gateway_id: str
+    pub id: str
+}
+
+@derive(Eq)
+pub struct DeleteProviderKeyOutputAwsRole {
+    pub identity_tracking: Option<bool>
+    pub role_arn: Option<str>
+    pub source_identity: Option<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity>
+    pub sts_region: Option<str>
+    pub oidc_audience: Option<str>
+    pub oidc_issuer: Option<str>
+    pub oidc_subject: Option<str>
+    pub role_session_name: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteProviderKeyOutputAwsRole {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteProviderKeyOutputAwsRole {
+            identity_tracking: blueprints.runtime.optional<bool>(value, "identity_tracking", path, mut unexpected),
+            role_arn: blueprints.runtime.expected<str>(value, "role_arn", path, mut unexpected),
+            source_identity: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.ProviderKeyAwsRoleSourceIdentity>(value, "source_identity", path, mut unexpected),
+            sts_region: blueprints.runtime.expected<str>(value, "sts_region", path, mut unexpected),
+            oidc_audience: blueprints.runtime.expected<str>(value, "oidc_audience", path, mut unexpected),
+            oidc_issuer: blueprints.runtime.expected<str>(value, "oidc_issuer", path, mut unexpected),
+            oidc_subject: blueprints.runtime.expected<str>(value, "oidc_subject", path, mut unexpected),
+            role_session_name: blueprints.runtime.expected<str>(value, "role_session_name", path, mut unexpected),
+        })
+    }
+}
+
+@derive(Eq)
+pub struct DeleteProviderKeyOutput {
+    pub alias: Option<str>
+    pub aws_role: Option<blueprints.cloudflare.ai_gateway.DeleteProviderKeyOutputAwsRole>
+    pub default_config: Option<bool>
+    pub gateway_id: Option<str>
+    pub id: Option<str>
+    pub last_used_at: Option<str>
+    pub modified_at: Option<str>
+    pub provider_slug: Option<str>
+    pub rate_limit: Option<f64>
+    pub rate_limit_period: Option<f64>
+    pub secret_id: Option<str>
+    pub secret_name: Option<str>
+    pub secret_preview: Option<str>
+}
+
+impl blueprints.runtime.Decode for DeleteProviderKeyOutput {
+    fn decode(value: std.json.Value, path: str, mut unexpected: Vec<str>) -> Option<Self> {
+        if !blueprints.runtime.is_object(value, path, mut unexpected) { return .None }
+        .Some(DeleteProviderKeyOutput {
+            alias: blueprints.runtime.expected<str>(value, "alias", path, mut unexpected),
+            aws_role: blueprints.runtime.optional<blueprints.cloudflare.ai_gateway.DeleteProviderKeyOutputAwsRole>(value, "aws_role", path, mut unexpected),
+            default_config: blueprints.runtime.expected<bool>(value, "default_config", path, mut unexpected),
+            gateway_id: blueprints.runtime.expected<str>(value, "gateway_id", path, mut unexpected),
+            id: blueprints.runtime.expected<str>(value, "id", path, mut unexpected),
+            last_used_at: blueprints.runtime.expected<str>(value, "last_used_at", path, mut unexpected),
+            modified_at: blueprints.runtime.expected<str>(value, "modified_at", path, mut unexpected),
+            provider_slug: blueprints.runtime.expected<str>(value, "provider_slug", path, mut unexpected),
+            rate_limit: blueprints.runtime.optional<f64>(value, "rate_limit", path, mut unexpected),
+            rate_limit_period: blueprints.runtime.expected<f64>(value, "rate_limit_period", path, mut unexpected),
+            secret_id: blueprints.runtime.optional<str>(value, "secret_id", path, mut unexpected),
+            secret_name: blueprints.runtime.expected<str>(value, "secret_name", path, mut unexpected),
+            secret_preview: blueprints.runtime.expected<str>(value, "secret_preview", path, mut unexpected),
         })
     }
 }

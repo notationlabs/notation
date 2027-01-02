@@ -8,7 +8,7 @@ import {
   createdId,
   createError,
   readOne,
-  remove,
+  removeWhenFree,
   setTags,
   tagsValue,
 } from "src/resources/ec2/shared";
@@ -219,7 +219,8 @@ export const EC2Subnet = ec2SubnetSchema.defineOperations({
     }
   },
 
-  delete: (key) => remove(() => ec2Client().deleteSubnet(key)),
+  delete: (key, _state, context) =>
+    removeWhenFree(key.SubnetId, context, () => ec2Client().deleteSubnet(key)),
 });
 
 export type EC2SubnetInstance = InstanceType<typeof EC2Subnet>;

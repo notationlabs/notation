@@ -1,0 +1,56 @@
+{
+  "blueprint": "aws/mediapackage/origin-endpoint",
+  "level": "untested",
+  "deletes": "playback URL",
+  "fields": {
+    "Authorization": {
+      "rejectClear": "AWS does not document how to remove CDN authorization. Set it to another value instead.",
+      "external": true
+    },
+    "ChannelId": {
+      "external": true
+    },
+    "CmafPackage": {
+      "external": true,
+      "rejectClear": "MediaPackage can't change the packager of an endpoint. Declare a new endpoint instead."
+    },
+    "DashPackage": {
+      "external": true,
+      "rejectClear": "MediaPackage can't change the packager of an endpoint. Declare a new endpoint instead."
+    },
+    "HlsPackage": {
+      "external": true,
+      "rejectClear": "MediaPackage can't change the packager of an endpoint. Declare a new endpoint instead."
+    },
+    "MssPackage": {
+      "external": true,
+      "rejectClear": "MediaPackage can't change the packager of an endpoint. Declare a new endpoint instead."
+    },
+    "Description": {
+      "rejectClear": "AWS does not document how to remove the description. Set it to another value instead."
+    },
+    "ManifestName": {
+      "rejectClear": "AWS does not document how to remove the manifest name. Set it to another value instead."
+    },
+    "Origination": {
+      "rejectClear": "AWS does not document how to remove the origination setting. Set it to another value instead."
+    },
+    "StartoverWindowSeconds": {
+      "clear": 0
+    },
+    "TimeDelaySeconds": {
+      "clear": 0
+    },
+    "Whitelist": {
+      "rejectClear": "AWS does not document how to remove the allowed addresses. Set it to another value instead."
+    }
+  },
+  "exclusive": [
+    ["CmafPackage", "DashPackage"],
+    ["CmafPackage", "HlsPackage"],
+    ["CmafPackage", "MssPackage"],
+    ["DashPackage", "HlsPackage"],
+    ["DashPackage", "MssPackage"],
+    ["HlsPackage", "MssPackage"]
+  ]
+}

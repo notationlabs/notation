@@ -13,6 +13,10 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { appSyncClient } from "src/resources/appsync/client";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 const values = (
   await optionalPackage(
@@ -300,6 +304,23 @@ const readParams = (output: NonNullable<GetResolverOutput>) => ({
   MetricsConfig: output.resolver?.metricsConfig,
 });
 
+const readOutput = async (key: AppSyncResolverKey) => {
+  let output: GetResolverOutput | undefined;
+  const appSync = appSyncClient();
+  try {
+    output = await appSync.getResolver(keyRequest(key));
+  } catch (error) {
+    const known = matchError(error, appSync.getResolver);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("AppSyncResolver was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. The logic AppSync runs for a field in a
  * GraphQL schema.
@@ -310,16 +331,14 @@ export const AppSyncResolver = appSyncResolver
   .defineSchema(appSyncResolverItems)
   .defineOperations({
     create: async (params) => {
-      const appSync = appSyncClient();
-      try {
-        await appSync.getResolver(keyRequest(params));
+      const existing = await readOutput(params).catch((error) => {
+        if (ResourceNotFoundError.is(error)) return undefined;
+        throw error;
+      });
+      if (existing) {
         throw new Error("Refusing to take over an existing AppSyncResolver.");
-      } catch (error) {
-        const known = matchError(error, appSync.getResolver);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
       }
+      const appSync = appSyncClient();
       try {
         await appSync.createResolver(createRequest(params));
       } catch (error) {
@@ -330,28 +349,30 @@ export const AppSyncResolver = appSyncResolver
     },
 
     read: async (key) => {
-      let output: GetResolverOutput | undefined;
-      const appSync = appSyncClient();
-      try {
-        output = await appSync.getResolver(keyRequest(key));
-      } catch (error) {
-        const known = matchError(error, appSync.getResolver);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("AppSyncResolver was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "DataSourceName",
+        "RequestMappingTemplate",
+        "ResponseMappingTemplate",
+        "PipelineConfig",
+        "SyncConfig",
+        "CachingConfig",
+        "MaxBatchSize",
+        "Runtime",
+        "Code",
+      ]);
       const appSync = appSyncClient();
       try {
-        await appSync.updateResolver(updateRequest(key, params));
+        await appSync.updateResolver(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/config-service/aggregation-authorization",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "PutAggregationAuthorization names the authorization by the account and the Region, which are the whole key. Repeating it keeps the authorization and its tags.",
+    "readEvidence": "DescribeAggregationAuthorizations returns every authorization of the account and Region that makes the call, with the 12-digit account ID and the Region that the create takes."
+  },
+  "fields": {
+    "AuthorizedAccountId": {
+      "external": true
+    }
+  }
+}

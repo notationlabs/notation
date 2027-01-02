@@ -297,6 +297,13 @@ priv fn scenarios() -> Vec<Scenario> {
         there: [ok("GET $A/access/policies/p1", r#"{"id":"p1","name":"Staff","decision":"allow","include":[{"email_domain":{"domain":"example.com"}}],"created_at":"x"}"#)],
     })
     out.push(Scenario {
+        name: "access identity provider", kind: "access/AccessIdentityProvider",
+        params: r#"{"AccountId":"a","Config":{"client_id":"c"},"ClientSecret":"hunter2","IdentityProviderName":"Google","Type":"google"}"#,
+        ids: r#"{"IdentityProviderId":"i1"}"#,
+        empty: [ok("POST $A/access/identity_providers", r#"{"id":"i1"}"#)],
+        there: [ok("GET $A/access/identity_providers/i1", r#"{"id":"i1","name":"Google","type":"google","config":{"client_id":"c","client_secret":"hunter2","pkce_enabled":false,"redirect_url":"https://x"},"scim_config":{"enabled":false,"secret":"hunter2","scim_base_url":"https://x"}}"#)],
+    })
+    out.push(Scenario {
         name: "DNS record", kind: "dns/DNSRecord",
         params: r#"{"ZoneId":"z","Type":"A","RecordName":"api.example.com","Content":"192.0.2.1","Ttl":1,"Proxied":false,"Comment":""}"#,
         ids: r#"{"RecordId":"d1"}"#,
@@ -632,9 +639,16 @@ test "a read that gets no answer says neither gone nor done" {
     }
 }
 
-test "an update or delete that gets no answer says neither gone nor done" {
+// The update and the delete have a test each, because the VM limits the memory of
+// a test.
+test "an update that gets no answer says neither gone nor done" {
     provide { std.sys.MemFs } {
         check_lost_replies(.Update)
+    }
+}
+
+test "a delete that gets no answer says neither gone nor done" {
+    provide { std.sys.MemFs } {
         check_lost_replies(.Delete)
     }
 }
@@ -912,6 +926,35 @@ test "tunnel answers" {
     provide { std.sys.MemFs } {
         let created = run(scenario("tunnel"), .Create)
         assert created.output.len() == 1
+    }
+}
+
+test "access identity provider answers" {
+    let path = "$A/access/identity_providers"
+    let request = r#"{"config":{"client_id":"c","client_secret":"hunter2"},"name":"Google","type":"google"}"#
+    let post = ok("POST $path", r#"{"id":"i1"}"#)
+    post.sent = .Some(request.clone())
+    let put = ok("PUT $path/i1", "{}")
+    put.sent = .Some(request)
+    check_cases("access identity provider", [
+        Case { op: .Create, replies: [post], result: "ok" },
+        Case { op: .Create, replies: [ok("POST $path", "{}")], result: "Unknown" },
+        Case { op: .Update, replies: [put], result: "ok" },
+        Case { op: .Read, replies: [refused("GET $path/i1", 404, 1)], result: "NotFound" },
+        Case { op: .Read, replies: [ok("GET $path/i1", "null")], result: "NotFound" },
+        Case { op: .Read, replies: [refused("GET $path/i1", 403, 10000)], result: "Refused" },
+        Case { op: .Delete, replies: [refused("DELETE $path/i1", 404, 1)], result: "ok" },
+    ])
+    let s = scenario("access identity provider")
+    provide { std.sys.MemFs } {
+        // Neither secret of the answer may get into the state.
+        let output = run(s, .Read).output
+        assert output.get_cloned("Config") == .Some(std.json.Value.parse(r#"{"client_id":"c"}"#) catch { std.json.Bad { .. } => assert false })
+        assert (output.get_cloned("ScimConfig") ?? .Null).is_null()
+        assert output.get_cloned("ClientSecret").is_none()
+        s.params = r#"{"AccountId":"a","Config":{},"IdentityProviderName":"Google","Type":"google"}"#
+        let removed = run(s, .Update)
+        assert removed.result == "Refused" && removed.calls.is_empty()
     }
 }
 

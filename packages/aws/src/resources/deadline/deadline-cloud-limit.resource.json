@@ -1,0 +1,16 @@
+{
+  "name": "DeadlineCloudLimit",
+  "blueprint": "aws/deadline/limit",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "AWS assigns limitId, and the blueprint lists no lookup by name. It records that the server uses clientToken to recognize retries of the same request, and the resource doesn't send one.",
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "farmId": {
+      "external": true
+    },
+    "description": {
+      "rejectClear": "Set an empty description instead."
+    }
+  }
+}

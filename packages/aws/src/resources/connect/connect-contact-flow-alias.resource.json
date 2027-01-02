@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/connect/contact-flow-alias",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateContactFlowAlias, so a create with a name that is taken fails.",
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "ContactFlowId": {
+      "external": true
+    },
+    "ContactFlowVersion": {
+      "external": true,
+      "writeOnly": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    }
+  }
+}

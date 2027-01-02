@@ -12,5 +12,10 @@
     "Bucket": {
       "external": true
     }
-  }
+  },
+  "exclusive": [
+    ["RedirectAllRequestsTo", "IndexDocument"],
+    ["RedirectAllRequestsTo", "ErrorDocument"],
+    ["RedirectAllRequestsTo", "RoutingRules"]
+  ]
 }

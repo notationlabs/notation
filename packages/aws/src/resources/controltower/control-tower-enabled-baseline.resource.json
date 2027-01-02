@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/controltower/enabled-baseline",
+  "level": "untested",
+  "deletes": "deployed resources",
+  "newKeyEvidence": "The blueprint says that a baseline that is already enabled on the target prevents duplicate enablement, and that EnableBaseline then fails with ValidationException. Otherwise EnableBaseline assigns a new ARN.",
+  "documents": {
+    "parameters[].value": "The AWS API model gives the value the free-form document type, so the client sends any JSON value unchanged. The definition of the baseline decides which values it takes."
+  },
+  "fields": {
+    "baselineIdentifier": {
+      "external": true
+    },
+    "targetIdentifier": {
+      "external": true
+    },
+    "parameters": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes the parameters. Set another value instead."
+    }
+  },
+  "waitStates": {
+    "statusSummary.status": ["UNDER_CHANGE"]
+  }
+}

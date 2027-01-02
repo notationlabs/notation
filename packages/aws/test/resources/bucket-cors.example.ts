@@ -24,6 +24,8 @@ export function example(prefix: string) {
         },
       ],
     },
+    // The blueprint saw reads that missed the first rules for about 45 seconds.
+    createLag: 55,
     // No `drift`, and no recreate: for up to 46 seconds after a write or a
     // delete outside deploy, a read can return the old rules. Deploy then sees
     // no drift, or refuses to create the rules that it still finds.

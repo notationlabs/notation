@@ -3,6 +3,7 @@ import { AwsError } from "@notation/blueprints-aws-ssm";
 import {
   ResourceAlreadyExistsError,
   ResourceNotFoundError,
+  ResourceOperationPendingError,
   type BaseResource,
 } from "@notation/resource";
 import { systemsManagerClient } from "src/resources/ssm/client";
@@ -66,6 +67,9 @@ it("sends the stored value when only another field changes", async () => {
   const get = answer("getParameter", () => ({
     Parameter: { Value: "stored" },
   }));
+  answer("describeParameters", () => ({
+    Parameters: [{ Name: config.Name, KeyId: "alias/aws/ssm" }],
+  }));
   const put = answer("putParameter", () => {});
   // Deploy leaves out a credential that the parameter already has.
   const params = { ...config, Value: undefined as never, Description: "New" };
@@ -79,6 +83,35 @@ it("sends the stored value when only another field changes", async () => {
   expect(put).toHaveBeenCalledWith(
     expect.objectContaining({ Value: "stored", Overwrite: true }),
   );
+});
+
+it("waits for the key of a parameter that AWS doesn't list yet", async () => {
+  answer("describeParameters", () => ({ Parameters: [] }));
+  const put = answer("putParameter", () => {});
+  const key = { Name: config.Name };
+  const patch = { Value: "secret" } as never;
+  const error = await parameter.update!(key, patch, config, {} as never).catch(
+    (error) => error,
+  );
+  expect(ResourceOperationPendingError.is(error)).toBe(true);
+  expect(put).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["keeps the key that someone else has set", {}, "alias/theirs"],
+  ["removes the key that the last deploy had", { KeyId: undefined }, undefined],
+])("%s", async (_, patch, KeyId) => {
+  answer("describeParameters", () => ({
+    Parameters: [{ Name: config.Name, KeyId: "alias/theirs" }],
+  }));
+  const put = answer("putParameter", () => {});
+  await parameter.update!(
+    { Name: config.Name },
+    { Value: "secret", ...patch } as never,
+    config,
+    {} as never,
+  );
+  expect(put.mock.calls[0]![0]).toMatchObject({ Value: "secret", KeyId });
 });
 
 it("makes no new version when only the tags change", async () => {

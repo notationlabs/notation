@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/bedrock-agent/prompt",
+  "level": "untested",
+  "deletes": "prompt, with all its versions",
+  "newKeyEvidence": "The blueprint says that AWS assigns id, and that the client token identifies retries of the same request. The resource never repeats a token, and the blueprint lists ConflictException with status 409 for CreatePrompt as a refusal.",
+  "omitRequests": ["clientToken", "promptVersion", "includedData"],
+  "tags": {
+    "resource": "arn"
+  },
+  "fields": {
+    "customerEncryptionKeyArn": {
+      "external": true
+    },
+    "variants": {
+      "external": true
+    }
+  },
+  "omitFields": [
+    "variants[].additionalModelRequestFields",
+    "variants[].templateConfiguration.chat.toolConfiguration.tools[].toolSpec"
+  ]
+}

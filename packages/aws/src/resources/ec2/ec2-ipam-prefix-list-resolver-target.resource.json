@@ -1,0 +1,30 @@
+{
+  "blueprint": "aws/ec2/ipam-prefix-list-resolver-target",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "DryRun",
+    "ClientToken",
+    "IpamPrefixListResolverTargetIds",
+    "IpamPrefixListResolverId"
+  ],
+  "fields": {
+    "IpamPrefixListResolverId": {
+      "external": true
+    },
+    "PrefixListId": {
+      "external": true
+    },
+    "DesiredVersion": {
+      "rejectClear": "AWS doesn't say how to remove DesiredVersion.",
+      "notSentBack": "AWS can refuse it while TrackLatestVersion is on."
+    }
+  },
+  "waitForDelete": true,
+  "waitStates": {
+    "State": ["create-in-progress", "modify-in-progress"]
+  },
+  "deletedStates": {
+    "State": ["delete-complete"]
+  }
+}

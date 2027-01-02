@@ -1,0 +1,42 @@
+{
+  "blueprint": "aws/ec2/nat-gateway",
+  "level": "standard",
+  "cost": true,
+  "deletes": false,
+  "rejectReplacement": "Replacing this EC2NatGateway would cut off the subnets that use it. Declare another one with its own ID, move the routes to it, then remove this one.",
+  "omitRequests": [
+    "DryRun",
+    "Filter",
+    "Filter[].Name",
+    "Filter[].Values",
+    "NatGatewayIds"
+  ],
+  "updateCalls": [],
+  "replayToken": "ClientToken",
+  "newKeyEvidence": "The blueprint says that EC2 doesn't repeat a successful create request with the same client token and parameters. It lists no other way in which CreateNatGateway returns an existing gateway.",
+  "fields": {
+    "AllocationId": {
+      "external": true
+    },
+    "SubnetId": {
+      "external": true
+    },
+    "VpcId": {
+      "external": true
+    },
+    "SecondaryPrivateIpAddresses": {
+      "rejectReplace": "Deploy can't change the secondary addresses of a NAT gateway."
+    },
+    "SecondaryPrivateIpAddressCount": {
+      "rejectReplace": "Deploy can't change the secondary addresses of a NAT gateway."
+    },
+    "SecondaryAllocationIds": {
+      "external": true,
+      "rejectReplace": "Deploy can't change the secondary addresses of a NAT gateway."
+    },
+    "AvailabilityZoneAddresses": {
+      "external": true,
+      "rejectReplace": "Deploy can't change the secondary addresses of a NAT gateway."
+    }
+  }
+}

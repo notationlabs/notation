@@ -4,12 +4,15 @@ namespace notation.cloudflare.user_load_balancer_monitor
 // TypeScript: packages/cloudflare/src/resources/load-balancers/user-load-balancer-monitor.ts
 
 pub fn kind() -> notation.Kind {
+    let defaults: Map<str, std.json.Value> = Map.new()
+    defaults.insert("MonitorType", notation.value("http"))
     notation.Kind {
         primary: "UserMonitorId",
         secondary: [],
         required: ["UserMonitorId"],
         stable: ["UserMonitorId"],
         updatable: ["AllowInsecure", "ConsecutiveDown", "ConsecutiveUp", "Description", "ExpectedBody", "ExpectedCodes", "FollowRedirects", "Header", "Interval", "Method", "Path", "Port", "ProbeZone", "Retries", "Timeout", "MonitorType"],
+        defaults,
         protect: true,
         loss: "Replacing this UserLoadBalancerMonitor would delete its monitor ID, which pools use.",
         deletes: "monitor ID, which pools use",
@@ -96,7 +99,7 @@ pub fn update(i: notation.Instance) needs { blueprints.cloudflare.Http } fails {
         probe_zone: notation.cloudflare.param(i, "ProbeZone").as_str(),
         retries: notation.cloudflare.param(i, "Retries").as_i64(),
         timeout: notation.cloudflare.param(i, "Timeout").as_i64(),
-        type: notation.cloudflare.param(i, "MonitorType").as_str().map { move text => blueprints.cloudflare.load_balancers.UserMonitorType.of(text) },
+        type: .Some(blueprints.cloudflare.load_balancers.UserMonitorType.of(notation.cloudflare.param(i, "MonitorType").as_str() ?? "http")),
     }) catch {
         error => fail notation.cloudflare.fault(error),
     }

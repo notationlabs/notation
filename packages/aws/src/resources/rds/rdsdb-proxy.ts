@@ -15,6 +15,7 @@ import {
 import { rdsClient } from "src/resources/rds/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
+import { withoutFilledIn } from "src/resources/utils/only-configured";
 import {
   replaceTags,
   tagList,
@@ -74,7 +75,6 @@ const rdsdbProxy = resource<RDSDBProxySchema>({
   provider: "@notation/aws/resources/rds",
   deletes: false,
   requireCreateResult: true,
-  untested: true,
 });
 
 const rdsdbProxyItems = {
@@ -316,8 +316,8 @@ const readTags = async (target: string) => {
 };
 
 /**
- * Untested. Replacement is disabled. A managed connection pooler between
- * applications and an RDS or Aurora database.
+ * A managed connection pooler between applications and an RDS or Aurora
+ * database.
  *
  * Follows the blueprint `aws/rds/db-proxy` at version 1.0.0.
  */
@@ -342,7 +342,7 @@ export const RDSDBProxy = rdsdbProxy
       }
     },
 
-    read: async (key, context) => {
+    read: async (key, context, params) => {
       const output = await readOutput(key);
       checkState(
         "RDSDBProxy",
@@ -359,11 +359,15 @@ export const RDSDBProxy = rdsdbProxy
         },
         context,
       );
-      return {
-        ...key,
-        ...readParams(output),
-        Tags: await readTags(tagTarget(output.DBProxyArn, "DBProxyArn")),
-      };
+      return withoutFilledIn(
+        {
+          ...key,
+          ...readParams(output),
+          Tags: await readTags(tagTarget(output.DBProxyArn, "DBProxyArn")),
+        },
+        params,
+        ["Auth"],
+      );
     },
 
     update: async (key, patch, params, _state, context) =>
@@ -445,6 +449,11 @@ export const RDSDBProxy = rdsdbProxy
           deleting: true,
         });
       }),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this RDSDBProxy would cut off its clients. Declare another one with its own ID and name, move the clients to it, then remove this one."
+        : undefined,
   });
 
 export type RDSDBProxyInstance = InstanceType<typeof RDSDBProxy>;

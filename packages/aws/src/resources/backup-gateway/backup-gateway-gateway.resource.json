@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/backup-gateway/gateway",
+  "level": "untested",
+  "deletes": "activation",
+  "secrets": { "ActivationKey": true },
+  "updateCalls": ["UpdateGatewayInformation"],
+  "tags": { "resource": "GatewayArn" },
+  "newKeyEvidence": "The blueprint says that CreateGateway returns the ARN of the new gateway. It lists no unique name, and the request has no idempotency token."
+}

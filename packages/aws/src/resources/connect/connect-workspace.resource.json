@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/connect/workspace",
+  "level": "untested",
+  "deletes": "pages, media and resource assignments",
+  "newKeyEvidence": "The blueprint lists DuplicateResourceException, with the kind already exists, for CreateWorkspace, so a create with a name that is taken fails.",
+  "updateCalls": ["UpdateWorkspaceMetadata", "UpdateWorkspaceTheme"],
+  "outputs": ["WorkspaceArn"],
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "Connect might keep the old description. Set another one instead."
+    },
+    "Title": {
+      "rejectClear": "Connect might keep the old title. Set another one instead."
+    },
+    "Theme": {
+      "rejectClear": "Connect might keep the old theme. Set another one instead."
+    }
+  }
+}

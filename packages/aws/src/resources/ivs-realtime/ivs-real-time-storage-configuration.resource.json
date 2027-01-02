@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/ivs-realtime/storage-configuration",
+  "level": "untested",
+  "name": "IVSRealTimeStorageConfiguration",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records that CreateStorageConfiguration returns a storage configuration and its assigned ARN. The request has no idempotency token, and the blueprint calls the name optional and doesn't list it as unique.",
+  "fields": {
+    "s3": {
+      "external": true
+    }
+  }
+}

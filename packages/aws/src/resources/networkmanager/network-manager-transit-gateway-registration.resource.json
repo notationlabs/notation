@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/networkmanager/transit-gateway-registration",
+  "level": "untested",
+  "deletes": "associations between customer gateways and devices",
+  "waitForDelete": true,
+  "deletedStates": {
+    "State.Code": ["DELETED"]
+  },
+  "acceptCreateRace": {
+    "createEvidence": "The request has only the two parts of the key. AWS allows a transit gateway in at most one global network, so the call can't add it to a second one.",
+    "readEvidence": "The read asks for the ARN in the same global network, and an ARN has only one form."
+  },
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "TransitGatewayArn": {
+      "external": true
+    }
+  }
+}

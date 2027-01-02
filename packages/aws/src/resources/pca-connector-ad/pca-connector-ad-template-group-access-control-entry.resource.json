@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/pca-connector-ad/template-group-access-control-entry",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "TemplateArn": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientToken"],
+  "name": "PCAConnectorADTemplateGroupAccessControlEntry"
+}

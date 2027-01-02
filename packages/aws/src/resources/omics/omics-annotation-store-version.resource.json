@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/omics/annotation-store-version",
+  "level": "untested",
+  "deletes": "imported annotations",
+  "omitRequests": ["force"],
+  "tags": {
+    "resource": "versionArn"
+  },
+  "deletedStates": {},
+  "fields": {
+    "name": {
+      "name": "AnnotationStoreName",
+      "external": true
+    },
+    "description": {
+      "clear": ""
+    }
+  }
+}

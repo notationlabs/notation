@@ -1,0 +1,555 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateNotebookInstanceInput,
+  UpdateNotebookInstanceInput,
+  DescribeNotebookInstanceOutput,
+} from "@notation/blueprints-aws-sagemaker";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { sageMakerClient } from "src/resources/sagemaker/client";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+
+const values = (
+  await optionalPackage(
+    "sagemaker",
+    () => import("@notation/blueprints-aws-sagemaker/notebook-instance"),
+  )
+).values;
+
+export type SageMakerNotebookInstanceKey = {
+  NotebookInstanceName: string;
+};
+
+export type SageMakerNotebookInstanceCreateParams = {
+  NotebookInstanceName: string;
+  InstanceType: (typeof values)["InstanceType"][number];
+  SubnetId?: string;
+  SecurityGroupIds?: Array<string>;
+  IpAddressType?: (typeof values)["IpAddressType"][number];
+  RoleArn: string;
+  KmsKeyId?: string;
+  Tags?: v.InferOutput<
+    (typeof sageMakerNotebookInstanceItems)["Tags"]["value"]
+  >;
+  LifecycleConfigName?: string;
+  DirectInternetAccess?: (typeof values)["DirectInternetAccess"][number];
+  VolumeSizeInGB?: number;
+  AcceleratorTypes?: Array<(typeof values)["AcceleratorTypes"][number]>;
+  DefaultCodeRepository?: string;
+  AdditionalCodeRepositories?: Array<string>;
+  RootAccess?: (typeof values)["RootAccess"][number];
+  PlatformIdentifier?: string;
+  InstanceMetadataServiceConfiguration?: v.InferOutput<
+    (typeof sageMakerNotebookInstanceItems)["InstanceMetadataServiceConfiguration"]["value"]
+  >;
+};
+
+export type SageMakerNotebookInstanceUpdateParams = {
+  InstanceType: (typeof values)["InstanceType"][number];
+  IpAddressType?: (typeof values)["IpAddressType"][number];
+  RoleArn: string;
+  LifecycleConfigName?: string;
+  VolumeSizeInGB?: number;
+  AcceleratorTypes?: Array<(typeof values)["AcceleratorTypes"][number]>;
+  DefaultCodeRepository?: string;
+  AdditionalCodeRepositories?: Array<string>;
+  RootAccess?: (typeof values)["RootAccess"][number];
+  PlatformIdentifier?: string;
+  InstanceMetadataServiceConfiguration?: v.InferOutput<
+    (typeof sageMakerNotebookInstanceItems)["InstanceMetadataServiceConfiguration"]["value"]
+  >;
+};
+
+export type SageMakerNotebookInstanceReadResult = {
+  NotebookInstanceArn?: string;
+  NotebookInstanceStatus?: (typeof values)["NotebookInstanceStatus"][number];
+  FailureReason?: string;
+  Url?: string;
+  SecurityGroups?: Array<string>;
+  NetworkInterfaceId?: string;
+  LastModifiedTime?: Date;
+  CreationTime?: Date;
+  NotebookInstanceLifecycleConfigName?: string;
+};
+
+export type SageMakerNotebookInstanceSchema = {
+  Key: SageMakerNotebookInstanceKey;
+  CreateParams: SageMakerNotebookInstanceCreateParams;
+  UpdateParams: SageMakerNotebookInstanceUpdateParams;
+  ReadResult: SageMakerNotebookInstanceReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type SageMakerNotebookInstanceDependencies = {
+  subnet: EC2SubnetInstance;
+  securityGroup: EC2SecurityGroupInstance;
+  role: IAMRoleInstance;
+  key: KMSKeyInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/sagemaker/notebook-instance-lifecycle-config, which has
+//   no resource in the package yet.
+const sageMakerNotebookInstance = resource<SageMakerNotebookInstanceSchema>({
+  type: "aws/sagemaker/SageMakerNotebookInstance",
+  provider: "@notation/aws/resources/sagemaker",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const sageMakerNotebookInstanceItems = {
+  // TODO: check: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9])*$.
+  /**
+   * The name of the new notebook instance.
+   *
+   * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9])*$
+   */
+  NotebookInstanceName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The type of ML compute instance to launch for the notebook instance. */
+  InstanceType: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.InstanceType),
+  },
+  // TODO: check: 0 to 32 characters, matching ^[-0-9a-zA-Z]+$.
+  /**
+   * The ID of the subnet in a VPC to which you would like to have a connectivity from your ML compute instance.
+   *
+   * Constraint: 0 to 32 characters, matching ^[-0-9a-zA-Z]+$
+   */
+  SubnetId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 5 entries, each entry 0 to 32 characters, each entry
+  //   matching ^[-0-9a-zA-Z]+$.
+  // TODO: DescribeNotebookInstance doesn't return it.
+  /**
+   * The VPC security group IDs, in the form sg-xxxxxxxx.
+   *
+   * Constraint: 0 to 5 entries, each entry 0 to 32 characters, each entry matching ^[-0-9a-zA-Z]+$
+   */
+  SecurityGroupIds: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: The IP address type for the notebook instance. Specify ipv4 for
+  //   IPv4-only connectivity or dualstack for both IPv4 and IPv6 connectivity.
+  //   The notebook instance must be stopped before updating this setting. When
+  //   you specify dualstack, the subnet must support IPv6 addressing.
+  /** The IP address type for the notebook instance. */
+  IpAddressType: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.IpAddressType),
+  },
+  // TODO: check: 20 to 2048 characters, matching
+  //   ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$.
+  /**
+   * When you send any requests to Amazon Web Services resources from the notebook instance, SageMaker AI assumes this role to perform tasks on your behalf.
+   *
+   * Constraint: 20 to 2048 characters, matching ^arn:aws[a-z\-]*:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$
+   */
+  RoleArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$.
+  /**
+   * The Amazon Resource Name (ARN) of a Amazon Web Services Key Management Service key that SageMaker AI uses to encrypt data on the storage volume attached to your notebook instance.
+   *
+   * Constraint: 0 to 2048 characters, matching ^[a-zA-Z0-9:/_-]*$
+   */
+  KmsKeyId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: immutable, since it is changed by AddTags of aws/sagemaker/tags,
+  //   DeleteTags of aws/sagemaker/tags, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: DescribeNotebookInstance doesn't return it.
+  /**
+   * An array of key-value pairs.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The tag key.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Key: v.string(),
+        /**
+         * The tag value.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  // TODO: check: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9])*$.
+  // TODO: DescribeNotebookInstance doesn't return it.
+  /**
+   * The name of a lifecycle configuration to associate with the notebook instance.
+   *
+   * Constraint: 0 to 63 characters, matching ^[a-zA-Z0-9](-*[a-zA-Z0-9])*$
+   */
+  LifecycleConfigName: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Sets whether SageMaker AI provides internet access to the notebook instance. */
+  DirectInternetAccess: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.DirectInternetAccess),
+  },
+  // TODO: check: 5 to 16384.
+  // TODO: The size, in GB, of the ML storage volume to attach to the notebook
+  //   instance. The default value is 5 GB. ML storage volumes are encrypted, so
+  //   SageMaker AI can't determine the amount of available free space on the
+  //   volume. Because of this, you can increase the volume size when you update a
+  //   notebook instance, but you can't decrease the volume size. If you want to
+  //   decrease the size of the ML storage volume in use, create a new notebook
+  //   instance with the desired size.
+  /**
+   * The size, in GB, of the ML storage volume to attach to the notebook instance.
+   *
+   * Constraint: 5 to 16384
+   */
+  VolumeSizeInGB: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: This parameter is no longer supported. Elastic Inference (EI) is no
+  //   longer available. This parameter was used to specify a list of the EI
+  //   instance types to remove from this notebook instance.
+  /** This parameter is no longer supported. */
+  AcceleratorTypes: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.picklist(values.AcceleratorTypes)),
+  },
+  // TODO: check: 1 to 1024 characters, matching
+  //   ^https://([^/]+)/?(.*)$|^[a-zA-Z0-9](-*[a-zA-Z0-9])*$.
+  // TODO: The name or URL of the default Git repository to remove from this
+  //   notebook instance. This operation is idempotent. If you specify a Git
+  //   repository that is not associated with the notebook instance when you call
+  //   this method, it does not throw an error.
+  /**
+   * A Git repository to associate with the notebook instance as its default code repository.
+   *
+   * Constraint: 1 to 1024 characters, matching ^https://([^/]+)/?(.*)$|^[a-zA-Z0-9](-*[a-zA-Z0-9])*$
+   */
+  DefaultCodeRepository: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 3 entries, each entry 1 to 1024 characters, each entry
+  //   matching ^https://([^/]+)/?(.*)$|^[a-zA-Z0-9](-*[a-zA-Z0-9])*$.
+  // TODO: A list of names or URLs of the default Git repositories to remove
+  //   from this notebook instance. This operation is idempotent. If you specify a
+  //   Git repository that is not associated with the notebook instance when you
+  //   call this method, it does not throw an error.
+  /**
+   * An array of up to three Git repositories to associate with the notebook instance.
+   *
+   * Constraint: 0 to 3 entries, each entry 1 to 1024 characters, each entry matching ^https://([^/]+)/?(.*)$|^[a-zA-Z0-9](-*[a-zA-Z0-9])*$
+   */
+  AdditionalCodeRepositories: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** Whether root access is enabled or disabled for users of the notebook instance. */
+  RootAccess: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.RootAccess),
+  },
+  // TODO: check: 0 to 20 characters, matching
+  //   ^(notebook-al1-v1|notebook-al2-v1|notebook-al2-v2|notebook-al2-v3|notebook-al2023-v1|notebook-al2023-v2)$.
+  /**
+   * The platform identifier of the notebook instance runtime environment.
+   *
+   * Constraint: 0 to 20 characters, matching ^(notebook-al1-v1|notebook-al2-v1|notebook-al2-v2|notebook-al2-v3|notebook-al2023-v1|notebook-al2023-v2)$
+   */
+  PlatformIdentifier: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO:
+  //   InstanceMetadataServiceConfiguration.MinimumInstanceMetadataServiceVersion:
+  //   check: 0 to 1 characters, matching ^(1|2)$.
+  /** Information on the IMDS configuration of the notebook instance */
+  InstanceMetadataServiceConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * Indicates the minimum IMDS version that the notebook instance supports.
+       *
+       * Constraint: 0 to 1 characters, matching ^(1|2)$
+       */
+      MinimumInstanceMetadataServiceVersion: v.string(),
+    }),
+  },
+  /** The Amazon Resource Name (ARN) of the notebook instance. */
+  NotebookInstanceArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The status of the notebook instance. */
+  NotebookInstanceStatus: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.NotebookInstanceStatus),
+  },
+  /** If status is Failed, the reason it failed. */
+  FailureReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The URL that you use to connect to the Jupyter notebook that is running in your notebook instance. */
+  Url: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The IDs of the VPC security groups. */
+  SecurityGroups: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** The network interface IDs that SageMaker AI created at the time of creating the instance. */
+  NetworkInterfaceId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A timestamp. */
+  LastModifiedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** A timestamp. */
+  CreationTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  // TODO: Set to true to remove the notebook instance lifecycle configuration
+  //   currently associated with the notebook instance. This operation is
+  //   idempotent. If you specify a lifecycle configuration that is not associated
+  //   with the notebook instance when you call this method, it does not throw an
+  //   error.
+  /** Returns the name of a notebook instance lifecycle configuration. */
+  NotebookInstanceLifecycleConfigName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: SageMakerNotebookInstanceCreateParams,
+): CreateNotebookInstanceInput => ({
+  NotebookInstanceName: params.NotebookInstanceName,
+  InstanceType: params.InstanceType,
+  SubnetId: params.SubnetId,
+  SecurityGroupIds: params.SecurityGroupIds,
+  IpAddressType: params.IpAddressType,
+  RoleArn: params.RoleArn,
+  KmsKeyId: params.KmsKeyId,
+  Tags: params.Tags,
+  LifecycleConfigName: params.LifecycleConfigName,
+  DirectInternetAccess: params.DirectInternetAccess,
+  VolumeSizeInGB: params.VolumeSizeInGB,
+  AcceleratorTypes: params.AcceleratorTypes,
+  DefaultCodeRepository: params.DefaultCodeRepository,
+  AdditionalCodeRepositories: params.AdditionalCodeRepositories,
+  RootAccess: params.RootAccess,
+  PlatformIdentifier: params.PlatformIdentifier,
+  InstanceMetadataServiceConfiguration:
+    params.InstanceMetadataServiceConfiguration,
+});
+
+const updateRequest = (
+  key: SageMakerNotebookInstanceKey,
+  params: SageMakerNotebookInstanceUpdateParams,
+): UpdateNotebookInstanceInput => ({
+  NotebookInstanceName: key.NotebookInstanceName,
+  InstanceType: params.InstanceType,
+  IpAddressType: params.IpAddressType,
+  PlatformIdentifier: params.PlatformIdentifier,
+  RoleArn: params.RoleArn,
+  LifecycleConfigName: params.LifecycleConfigName,
+  VolumeSizeInGB: params.VolumeSizeInGB,
+  DefaultCodeRepository: params.DefaultCodeRepository,
+  AdditionalCodeRepositories: params.AdditionalCodeRepositories,
+  AcceleratorTypes: params.AcceleratorTypes,
+  RootAccess: params.RootAccess,
+  InstanceMetadataServiceConfiguration:
+    params.InstanceMetadataServiceConfiguration,
+});
+
+const keyRequest = (key: SageMakerNotebookInstanceKey) => ({
+  NotebookInstanceName: key.NotebookInstanceName,
+});
+
+const readParams = (output: DescribeNotebookInstanceOutput) => ({
+  InstanceType: output.InstanceType,
+  SubnetId: output.SubnetId,
+  IpAddressType: output.IpAddressType,
+  RoleArn: output.RoleArn,
+  KmsKeyId: output.KmsKeyId,
+  DirectInternetAccess: output.DirectInternetAccess,
+  VolumeSizeInGB: output.VolumeSizeInGB,
+  AcceleratorTypes: output.AcceleratorTypes,
+  DefaultCodeRepository: output.DefaultCodeRepository,
+  AdditionalCodeRepositories: output.AdditionalCodeRepositories,
+  RootAccess: output.RootAccess,
+  PlatformIdentifier: output.PlatformIdentifier,
+  InstanceMetadataServiceConfiguration:
+    output.InstanceMetadataServiceConfiguration,
+  NotebookInstanceArn: output.NotebookInstanceArn,
+  NotebookInstanceStatus: output.NotebookInstanceStatus,
+  FailureReason: output.FailureReason,
+  Url: output.Url,
+  SecurityGroups: output.SecurityGroups,
+  NetworkInterfaceId: output.NetworkInterfaceId,
+  LastModifiedTime: output.LastModifiedTime,
+  CreationTime: output.CreationTime,
+  NotebookInstanceLifecycleConfigName:
+    output.NotebookInstanceLifecycleConfigName,
+});
+
+/**
+ * Creates an SageMaker AI notebook instance.
+ *
+ * Follows the blueprint `aws/sagemaker/notebook-instance` at version 1.0.0.
+ */
+export const SageMakerNotebookInstance = sageMakerNotebookInstance
+  .defineSchema(sageMakerNotebookInstanceItems)
+  .defineOperations({
+    // TODO: SageMaker launches the compute instance and attaches an ML volume.
+    //   If SubnetId is set, SageMaker also creates an interface in the supplied
+    //   VPC subnet and applies the specified security groups to that interface.
+    create: async (params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.createNotebookInstance(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeNotebookInstanceOutput | undefined;
+      const sageMaker = sageMakerClient();
+      try {
+        output = await sageMaker.describeNotebookInstance(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, sageMaker.describeNotebookInstance);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "SageMakerNotebookInstance was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: A lifecycle script runs with root privileges and the notebook
+    //   execution role. Attaching a lifecycle configuration allows its scripts to
+    //   use the role’s AWS credentials.
+    // TODO: the request of UpdateNotebookInstance leaves out
+    //   DisassociateLifecycleConfig, which no field maps. Set to true to remove
+    //   the notebook instance lifecycle configuration currently associated with
+    //   the notebook instance.
+    // TODO: the request of UpdateNotebookInstance leaves out
+    //   DisassociateAcceleratorTypes, which no field maps. This parameter is no
+    //   longer supported.
+    // TODO: the request of UpdateNotebookInstance leaves out
+    //   DisassociateDefaultCodeRepository, which no field maps. The name or URL
+    //   of the default Git repository to remove from this notebook instance.
+    // TODO: the request of UpdateNotebookInstance leaves out
+    //   DisassociateAdditionalCodeRepositories, which no field maps. A list of
+    //   names or URLs of the default Git repositories to remove from this
+    //   notebook instance.
+    update: async (key, _patch, params) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.updateNotebookInstance(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: before DeleteNotebookInstance, make StopNotebookInstance when the
+    //   notebook instance is running.
+    delete: async (key) => {
+      const sageMaker = sageMakerClient();
+      try {
+        await sageMaker.deleteNotebookInstance(keyRequest(key));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+  })
+  .requireDependencies<SageMakerNotebookInstanceDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    SubnetId: deps.subnet.output.SubnetId,
+    SecurityGroupIds: deps.securityGroup.output.GroupId,
+    RoleArn: deps.role.output.Arn,
+    KmsKeyId: deps.key.output.KeyId,
+  }));
+
+export type SageMakerNotebookInstanceInstance = InstanceType<
+  typeof SageMakerNotebookInstance
+>;
