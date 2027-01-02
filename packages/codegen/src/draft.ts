@@ -2448,10 +2448,7 @@ function keepableMembers(
     name.startsWith("POST ")
       ? [path, ...inputsInside(index, path)].filter(
           (member) =>
-            // `changesPart` refuses a field that is a list or a map itself.
-            (member === path
-              ? index.get(member).type === "json"
-              : /^((list|map|set)<|json$)/.test(index.get(member).type)) &&
+            /^((list|map|set)<|json$)/.test(index.get(member).type) &&
             index.get(member).onOmittedEntries?.entries !== "removed",
         )
       : [];
@@ -3266,11 +3263,8 @@ function changesPart(
     update !== create &&
     /^(POST|DELETE) /.test(update.name) &&
     // Other providers often change a single value with POST, or replace a list.
-    !(
-      isSharedProvider(index.blueprint) &&
-      update.name.startsWith("POST ") &&
-      (!isCollection || index.get(path).onOmittedEntries?.entries === "removed")
-    )
+    // `keepableMembers` asks for evidence of the second.
+    !(isSharedProvider(index.blueprint) && update.name.startsWith("POST "))
   ) {
     return `${update.name} might add to ${path} or remove from it, and not replace it`;
   }
