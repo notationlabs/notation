@@ -6,6 +6,7 @@ import type { ErrorKind } from "@notation/blueprints-core";
 type Entry = {
   kind: ErrorKind;
   code?: string;
+  message?: string;
   calls?: string[];
 };
 
@@ -43,10 +44,13 @@ export function matchByCode(service: string, error: unknown): void {
   const entries = blueprintErrors(service).filter(
     ({ code, calls }) => code === failure.code && calls?.includes(failure.call),
   );
-  // Entries with the same code can mean different things by their status or
-  // message, and then the error stays unknown.
+  // The error stays unknown if the meaning of its code depends on its status or
+  // message. Deploy could otherwise take an existing resource for a missing one.
   const [entry] = entries;
-  if (entry && entries.every(({ kind }) => kind === entry.kind)) {
+  if (
+    entry &&
+    entries.every(({ kind, message }) => kind === entry.kind && !message)
+  ) {
     failure.matched = entry;
   }
 }

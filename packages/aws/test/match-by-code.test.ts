@@ -29,3 +29,15 @@ it("leaves other errors unknown", () => {
   matchByCode("dax", error);
   expect(error).not.toHaveProperty("matched");
 });
+
+it("leaves an error unknown if the blueprint also compares its message", () => {
+  const error = new AwsError({
+    service: "cloudfront",
+    call: "DescribeFunction",
+    code: "NoSuchFunctionExists",
+    status: 400,
+    message: "Another problem",
+  });
+  matchByCode("cloudfront", error);
+  expect(error.matched).toBeUndefined();
+});
