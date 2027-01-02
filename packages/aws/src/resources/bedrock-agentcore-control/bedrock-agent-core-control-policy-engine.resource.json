@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/policy-engine",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records policyEngineId as the unique identifier that CreatePolicyEngine returns for the created resource. Its only documented link to an earlier request is clientToken, which the resource never repeats, and the blueprint lists ConflictException with status 409 for a conflict.",
+  "omitRequests": ["clientToken"],
+  "tags": {
+    "resource": "policyEngineArn"
+  },
+  "fields": {
+    "encryptionKeyArn": {
+      "external": true
+    },
+    "description": {
+      "required": true
+    }
+  },
+  "omitFields": ["policyInformationProviderConfiguration"],
+  "waitForDelete": true
+}

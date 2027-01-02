@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/bedrock-agent/flow-alias",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns id, and that the client token identifies retries of the same request. The resource never repeats a token, and the blueprint lists ConflictException with status 409 for CreateFlowAlias as a refusal.",
+  "omitRequests": ["clientToken"],
+  "tags": {
+    "resource": "arn"
+  },
+  "fields": {
+    "flowId": {
+      "external": true
+    },
+    "routingConfiguration": {
+      "external": true
+    }
+  }
+}

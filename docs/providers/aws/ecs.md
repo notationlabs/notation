@@ -106,19 +106,71 @@ ECS can't change a revision, except for its tags. When you change anything else,
 
 ECS can't start a new service from a deleted revision, and it isn't known whether a service can roll back to one. To keep the old revision, declare the new one with another ID, and remove the old one later.
 
-### Environment variables and log options
+### Environment variables, secrets and logs
 
-Environment variables and log options can contain secrets, and Notation would store them in its [state](../../core/state.md) as text. So `ECSTaskDefinition` refuses these members:
+Set environment variables with `environment`, and send the output of a container to CloudWatch with the `awslogs` driver. This container also gets the URL of a [queue](./sqs.md) and a password from Secrets Manager:
 
-| Member | What to use instead |
-| :--- | :--- |
-| `environment` of a container | `secrets`, which takes the ARN of a value in Secrets Manager or SSM Parameter Store, or `environmentFiles`, which takes the ARN of a file in S3 |
-| `logConfiguration.options` of a container | `logConfiguration.secretOptions`, if the log driver accepts the option there |
-| `dockerVolumeConfiguration.driverOpts` of a volume | Another kind of volume, such as `efsVolumeConfiguration` |
+```ts [infra/web.ts]
+import { ECSTaskDefinition } from "@notation/aws/resources/ecs";
+import { orders } from "./orders";
 
-**The `awslogs` driver can't send logs to CloudWatch without `options`**, because they name the log group.
+export const webTask = new ECSTaskDefinition("web:task", {
+  config: {
+    Family: "shop-web",
+    RequiresCompatibilities: ["FARGATE"],
+    NetworkMode: "awsvpc",
+    Cpu: "256",
+    Memory: "512",
+    ExecutionRoleArn: "arn:aws:iam::123456789012:role/shop-execution",
+    ContainerDefinitions: [
+      {
+        name: "web",
+        image: "123456789012.dkr.ecr.eu-west-1.amazonaws.com/shop:1.4.0",
+        environment: [
+          { name: "STAGE", value: "production" },
+          { name: "ORDERS_URL", value: orders.outputRef("QueueUrl") },
+        ],
+        secrets: [
+          {
+            name: "DB_PASSWORD",
+            valueFrom:
+              "arn:aws:secretsmanager:eu-west-1:123456789012:secret:shop-db-a1b2c3",
+          },
+        ],
+        logConfiguration: {
+          logDriver: "awslogs",
+          options: {
+            "awslogs-group": "/ecs/shop-web",
+            "awslogs-region": "eu-west-1",
+            "awslogs-stream-prefix": "web",
+          },
+        },
+      },
+    ],
+  },
+});
+```
 
-Don't put a secret in another field, such as `command`, `dockerLabels` or the `options` of `firelensConfiguration`. State contains them as text.
+ECS uses the role in `ExecutionRoleArn` to read the secret and to write the logs, so the role needs `secretsmanager:GetSecretValue`, or `ssm:GetParameters` for a parameter, and `logs:CreateLogStream` and `logs:PutLogEvents`. The log group must exist, unless you set `"awslogs-create-group": "true"` and allow `logs:CreateLogGroup`.
+
+**Use `secrets` for a password or a token.** ECS then reads the value when it starts a task, so neither Notation nor the task definition contains it. For a log driver that needs a token, such as `splunk`, use `secretOptions` in the same way. A new value in Secrets Manager reaches only the tasks that start after it, and deploy doesn't notice it.
+
+### How values are hidden
+
+Everyone who can describe the task definition in AWS can read the values in `environment` and `options`. Notation doesn't show them or save them. Its [state](../../core/state.md), plans, events and errors contain a hash in place of each value:
+
+```diff [notation plan]
+- ContainerDefinitions.0.environment.0.value: "hidden:54c18ff26983e1dc7ceb98a7517624d7"
++ ContainerDefinitions.0.environment.0.value: "hidden:dd9a873cd7eede8ca2ecc2a7321b518b"
+```
+
+A changed value has another hash, so deploy registers a new revision. The names stay visible, and so do the values of the log options that can't contain a secret: `awslogs-group`, `awslogs-region`, `awslogs-stream-prefix`, `awslogs-create-group`, `awslogs-datetime-format`, `awslogs-multiline-pattern`, `mode` and `max-buffer-size`.
+
+- **Someone who reads the state can guess a short value** and check the guess against its hash. This is another reason to keep passwords in `secrets`.
+- **A [credential](../../core/secrets.md) isn't accepted as a value**, because each new version of it would replace the task definition.
+- **The values must be set for each command**, `destroy` too, if your code reads them from variables such as `process.env.STAGE`.
+
+Notation hides only `environment` and the log `options`. **Don't put a secret in another field**, such as `command`, `dockerLabels` or the `options` of `firelensConfiguration`, because the state contains them as text. The `driverOpts` of a Docker volume are refused, since they can contain a password. Use another kind of volume, such as `efsVolumeConfiguration`.
 
 ### Revisions changed outside Notation
 
@@ -256,6 +308,7 @@ export const collector = new ECSDaemonTaskDefinition("collector", {
         name: "collector",
         image: "public.ecr.aws/example/collector:1.4.0",
         essential: true,
+        environment: [{ name: "INTERVAL_SECONDS", value: "30" }],
         secrets: [
           {
             name: "API_KEY",
@@ -263,15 +316,23 @@ export const collector = new ECSDaemonTaskDefinition("collector", {
               "arn:aws:secretsmanager:eu-west-2:123456789012:secret:collector",
           },
         ],
+        logConfiguration: {
+          logDriver: "awslogs",
+          options: {
+            "awslogs-group": "/ecs/collector",
+            "awslogs-region": "eu-west-2",
+            "awslogs-stream-prefix": "collector",
+          },
+        },
       },
     ],
   },
 });
 ```
 
-**A container can't have `environment`, and its `logConfiguration` can't have `options`.** Both can hold secrets, which the state would store as plain text, so deploy refuses them. Use `secrets`, `environmentFiles` and `secretOptions` instead, which only refer to a value kept elsewhere. The `awslogs` driver needs `options`, so you can't configure it here. Don't put a secret in any other parameter, such as `command`.
+Notation hides the values of `environment` and of the log `options` [as it does for a task definition](#how-values-are-hidden). Don't put a secret in any other parameter, such as `command`.
 
-AWS can't change a revision, so only `Tags` can change. For any other change, declare a new resource with another ID, move your daemon to it, then remove the old one. It can have the same `Family`, and AWS then gives it the next revision number.
+AWS can't change a revision, so only `Tags` can change. For any other change, also of an environment variable, declare a new resource with another ID, move your daemon to it, then remove the old one. It can have the same `Family`, and AWS then gives it the next revision number.
 
 Deploy can't see whether a revision differs from your code. Daemons that already use a deleted revision keep running. Notation doesn't manage the daemon itself yet.
 
@@ -334,7 +395,7 @@ The members of an object keep the names that ECS gives them, such as `portMappin
 | `NetworkMode` | `"awsvpc"`, `"bridge"`, `"host"` or `"none"`. Fargate needs `"awsvpc"` |
 | `Cpu`, `Memory` | Strings, such as `"256"` and `"512"`. Fargate supports only some combinations |
 | `TaskRoleArn` | The IAM role that the containers use |
-| `ExecutionRoleArn` | The IAM role with which ECS pulls images and reads `secrets` |
+| `ExecutionRoleArn` | The IAM role with which ECS pulls images, reads `secrets` and writes logs |
 | `Volumes`, `EphemeralStorage` | The storage of the task |
 | `RuntimePlatform` | The operating system and the CPU architecture |
 | `PlacementConstraints`, `PidMode`, `IpcMode`, `ProxyConfiguration`, `InferenceAccelerators`, `EnableFaultInjection`, `TrustedExecutionConfiguration` | Passed to ECS as they are |

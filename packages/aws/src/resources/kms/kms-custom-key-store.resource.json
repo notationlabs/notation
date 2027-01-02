@@ -1,0 +1,46 @@
+{
+  "blueprint": "aws/kms/custom-key-store",
+  "level": "untested",
+  "deletes": false,
+  "updateCalls": [
+    "UpdateCustomKeyStore"
+  ],
+  "deleteCall": "DeleteCustomKeyStore",
+  "beforeDelete": false,
+  "leftOutCalls": {
+    "DisconnectCustomKeyStore": "A store that was never connected is disconnected, and the resource doesn't connect it. AWS permits a rename of a connected store, and documents that the other updates need a disconnected one."
+  },
+  "omitFields": [
+    "XksProxyAuthenticationCredential"
+  ],
+  "omitRequests": [
+    "CustomKeyStoreName"
+  ],
+  "fields": {
+    "CloudHsmClusterId": {
+      "external": true,
+      "required": true
+    },
+    "TrustAnchorCertificate": {
+      "required": true
+    },
+    "KeyStorePassword": {
+      "required": true
+    },
+    "XksProxyUriEndpoint": {
+      "rejectClear": "AWS doesn't say how to remove XksProxyUriEndpoint. Set it to another value instead."
+    },
+    "XksProxyUriPath": {
+      "rejectClear": "AWS doesn't say how to remove XksProxyUriPath. Set it to another value instead."
+    },
+    "XksProxyVpcEndpointServiceName": {
+      "rejectClear": "AWS doesn't say how to remove XksProxyVpcEndpointServiceName. Set it to another value instead."
+    },
+    "XksProxyVpcEndpointServiceOwner": {
+      "rejectClear": "AWS doesn't say how to remove XksProxyVpcEndpointServiceOwner. Set it to another value instead."
+    },
+    "XksProxyConnectivity": {
+      "rejectClear": "AWS doesn't say how to remove XksProxyConnectivity. Set it to another value instead."
+    }
+  }
+}

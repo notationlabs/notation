@@ -14,6 +14,7 @@ import {
 import { lambdaClient } from "src/resources/utils/aws-clients";
 import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 import type { LambdaCodeSigningConfigInstance } from "src/resources/lambda/lambda-code-signing-config";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 import type { LambdaCapacityProviderInstance } from "src/resources/lambda/lambda-capacity-provider";
 
 export type LambdaFunctionKey = {
@@ -112,6 +113,7 @@ export type LambdaFunctionSchema = {
 export type LambdaFunctionDependencies = {
   role: IAMRoleInstance;
   codeSigningConfig: LambdaCodeSigningConfigInstance;
+  key: KMSKeyInstance;
   capacityProvider: LambdaCapacityProviderInstance;
 };
 
@@ -130,7 +132,6 @@ export type LambdaFunctionDependencies = {
 //   set by PutFunctionConcurrency, PutFunctionConcurrency.
 // TODO: depend on aws/lambda/layer-version, which has no resource in the
 //   package yet.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 const lambdaFunction = resource<LambdaFunctionSchema>({
   type: "aws/lambda/LambdaFunction",
   provider: "@notation/aws/resources",
@@ -1535,6 +1536,7 @@ export const LambdaFunction = lambdaFunction
   .deriveParams(async ({ deps }) => ({
     Role: deps.role.output.Arn,
     CodeSigningConfigArn: deps.codeSigningConfig.output.CodeSigningConfigArn,
+    KMSKeyArn: deps.key.output.Arn,
   }));
 
 export type LambdaFunctionInstance = InstanceType<typeof LambdaFunction>;

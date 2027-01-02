@@ -1,0 +1,25 @@
+{
+  "blueprint": "aws/batch/consumable-resource",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "clientToken"
+  ],
+  "sendValues": [
+    {
+      "call": "UpdateConsumableResource",
+      "path": "operation",
+      "value": "SET",
+      "evidence": "SET assigns the total of the named resource. ADD and REMOVE would change it by the quantity."
+    }
+  ],
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint records that the name is unique, and CreateConsumableResource takes one name. It names no other resource.",
+    "readEvidence": "ListConsumableResources returns every consumable resource with its name, and the create takes only a name."
+  },
+  "fields": {
+    "totalQuantity": {
+      "required": true
+    }
+  }
+}

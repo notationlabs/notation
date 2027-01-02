@@ -13,6 +13,7 @@ import {
 } from "src/resources/utils/errors";
 import { stepFunctionsClient } from "src/resources/sfn/client";
 import { IAMRole, type IAMRoleInstance } from "src/resources/iam/iam-role";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
 
 const values = (
   await optionalPackage(
@@ -77,6 +78,7 @@ export type StepFunctionsStateMachineSchema = {
 // TODO: delete the dependencies that the resource doesn't need.
 export type StepFunctionsStateMachineDependencies = {
   role: IAMRoleInstance;
+  key: KMSKeyInstance;
 };
 
 // TODO: A name identifies one state machine within the account and Region. A
@@ -85,7 +87,6 @@ export type StepFunctionsStateMachineDependencies = {
 //   the params makes, since AWS assigns StateMachineArn.
 // TODO: depend on aws/cloudwatch-logs/log-group, which has no resource in the
 //   package yet.
-// TODO: depend on aws/kms/key, which has no resource in the package yet.
 const stepFunctionsStateMachine = resource<StepFunctionsStateMachineSchema>({
   type: "aws/sfn/StepFunctionsStateMachine",
   provider: "@notation/aws/resources/sfn",

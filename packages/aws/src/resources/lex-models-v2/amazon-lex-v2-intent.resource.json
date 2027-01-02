@@ -1,0 +1,65 @@
+{
+  "blueprint": "aws/lex-models-v2/intent",
+  "level": "untested",
+  "deletes": "slots",
+  "newKeyEvidence": "The blueprint says that intent names are unique in their bot locale, and records ConflictException as the answer of CreateIntent to a conflict. CreateIntent has no idempotency token, and no documented create returns an existing one.",
+  "fields": {
+    "botId": {
+      "external": true
+    },
+    "botVersion": {
+      "external": true
+    },
+    "localeId": {
+      "external": true
+    },
+    "kendraConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the Kendra settings. Set another value instead."
+    },
+    "qnAIntentConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the question and answer settings. Set another value instead."
+    },
+    "qInConnectIntentConfiguration": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how to remove the Amazon Q in Connect settings. Set another value instead."
+    },
+    "intentDisplayName": {
+      "rejectClear": "AWS doesn't document how to remove the display name. Set another value instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how to remove the description. Set another value instead."
+    },
+    "parentIntentSignature": {
+      "rejectClear": "AWS doesn't document how to remove the parent intent. Set another value instead."
+    },
+    "sampleUtterances": {
+      "rejectClear": "AWS doesn't document how to remove the sample utterances. Set another value instead."
+    },
+    "dialogCodeHook": {
+      "rejectClear": "AWS doesn't document how to remove the dialog code hook. Set another value instead."
+    },
+    "fulfillmentCodeHook": {
+      "rejectClear": "AWS doesn't document how to remove the fulfillment code hook. Set another value instead."
+    },
+    "intentConfirmationSetting": {
+      "rejectClear": "AWS doesn't document how to remove the confirmation settings. Set another value instead."
+    },
+    "intentClosingSetting": {
+      "rejectClear": "AWS doesn't document how to remove the closing settings. Set another value instead."
+    },
+    "inputContexts": {
+      "rejectClear": "AWS doesn't document how to remove the input contexts. Set another value instead."
+    },
+    "outputContexts": {
+      "rejectClear": "AWS doesn't document how to remove the output contexts. Set another value instead."
+    },
+    "initialResponseSetting": {
+      "rejectClear": "AWS doesn't document how to remove the initial response. Set another value instead."
+    }
+  },
+  "omitRequests": [
+    "slotPriorities"
+  ]
+}

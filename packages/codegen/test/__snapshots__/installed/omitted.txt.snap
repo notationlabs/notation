@@ -204,6 +204,11 @@ aws/iam/role update: UpdateRole leaves out ResetMaxSigninSessionDuration, which 
 aws/iam/saml-provider update: UpdateSAMLProvider leaves out RemovePrivateKey, which no field maps. The Key ID of the private key to remove.
 aws/iam/saml-provider update: UpdateSAMLProvider leaves out RemoveContextProvider, which no field maps. Specifies whether to remove the existing trusted identity propagation context provider configuration from the SAML provider.
 aws/iam/saml-provider update: UpdateSAMLProvider leaves out RemoveIdentityCenterInstance, which no field maps. Specifies whether to disassociate the IAM Identity Center instance from the SAML provider.
+aws/kinesis/resource-tags create: TagResource leaves out StreamId, which no field maps. Reserved for future use.
+aws/kinesis/resource-tags read: ListTagsForResource leaves out StreamId, which no field maps. Reserved for future use.
+aws/kinesis/resource-tags delete: UntagResource leaves out TagKeys, which no field maps, though UntagResource requires it. A list of tag key-value pairs.
+aws/kinesis/resource-tags delete: UntagResource leaves out StreamId, which no field maps. Reserved for future use.
+aws/kinesis/resource-tags update: TagResource leaves out StreamId, which no field maps. Reserved for future use.
 aws/lambda/event-source-mapping create: CreateEventSourceMapping leaves out SelfManagedEventSource, which no field maps. The self-managed Kafka cluster's bootstrap servers. Not a field: the schema can't type its `Endpoints`, a map of lists.
 aws/lambda/event-source-mapping create: CreateEventSourceMapping leaves out SelfManagedEventSource.Endpoints, which no field maps. `KAFKA_BOOTSTRAP_SERVERS`, with a list of the servers' `host:port`.
 aws/lambda/function create: CreateFunction leaves out Publish, which no field maps. `true` publishes version 1 of the function from its initial configuration as part of the call. It isn't stored on the function: the version is a resource of its own.
@@ -280,6 +285,9 @@ aws/sfn/state-machine read: DescribeStateMachine leaves out stateMachineArn, whi
 aws/sfn/state-machine read: DescribeStateMachine leaves out includedData, which no field maps. ALL_DATA is the default. METADATA_ONLY replaces the definition of a machine or version with the string "{}" and does not require kms:Decrypt. For a labelled Map ARN, both modes return the processor definition.
 aws/sfn/state-machine update: UpdateStateMachine leaves out publish, which no field maps. Publish the resulting revision as a state machine version. Defaults to false.
 aws/sfn/state-machine update: UpdateStateMachine leaves out versionDescription, which no field maps. Description of up to 256 characters. Supplying this without publish set to true returns ValidationException.
+aws/sns/subscription create: Subscribe leaves out ReturnSubscriptionArn, which no field maps. Return the ARN also when the subscription is pending.
+aws/sns/subscription update: SetSubscriptionAttributes leaves out AttributeName, which no field maps, though SetSubscriptionAttributes requires it. The attribute to change.
+aws/sns/subscription update: SetSubscriptionAttributes leaves out AttributeValue, which no field maps. The new value. Leaving it out removes RedrivePolicy or DeliveryPolicy, and is refused for other attributes except ReplayPolicy, which fails with a 500.
 aws/sqs/queue read: GetQueueAttributes leaves out AttributeNames, which no field maps. The attributes to return. `All` returns every attribute. Without it, the response has no attributes.
 aws/ssm/maintenance-window create: CreateMaintenanceWindow leaves out ClientToken, which no field maps. User-provided idempotency token.
 aws/ssm/maintenance-window update: UpdateMaintenanceWindow leaves out Replace, which no field maps. Replace eligible optional fields that are omitted instead of keeping them.

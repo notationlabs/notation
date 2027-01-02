@@ -1,0 +1,24 @@
+{
+  "blueprint": "aws/fsx/cluster-peer",
+  "level": "untested",
+  "deletes": "connection to the peer cluster",
+  "newKeyEvidence": "The blueprint describes ClientRequestToken as the idempotency token of CreateClusterPeer, and says that a token identifies a single request and that the service generates the ID. It records no other link to an earlier request. Deploy never repeats a token.",
+  "omitRequests": [
+    "ClientRequestToken",
+    "ClusterPeerIds"
+  ],
+  "fields": {
+    "FileSystemId": {
+      "external": true
+    },
+    "PassphraseSecretArn": {
+      "external": true
+    },
+    "AllowedSvmIds": {
+      "external": true
+    },
+    "PeerClusterName": {
+      "rejectClear": "AWS doesn't document how to remove the name of the peer cluster. Set another value instead."
+    }
+  }
+}

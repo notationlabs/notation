@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/opted-out-number",
+  "level": "untested",
+  "name": "EndUserMessagingOptedOutNumber",
+  "deletes": "record that the recipient opted out",
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that the list and the phone number identify an entry, and PutOptedOutNumber names only these two.",
+    "readEvidence": "DescribeOptedOutNumbers lists the numbers of the named list. The patterns allow only the name of the list and the E.164 form of the number, which the read returns."
+  },
+  "omitRequests": [
+    "OptedOutNumbers"
+  ],
+  "fields": {
+    "OptOutListName": {
+      "external": true,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "OptedOutNumber": {
+      "pattern": "^\\+[1-9][0-9]{1,14}$"
+    }
+  }
+}
