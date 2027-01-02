@@ -232,7 +232,7 @@ export const google = new CognitoIdentityProvider("google", {
 
 `ProviderType` is `"Google"`, `"Facebook"`, `"LoginWithAmazon"`, `"SignInWithApple"`, `"OIDC"` or `"SAML"`, and decides the keys of `ProviderDetails`. Optional parameters are `AttributeMapping`, `IdpIdentifiers` and `AcrMapping`.
 
-**State stores a secret that you write as plain text in the config.** Plans and logs hide all values of `ProviderDetails`. Deploy can't see a change to `ProviderDetails` that was made outside Notation.
+State has a [hash](../../core/state.md#secret-values) of each value of `ProviderDetails` that isn't a credential. Plans and logs hide them all. Deploy can't see a change to `ProviderDetails` that was made outside Notation.
 
 ## Domain
 

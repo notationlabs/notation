@@ -11,9 +11,11 @@ import {
   fillPhysicalNames,
   findCredentialMarkers,
   forEachOutputRef,
+  hideSensitive,
   isCredentialRef,
   isCredentialSource,
   isStateRef,
+  lacksSensitiveValue,
   validateParams,
   type BaseCredentialSource,
   type BaseResource,
@@ -105,6 +107,12 @@ import {
   withRotatedFields,
 } from "../credentials";
 import { assertNoPassedCredential, findReplaceOverride } from "../overrides";
+import { recordedUrls } from "../sensitive";
+import {
+  holdDeclaredValues,
+  readParams,
+  readPlanParams,
+} from "../sensitive-outputs";
 import { mintNeededCredentials, obtainCredentials } from "./credentials";
 import { DeploymentHoldLostError } from "./deployment-hold";
 import { finishRead } from "./unfinished-read";
@@ -131,6 +139,8 @@ export type ResourceStateSession = {
    * would then act on a record that has moved on.
    */
   guardsDeletes: boolean;
+  /** Set if the record still has sensitive values, which a write hides. */
+  unhidden?: boolean;
 } & (
   | { node: undefined; persist: PersistState; remove?: never }
   | { node: StateNode; persist: PersistState; remove: RemoveState }
@@ -302,16 +312,17 @@ export async function* decideResource(
   // other than the ones the decision was taken against. The step also pins
   // the answer and the check of what the params read the same across a
   // replay.
-  const configParams = yield* step.run("params", async () => {
-    const reads = placeholderReads(options.cycle, resource);
-    const params = await resource.getParams({
+  const reads = placeholderReads(options.cycle, resource);
+  const configParams = yield* readParamsStep(
+    step,
+    resource,
+    {
       excludeContributionsFrom: excluded,
       recordedOutputs: opts.recordedOutputs,
       onOutputRead: reads.listener,
-    });
-    reads.check();
-    return params;
-  });
+    },
+    reads.check,
+  );
   const unnamedParams = options.pinned
     ? withCredentialVersions(configParams, options.pinned)
     : configParams;
@@ -320,7 +331,7 @@ export async function* decideResource(
   // A name in the record wins over a new one, so that a resource that
   // exists, or that an earlier deploy started to create, is not renamed.
   const recorded = recordedNames(names, session.node);
-  const params = fillPhysicalNames(unnamedParams, {
+  const params = fillNames(resource, unnamedParams, {
     ...(yield* generateNamesStep(
       step,
       opts,
@@ -781,6 +792,16 @@ export async function* renewCredentials(
     getHiddenParams(resource, opts),
   );
   const resourceParams = { ...params, ...hidden };
+  if (lacksSensitiveValue(resourceParams)) {
+    await holdDeclaredValues(resource, {
+      recordedOutputs: opts.recordedOutputs,
+    });
+  }
+  if (lacksSensitiveValue(resourceParams)) {
+    throw new Error(
+      "A sensitive param changed in the code, and state has only a hash of the value that the resource has.",
+    );
+  }
   await validateParams(resource, resourceParams, "deploy");
   const action = decideAction({
     resource,
@@ -844,7 +865,7 @@ async function getHiddenParams(
     .filter(([, item]) => item.propertyType === "param" && item.hidden)
     .map(([name]) => name);
   if (names.length === 0) return {};
-  const params: Record<string, unknown> = await resource.getParams({
+  const params: Record<string, unknown> = await readParams(resource, {
     recordedOutputs: opts.recordedOutputs,
   });
   return Object.fromEntries(
@@ -995,7 +1016,8 @@ async function* applyAction(
       const recorded = toPersistedState(session.node, dependsOn);
       if (
         !opts.dryRun &&
-        (!hasSameEdges(session.node, dependsOn) ||
+        (session.unhidden ||
+          !hasSameEdges(session.node, dependsOn) ||
           recorded.provider !== resource.provider ||
           JSON.stringify(recorded.urls ?? []) !==
             JSON.stringify(urlsFor(resource, recorded)) ||
@@ -1044,6 +1066,37 @@ async function* markUpdating(
     },
     "updating",
   );
+}
+
+/**
+ * Computes the params of a resource in a step, which records a marker in
+ * place of each sensitive value.
+ */
+export async function* readParamsStep(
+  step: DurableStepRunner,
+  resource: BaseResource,
+  options: Parameters<typeof readParams>[1],
+  check?: () => void,
+): AsyncGenerator<any, DurableObject, any> {
+  const recorded = yield* step.run("params", async () => {
+    const params = await readParams(resource, options);
+    check?.();
+    return params;
+  });
+  // A step that an older version recorded has the values.
+  const params = hideSensitive(resource, recorded);
+  // A redelivery replays the markers without the values behind them.
+  if (lacksSensitiveValue(params)) await holdDeclaredValues(resource, options);
+  return params;
+}
+
+/** Fills in the names, also those inside a sensitive value. */
+function fillNames(
+  resource: BaseResource,
+  params: Record<string, unknown>,
+  names: Record<string, unknown>,
+): Record<string, unknown> {
+  return hideSensitive(resource, fillPhysicalNames(params, names));
 }
 
 /**
@@ -1177,8 +1230,9 @@ async function* recoverOutputs(
 }
 
 /**
- * Updates `dependsOn`, `provider` and `group` in the record, without calling
- * the resource's update operation.
+ * Updates `dependsOn`, `provider` and `group` in the record, and hides the
+ * sensitive values in a record from before state did so, without calling the
+ * resource's update operation.
  */
 async function* rewriteRecord(
   session: Extract<ResourceStateSession, { node: StateNode }>,
@@ -1256,7 +1310,7 @@ async function* replaceCreateFirst(
   );
   const created = {
     ...shared,
-    resourceParams: fillPhysicalNames(shared.unnamedParams, names),
+    resourceParams: fillNames(shared.resource, shared.unnamedParams, names),
   };
   const retired = retiredInstance(
     session.node,
@@ -1407,7 +1461,7 @@ async function* createAfterDelete(
   );
   const created = {
     ...shared,
-    resourceParams: fillPhysicalNames(shared.unnamedParams, names),
+    resourceParams: fillNames(shared.resource, shared.unnamedParams, names),
   };
   // The delete removed the store instance that `session` read, so a write
   // against it would conflict. The record is read again for the create.
@@ -1636,10 +1690,11 @@ async function* assertCascadeAllowed(
       `params:${encodeURIComponent(id)}`,
       async () => {
         // The dependent is created again, with a new name.
-        const unnamed = await declared.planParams({
+        const unnamed = await readPlanParams(declared, {
           recordedOutputs: opts.recordedOutputs,
         });
-        return fillPhysicalNames(
+        return fillNames(
+          declared,
           unnamed,
           unknownNames(declared),
         ) as DurableObject;
@@ -1695,6 +1750,8 @@ export async function* deleteResource(
       ? declared
       : instantiateRecord(Resource, session.node);
   resource.setOutput(session.node.output);
+  // Holds the values that the code still has, for `state` of the deletes.
+  hideSensitive(declared, declared.config as Record<string, unknown>);
 
   const refused = yield* deleteRetiredInstances(
     step,
@@ -2086,7 +2143,7 @@ export async function* openStateSession(
       ...(await opts.state.snapshot(resource.id)),
       guardsDeletes: true,
     }));
-  const { guardsDeletes = false, ...snapshot } = recorded;
+  const { guardsDeletes = false, unhidden, ...snapshot } = recorded;
   // Each write is made against `ref.current`, and moves it to the record
   // that the write left.
   const ref: SnapshotRef = { current: snapshot };
@@ -2096,6 +2153,7 @@ export async function* openStateSession(
 
   return {
     guardsDeletes,
+    unhidden,
     node,
     persist,
     remove: removeResourceState(step, opts, resource, ref),
@@ -2116,10 +2174,7 @@ function urlsFor(
   record: PersistedResourceState,
 ): string[] {
   if (record.lastOperation === "creating" || record.needsRead) return [];
-  return (
-    resource.publicUrls?.({ params: record.params, output: record.output }) ??
-    []
-  );
+  return recordedUrls(resource, record);
 }
 
 /**

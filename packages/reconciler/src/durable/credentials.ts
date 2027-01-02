@@ -11,7 +11,6 @@ import {
   VersionConflict,
   type StateNode,
 } from "@notation/state";
-import { scrubError } from "@notation/utils";
 import {
   credentialKey,
   findCredentialConsumers,
@@ -31,6 +30,7 @@ import {
 } from "../operations";
 import { getDependencyIds } from "../plan";
 import type { CredentialTarget } from "../overrides";
+import { messageScrubber, scrubCallError } from "../sensitive";
 import {
   UnobtainableCredentialError,
   unobtainableCredential,
@@ -365,7 +365,10 @@ async function* rotateStep(
         await validateValues(resource, { [name]: value }, "rotate");
         return holdCredential(value);
       } catch (error) {
-        throw scrubError(error);
+        throw scrubCallError(
+          error,
+          messageScrubber(resource.schema, resource.output),
+        );
       }
     });
   } catch (error) {

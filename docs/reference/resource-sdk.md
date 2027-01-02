@@ -141,7 +141,7 @@ Each item's `value` field takes a `StandardSchemaV1<T, T>` validator whose input
 ```ts [@notation/resource]
 export type SchemaItem<T = any> = {
   value: StandardSchemaV1<T, T>;
-  sensitive?: true;
+  sensitive?: true | SensitivePath | readonly SensitivePath[];
   hidden?: true;
   volatile?: true;
 } & (
@@ -185,7 +185,7 @@ Modifiers refine how Notation keys, diffs, persists, names, validates, and prote
 | `rejectReplace` | Fails `plan` and `deploy` with a returned message if a param change forces replacement |
 | `default` | Compares an unset `"param"` as this value in plan and drift detection |
 | `hidden` | Excludes a field from state records and diffing while still passing it to `create` and `update` |
-| `sensitive` | Masks validator error messages with `"Invalid sensitive value"` while keeping the field path |
+| `sensitive` | Keeps the value, or the parts at a path, out of state, logs, plans and errors (see [`sensitive`](#schema-modifiers-sensitive)) |
 | `volatile` | Persists a field in state records while excluding it from param diffing |
 
 Missing required `"param"` fields fail validation before `plan` and `deploy`, while missing required `"computed"` outputs after `read` or `create` throw `SchemaStructureError`. Changing any `primaryKey` or `secondaryKey` param forces replacement; a `"computed"` `primaryKey` must be returned by `create` and triggers `find` during takeover or recovery. A `"computed"` output that is `immutable` or `primaryKey` must not change in an update. Deploy compares it with the recorded value after each update, records the new value when it differs, and then fails with a `SchemaStructureError` that names the output. Properties with `propertyType: "credential"` are always treated as `sensitive`. A credential can only be placed, in config or a contribution, in a param that an update can change. `plan` and `deploy` fail for one in an `immutable`, `primaryKey` or `secondaryKey` param, or in any param of a resource without `update`.
@@ -233,6 +233,40 @@ export function withDefaults(
 ```
 
 For the log group above, `withDefaults(schema, { logGroupName: "/aws/lambda/app" })` returns `{ logGroupName: "/aws/lambda/app", retentionInDays: null }`.
+
+### `sensitive`
+
+`true` protects the whole value. To show the rest of an object or a list, give the path of the secret part. A `*` matches each key or index, and `except` lists keys at the end of the path that stay visible:
+
+```ts [@notation/resource]
+export type SensitivePath = {
+  path: readonly string[];
+  except?: readonly string[];
+};
+```
+
+For example, this field shows the name of each variable, but not its value:
+
+```ts
+Environment: {
+  propertyType: "param",
+  presence: "optional",
+  value: v.object({ Variables: v.record(v.string(), v.string()) }),
+  sensitive: { path: ["Variables", "*"] },
+},
+```
+
+State, workflow logs and events have a [salted hash](../core/state.md#secret-values) in place of the value. Plans and errors hide it. `create` and `update` receive the value from the code in `params`. A value that is only in state is lost, so the operations receive this instead:
+
+| Argument | A sensitive value that isn't in the code |
+| :--- | :--- |
+| `state` of `update`, `delete` and `rotate` | `undefined` |
+| `params` of `read` | An object `{ $sensitive: string }` |
+| `params` of `find` | An error when the operation reads it, because a lookup without the value could miss the resource |
+| The previous params of `rejectChange` and `rejectReplace` | An object that prints as `<hidden>` |
+| The params of `deletes` | The same object, for every sensitive value |
+
+`publicUrls` can't use a sensitive value. A `primaryKey` or `secondaryKey` stays in state even if it is `sensitive`, because Notation needs it to find the resource.
 
 ### `physicalName`
 

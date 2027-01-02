@@ -8,6 +8,7 @@ import {
   type ReviewSnapshot,
 } from "../approval";
 import { resolveRecordClass } from "../resource-registry";
+import { recordHider } from "../sensitive";
 import { heldAwsTarget, saveAwsTarget } from "./aws-target";
 import { withDeploymentHold, upgradeResourceIds } from "./deployment-hold";
 import { continueOldRun } from "./old-run";
@@ -69,6 +70,7 @@ export async function* destroy(
   step: DurableStep,
   opts: DurableWorkflowOptions,
 ): AsyncGenerator<any, void, any> {
+  opts = { ...opts, state: opts.state.hiding(recordHider(opts)) };
   yield* withDeploymentHold(step, opts, async function* (step) {
     const scope = scopeStep(step, "notation:orphans");
     // v0.40 recorded an array here.
