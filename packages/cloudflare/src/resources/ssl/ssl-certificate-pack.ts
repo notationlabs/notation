@@ -155,6 +155,26 @@ const readParams = (output: NonNullable<GetCertificatePackOutput>) => ({
   CloudflareBranding: output.cloudflare_branding,
 });
 
+const readOutput = async (key: SSLCertificatePackKey) => {
+  let output: GetCertificatePackOutput | undefined;
+  try {
+    output = await ssl.getCertificatePack(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, ssl.getCertificatePack) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output || ["deleted"].includes(String(output.status))) {
+    throw new ResourceNotFoundError("SSLCertificatePack was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. An order for a managed edge certificate
  * pack issued by Advanced Certificate Manager.
@@ -181,22 +201,7 @@ export const SSLCertificatePack = sslCertificatePack
     },
 
     read: async (key) => {
-      let output: GetCertificatePackOutput | undefined;
-      try {
-        output = await ssl.getCertificatePack(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, ssl.getCertificatePack) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError("SSLCertificatePack was not found");
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 

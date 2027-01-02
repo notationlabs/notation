@@ -94,6 +94,26 @@ const readParams = (
   output: NonNullable<GetOriginPullCertificateOutput>,
 ) => ({});
 
+const readOutput = async (key: SSLOriginPullCertificateKey) => {
+  let output: GetOriginPullCertificateOutput | undefined;
+  try {
+    output = await ssl.getOriginPullCertificate(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, ssl.getOriginPullCertificate) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output || ["deleted"].includes(String(output.status))) {
+    throw new ResourceNotFoundError("SSLOriginPullCertificate was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. An uploaded client certificate for
  * Cloudflare to present to origins across a zone.
@@ -122,24 +142,7 @@ export const SSLOriginPullCertificate = sslOriginPullCertificate
     },
 
     read: async (key) => {
-      let output: GetOriginPullCertificateOutput | undefined;
-      try {
-        output = await ssl.getOriginPullCertificate(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, ssl.getOriginPullCertificate) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "SSLOriginPullCertificate was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 

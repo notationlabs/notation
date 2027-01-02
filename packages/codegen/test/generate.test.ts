@@ -170,10 +170,11 @@ it("counts a resource that the read returns after its delete as missing", () => 
     deletes: "credentials",
     fields: { tunnel_secret: { required: true } },
   };
-  expect(generate(tunnel, input).code).toContain("if (!output) {");
-  expect(
-    generate(tunnel, { ...input, deletedWhenSet: "deleted_at" }).code,
-  ).toContain("if (!output || output.deleted_at != null) {");
+  for (const deletedWhenSet of [undefined, "deleted_at"]) {
+    expect(generate(tunnel, { ...input, deletedWhenSet }).code).toContain(
+      "if (!output || output.deleted_at != null) {",
+    );
+  }
   for (const deletedWhenSet of ["name", "typo"]) {
     expect(() => generate(tunnel, { ...input, deletedWhenSet })).toThrow(
       `${deletedWhenSet} is not an output that the read returns`,
@@ -3191,6 +3192,34 @@ describe("what an AWS service does without a word", () => {
         named(b, "Config").requiredBy = requiredBy as never;
         expect(() => choose(b)).toThrow("but CreateScheduleGroup requires");
       }
+    });
+
+    it("asks whether an update keeps an object that is left out", () => {
+      const b = config({ acceptedBy: ["CreateScheduleGroup"] }, []);
+      const update = called(b, "UpdateGroup");
+      b.fields.push({ ...member, name: "Size", updatedBy: ["UpdateGroup"] });
+      for (const name of ["CreateScheduleGroup", "UpdateGroup"]) {
+        called(b, name).sends.push({ path: "Size", field: "Size" });
+      }
+      called(b, "GetScheduleGroup").returns.push({
+        path: "Size",
+        field: "Size",
+      });
+      const omitted = {
+        omitFields: ["Config"],
+        fields: { Size: { required: true } },
+      };
+      const proven = {
+        ...omitted,
+        omitEvidence: { Config: "UpdateGroup keeps it." },
+      };
+      expect(() => choose(b, omitted)).toThrow("UpdateGroup might remove");
+      expect(choose(b, proven)).not.toContain("Config");
+      update.onOmittedFields = "kept";
+      expect(choose(b, omitted)).not.toContain("Config");
+      expect(() => choose(b, proven)).toThrow("Leave out omitEvidence.Config");
+      update.onOmittedFields = "removed";
+      expect(() => choose(b, proven)).toThrow("UpdateGroup removes Config");
     });
   });
 });

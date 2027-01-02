@@ -10,6 +10,10 @@
     "status": ["DELETED"]
   },
   "omitFields": ["multiRegionProperties", "versions"],
+  "omitEvidence": {
+    "multiRegionProperties": "AWS says that an update without the multi-Region configuration can't convert the cluster to a single Region. Once the clusters are peered, AWS rejects an update that includes it.",
+    "versions": "AWS says that the versions don't change if an update omits them."
+  },
   "fields": {
     "policy": {
       "rejectReplace": "Deploy can set the policy only when it creates the cluster. Keep the old value, and change the policy of the cluster in AWS."

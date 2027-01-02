@@ -27,13 +27,14 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `acceptCreateRace`                                   | Allows a create that overwrites or returns an existing resource, with evidence in `createEvidence` and `readEvidence`. See [ownership](#ownership-and-changes)                                                                                                                            |
 | `listEvidence`                                       | For AWS, evidence that a call keeps the other entries of a list that the request leaves out. See [lists](#aws-resources-in-a-list)                                                                                                                                                        |
 | `createCall`, `readCall`, `updateCall`, `deleteCall` | Choose a call by its exact name when the blueprint offers alternatives for the operation, such as a call for an account or a zone. Each call must send the whole key of the resource                                                                                                      |
-| `readList`                                           | For AWS, the list that has the resource, such as `MetricAlarms`, if the read returns several kinds of resources in separate lists. See [reads](#reads-of-aws-resources)                                                                                                                   |
+| `readList`                                           | For AWS, the list that has the resource, such as `MetricAlarms`, if the read returns several kinds of resources in separate lists. See [reads](#reads-that-find-the-resource-in-a-list)                                                                                                   |
 | `laterReadCalls`                                     | For AWS, calls that read fields which `readCall` doesn't return. Some need `laterReadEvidence` too. See [several calls](#several-calls-for-an-operation)                                                                                                                                  |
 | `updateCalls`                                        | The calls that update the resource, in the blueprint's order. See [several calls](#several-calls-for-an-operation)                                                                                                                                                                        |
 | `keyFields`                                          | For AWS, inputs to add to the key, such as `["clusterArn"]`, if the calls need more than the blueprint's key. See [more than the key](#calls-that-need-more-than-the-key)                                                                                                                 |
-| `leftOutCalls`                                       | For AWS, the calls that an update can need first, but that the resource doesn't make, each with evidence. See [several calls](#several-calls-for-an-operation)                                                                                                                            |
+| `leftOutCalls`                                       | The calls that an update can need first, but that the resource doesn't make, each with evidence. See [several calls](#several-calls-for-an-operation)                                                                                                                                     |
 | `omitRequests`                                       | Optional request paths to leave out. A path can have no field, such as Scheduler's `["ClientToken"]`, or a field that only the update sends, as below. Required arguments cannot be omitted                                                                                               |
-| `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
+| `omitFields`                                         | The fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                                 |
+| `omitEvidence`                                       | For each whole field in `omitFields`, the evidence that an update keeps its value, if the blueprint doesn't say. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                      |
 | `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
 | `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
 | `unordered`                                          | For AWS, the lists whose order has no meaning to the service, with the evidence. See [lists](#lists-without-an-order)                                                                                                                                                                     |
@@ -41,10 +42,10 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
 | `outputs`                                            | Additional top-level output fields to expose by blueprint name. Keys are automatic                                                                                                                                                                                                        |
-| `beforeDelete`                                       | For AWS, a call that the delete needs while the resource is in some states, or `false`. See [calls before a delete](#calls-before-a-delete)                                                                                                                                               |
+| `beforeDelete`                                       | A call that an AWS delete needs while the resource is in some states, or `false`. See [calls before a delete](#calls-before-a-delete)                                                                                                                                                     |
 | `rejectReplacement`                                  | Loss protection message. By default protect replacements when `deletes` names data                                                                                                                                                                                                        |
 | `deletionRefused`                                    | Advice to append when the provider refuses deletion                                                                                                                                                                                                                                       |
-| `completeList`                                       | For providers other than AWS and Cloudflare, the evidence that deploy sees every entry of the list, such as a sentence of the provider's documentation. See [providers](#add-a-provider)                                                                                                  |
+| `completeList`                                       | For providers other than AWS, the evidence that deploy sees every entry of a list without pages that codegen can follow. See [lists](#reads-that-find-the-resource-in-a-list)                                                                                                             |
 | `notFoundEvidence`                                   | For providers other than AWS and Cloudflare, the evidence that a 404 means only that the resource is missing, if the blueprint doesn't say. `false` treats a 404 as an error. See [404 answers](#404-answers)                                                                             |
 | `parentCall`                                         | With `notFoundEvidence: false`, a call that reads something else in the same parent. See [404 answers](#404-answers)                                                                                                                                                                      |
 | `deletedWhenSet`                                     | Output that is set once the provider has deleted the resource, such as `deleted_at`. A read that returns it then counts as missing                                                                                                                                                        |
@@ -52,12 +53,12 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `waitStates`                                         | The values of a state that mean the resource is still changing, such as `{ "State": ["creating"] }`, if codegen can't tell. Use `{}` to wait for no state                                                                                                                                 |
 | `failedStates`                                       | For providers other than AWS and Cloudflare, the values of the field of `waitStates` that mean that a create or an update has failed, such as `{ "status": ["BUILD_FAILED"] }`. Use `{}` for none                                                                                         |
 | `waitForDelete`                                      | Whether deploy waits after a delete until a read no longer finds the resource, if the blueprint doesn't say. See [waits](#waits)                                                                                                                                                          |
-| `missingReasons`                                     | For AWS, the reason with which a read lists a missing resource among its failures, such as `{ "failures[].reason": ["MISSING"] }`. See [reads](#reads-of-aws-resources)                                                                                                                   |
+| `missingReasons`                                     | For AWS, the reason with which a read lists a missing resource among its failures, such as `{ "failures[].reason": ["MISSING"] }`. See [reads](#reads-that-find-the-resource-in-a-list)                                                                                                   |
 | `readLagsCreate`, `readLagSeconds`                   | Override the blueprint's create and update lag for the direct read. Flagship's reported delay applies only to listing apps                                                                                                                                                                |
 | `blood`                                              | Use `true` to generate the Blood resource too                                                                                                                                                                                                                                             |
 | `fields`                                             | Decisions by top-level blueprint field name, as below                                                                                                                                                                                                                                     |
 
-A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. If codegen can't make the call that changes a field, a change replaces the resource. This happens if the call is in another blueprint, or if the blueprint doesn't say where the call takes the value. Set `replace: true` to accept that, or `rejectReplace` to refuse the change. Codegen refuses both if `updateCalls` could name a call that sends the field. If the blueprint names an update that the resource makes for other fields, first check that the update keeps this field when a request leaves it out. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
+A field can specify its public `name`, a string `pattern` as a regular expression without delimiters, or a `rejectReplace` message for a forbidden change to a fixed field. If codegen can't make the call that changes a field, a change replaces the resource. This happens if the call is in another blueprint, or if the blueprint doesn't say where the call takes the value. It also happens if the update sends the field but the blueprint doesn't say that it changes it. The update then repeats the value from the config. Set `replace: true` to accept that, or `rejectReplace` to refuse the change. Codegen refuses both if `updateCalls` could name a call that sends the field. If the blueprint names an update that the resource makes for other fields, first check that the update keeps this field when a request leaves it out. Cloudflare's `account_id` comes from the configured account and cannot change. Use `external: true` only for references the caller supplies directly, including references inside an object.
 
 For optional inputs, `default` describes the read when unset. Use `null` when the provider returns null. Codegen uses the blueprint's read default and clear request when present. An update with `onOmittedFields: "removed"` clears omitted fields. A PUT alone gives no such guarantee. Otherwise set `clear` to the value to send, use `clearByOmission: true` when known, or rule out removal. With `required: true`, the config must always have the field. With a message in `rejectClear`, the config can leave out the field until it has been set, and deploy then refuses to remove it. For example, a Secrets Manager secret can have no `Type`, but it isn't known how an update removes one. `rejectClear` covers the removal of the whole field, but not of a member inside it. If the update requires a field, the config can leave it out only with `clear`, or with `rejectClear` if the update sends no other field of the config.
 
@@ -93,7 +94,7 @@ The generator reads these facts from the blueprints of such a provider:
 
 - The client returns the JSON answer as it is. If a call maps a response header, the answer is at `body`.
 - A resource can be read from a list, such as `$[]`, `volumes` or `edges[].node`. The generated code reads every page, and fails if the list has more entries than the call can return. The generator refuses a list that could hide the resource. That's a list that takes a field outside the key, one with no next page that the generator can follow, or one with an unmapped parameter that could hide entries, such as `includeDeleted`. For the last two, look in the provider's documentation, because a blueprint can lack the paging. Then set `completeList` to the evidence that no entry is hidden. The read also fails if the answer has no list, or if the entry has the ID of the resource but another form of its parent, such as an ID instead of a name.
-- A top-level output named `deletedAt` or `deleted_at` counts as `deletedWhenSet`.
+- A top-level output named `deletedAt` or `deleted_at` counts as `deletedWhenSet`, as it does for Cloudflare.
 - If a GraphQL delete has no `not found` error, a failed delete reads the resource, and succeeds if it's gone.
 - If the read has `nullWhen` for an optional input that an update can change, and its text says that the input isn't set, `default` is `null` unless the decisions set it.
 - A secret that the create returns, such as the value of an API key, becomes a credential of the resource. State never holds it, and another resource takes it with `key.credentials.Secret`. Sensitive inputs can be strings or a `map<string, string>`, such as environment variables.
@@ -107,9 +108,15 @@ The generator reads these facts from the blueprints of such a provider:
 
 The `package.json` of `@notation/aws` decides whether a service is included or [optional](../../docs/providers/aws/overview.md#optional-services), and the decisions don't repeat it. For an optional service, codegen uses the client in `src/resources/<service>/client.ts`, sets `provider` to `@notation/aws/resources/<service>`, and loads the values of the blueprint package with `optionalPackage`. Add a new service with `pok aws add <service>` before you generate its resources.
 
-## Reads of AWS resources
+## Reads that find the resource in a list
 
-Many AWS services have no call that reads a single resource. Codegen can then use a call that lists resources, such as `DescribeSubnetGroups`. The read asks for the resource by its key if the call allows it, goes through the pages, and returns the entry with the same key. It fails if an entry has the key in another case, because deploy would otherwise create the resource again.
+Many services have no call that reads a single resource. Codegen can then use a call that lists resources, such as `DescribeSubnetGroups`. The read asks for the resource by its key if the call allows it, goes through the pages, and returns the entry with the same key. It fails if an entry has the key in another case, because deploy would otherwise create the resource again.
+
+Cloudflare numbers the pages of many lists. Codegen can follow them only if the answer says how many pages it has. An entry moves to an earlier page when one before it is deleted, so the read goes through several pages a second time before it takes the resource for missing. Any other Cloudflare list needs `completeList`, the evidence that one answer has every entry, such as a sentence of Cloudflare's documentation. Otherwise a resource that isn't in the answer would look gone, and deploy would create it again. Such lists include one that returns its pages by a cursor, and one whose blueprint has no pages.
+
+A list can also take a filter, such as the mode of an access rule. Add it to `omitRequests` only if the list has every resource without it. If the list shows a new resource only after a while, set `readLagsCreate`.
+
+A parameter in the path of a Cloudflare call, such as the Worker of a build trigger, must be in the key. `omitRequests` can't leave it out.
 
 The request and the entries can each have a part of the key. For example, `ListGroupsForUser` takes the user and returns the groups. The entries can also be the keys themselves, such as the URLs that `ListApprovedOrigins` returns.
 
@@ -120,8 +127,6 @@ A read can return each kind of resource in its own list, as `DescribeAlarms` doe
 Some reads return the tags or other parts of the resource only on request, such as `DescribeServices` of ECS with `include: ["TAGS"]`. The generated read asks for every value of `include`, and sets an option such as `IncludeTags` if deploy compares that part. It never asks for a secret, or for an input that no update changes, so add an option such as `includeValue` of `GetApiKey` to `omitRequests`. The options that codegen sends can't be in `omitRequests`.
 
 A read that takes a list can answer without an error and list what it couldn't read, such as `failures` of `DescribeServices`. Codegen then asks for `missingReasons`, the values that mean that the resource doesn't exist. With any other failure, the read throws, because deploy would otherwise take the resource for missing and create it again. Use only a value that the provider's docs give this meaning. If a value is missing here, a read of a deleted resource throws, and a delete can't finish. Use `{}` if the service leaves a missing resource out of the failures, or doesn't say how it reports one.
-
-An input object can contain members that only the service sets. The config can't contain them, and a read leaves them out.
 
 An idempotency token that a call requires gets a new random value for each request.
 
@@ -164,7 +169,7 @@ Calls such as `AddListenerCertificates` and `RemoveTags` change only the entries
 
 ## Several calls for an operation
 
-The blueprint of an AWS resource can list several calls for an operation. Read what each call does, and then choose the ones that the resource needs:
+A blueprint can list several calls for an operation. Read what each call does, and then choose the ones that the resource needs:
 
 - `updateCalls` lists the update calls. Each is made only when one of the fields that it changes differs. Codegen refuses the list if it leaves out a call that could send a changed field of the config. Set it to `[]` if none of the calls changes a field of the resource. If the blueprint doesn't say where a call takes the field, the decisions say [what a change does](#decisions) instead.
 - A field can have one call that sets it and another that removes it, such as `PutRolePermissionsBoundary` and `DeleteRolePermissionsBoundary`. List both in `updateCalls` if the config can leave out the field. Its `default` is then `null`, and deploy also removes a value that someone else set. Codegen accepts the second call only if it takes just the key and changes no other field, and if the blueprint says that a read leaves out the field when it isn't set.
@@ -174,13 +179,15 @@ The blueprint of an AWS resource can list several calls for an operation. Read w
 - `createCall` and `deleteCall` choose the call that creates or deletes the resource. Codegen leaves out the other calls only if the blueprint says that they are conditional, such as a call that stops a running resource [before a delete](#calls-before-a-delete). The resource then has no field for a value that only the left-out calls can set.
 - A create can have different calls for different kinds of a resource, such as `CreateKey` for a KMS key and `ReplicateKey` for a replica. Choose one of them with `createCall`. First check that the conditions of the calls exclude each other, because codegen leaves out the other calls. The generated resource then creates only that kind, so give it a `name` that says so if needed. If the service assigns the key, codegen also asks for `newKeyEvidence`, because such a call can take something from another resource. For example, `CreateCapacityReservationBySplitting` makes another reservation smaller.
 
-An AWS call can answer without an error and list what it failed for, such as `Unsuccessful` of `DeleteVpcEndpointConnectionNotifications`. The generated resource then throws, with these differences:
+Codegen refuses a Cloudflare update with `POST` or `DELETE`, unless the create makes the same call, because it might add to the value instead of replacing it.
+
+A call can answer without an error and list what it failed for, such as `Unsuccessful` of `DeleteVpcEndpointConnectionNotifications`. The generated resource then throws, with these differences:
 
 - If a delete lists a failure, it reads the resource, and doesn't throw if the resource is already gone. A delete that is repeated while the service still deletes the resource can throw, and a later deploy finishes it.
 - Codegen refuses a create that can return the ID of the new resource together with failures, unless the read returns the same list. Deploy would lose the resource if the create threw, and would otherwise report a failed input as made.
 - A create with a key from the config throws. If the service made the resource anyway, the next deploy refuses to take it over, so delete it yourself first.
 
-Codegen recognises the list by its name, such as `failures`, `Unsuccessful`, `Errors` or `InvalidLabels`. It ignores a list that the read returns too, because that is a part of the resource's state. Check the generated code if a call uses another name, puts the list inside another object, or reports a failure as `false`, such as `success` of `DeleteQueryDefinition`.
+Codegen recognises the list by its name, such as `failures`, `Unsuccessful`, `Errors` or `InvalidLabels`. It ignores a list that the read returns too, because that is a part of the resource's state. For a Cloudflare call, it recognises such a name directly inside `result`, and `success: false` there. Check the generated code if a call uses another name, puts the list inside another object, or reports a failure as `false`, such as `success` of `DeleteQueryDefinition`.
 
 Codegen refuses an update that only adds to or removes from a value, such as `AddPrincipals`, because the service would keep an entry that was removed from the config.
 
@@ -209,7 +216,7 @@ The delete reads the resource, and makes the call if the field in `when` has one
 
 The resource still exists after the call, so its state then, such as `INACTIVE`, can't be in `deletedStates`. Codegen checks this only if the blueprint says how to poll the call. With the wrong state there, an interrupted delete would leave the resource behind.
 
-Use `false` if the call would stop or remove something that a person should decide about. The delete then fails in these states. Codegen refuses a call that turns off a protection against deletion, because the protection is there to make a delete fail.
+Use `false` if the call would stop or remove something that a person should decide about. The delete then fails in these states. Codegen refuses a call that turns off a protection against deletion, because the protection is there to make a delete fail. For a Cloudflare resource, `false` is the only answer.
 
 ## Secrets
 
@@ -221,7 +228,7 @@ Use `false` if the call would stop or remove something that a person should deci
 
 Use `false` only if the value is never a secret, such as the expression that finds the password in a request. Codegen asks about names that look like a secret, but it can't recognise every secret, such as an environment variable. So read the inputs of each new resource, its key and its `outputs`, and add the others. Report each secret that isn't marked, because the blueprint needs a fix. Never put the value of a secret in decisions.
 
-Deploy protects only a field that is a secret as a whole. Codegen refuses an object with a secret inside. For AWS, leave the secret out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage), which also answers the question about it. If a service needs the secret for a part of the object, leave out that part. Write the resource by hand if it is useless without the secret, if the secret is its key, if the secret is an optional map, or if it is a Cloudflare resource with a secret inside an object.
+Deploy hides only a field that is a secret as a whole, or a [secret inside a Cloudflare object](#secrets-inside-a-cloudflare-object). Codegen refuses any other object with a secret inside. Leave the secret out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage), which also answers the question about it. If a service needs the secret for a part of the object, leave out that part. Write the resource by hand if it is useless without the secret, if the secret is its key, or if the secret is an optional map.
 
 ## JSON without a known shape
 
@@ -255,7 +262,7 @@ Use `false` if the note is about something else. Codegen accepts `urlEncoded` on
 
 ## Objects with a member that the resource can't manage
 
-The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error. An object with a member that the service never returns is refused too, because every deploy would update it. So is an object with a secret, because deploy protects only a field that is a secret as a whole.
+The create and the update get the same object, so codegen refuses an object with a member that one of the two calls doesn't accept or that the update can't change. The AWS client would drop such a member without an error, and Cloudflare can ignore it. An object with a member that the service never returns is refused too, because every deploy would update it. So is an object with a secret, because deploy protects only a field that is a secret as a whole.
 
 Codegen also refuses an object with an optional member that can't be removed once it is set, because the service would keep it after the config removes it.
 
@@ -263,9 +270,22 @@ The refusal names the members to add to `omitFields`. The resource then refuses 
 
 An update sends the object without these members, so it might reset a value that was set outside deploy. Check what the service does, and document that the resource doesn't manage them.
 
-A call can take the members of an object at separate places, such as `SubnetIds` for the `SubnetIdentifier` of each subnet. Codegen sends each member to its place, and refuses a member that the call doesn't take.
+If `omitFields` has a whole field, deploy never reads it, so nobody would notice that an update removed a value that someone else set. Codegen refuses the entry if the blueprint says that the update removes what a request leaves out. If the blueprint doesn't say, `omitEvidence` needs the evidence that the update keeps the value:
+
+```json
+"omitFields": ["DisplayContent"],
+"omitEvidence": { "DisplayContent": "The update is a PATCH, which keeps what a request leaves out." }
+```
+
+An update can send a field inside a value that only the create sends, such as `description` at `metadata.description`, where the create sends the field `metadata`. Codegen refuses it, because the update might overwrite the rest of the value.
+
+A call can take the members of an object at separate places, such as `SubnetIds` for the `SubnetIdentifier` of each subnet. Codegen sends each member to its place, and refuses a member that the call doesn't take. A Cloudflare call must take a list inside the object whole.
 
 An update that takes the members one by one might keep the old value of a member that was removed from the config. Codegen then asks for `membersEvidence` in the decisions of the field. Record why the update removes or resets a member that the request leaves out. Codegen also asks for it if the update takes a list of values for the entries, such as `SubnetIds`, and the blueprint doesn't say that it removes the other entries. If the update keeps the old values, write the resource by hand.
+
+Members that only the service sets need no decision. The config can't contain them, and a read leaves them out.
+
+Cloudflare takes an entry of a list without its ID for a new entry. If the entries have an ID that the config can't give, such as the policies of an API token, an update could give every entry a new ID. Codegen refuses that list, unless each entry refers to another resource that identifies it.
 
 ## Lists without an order
 
@@ -280,6 +300,16 @@ Some services return a list in an order of their own. For example, RDS returns t
 Name a list inside an object as `VpcConfig.SubnetIds`. If the read has the same entries as the config, each the same number of times, deploy finds no change. Otherwise it compares the list as the service returned it. Each request still sends the list in the order of the config, and a new order in the config leads to an update.
 
 Evidence that the service returns another order isn't enough, because the order can still have a meaning, such as a priority. Deploy would then no longer notice that someone else changed the order. Codegen accepts only an AWS input that a read returns and that an update can change. It refuses a list inside another list or a map.
+
+## Secrets inside a Cloudflare object
+
+An object such as `config` of an Access identity provider can contain a secret. Cloudflare doesn't return it, so the read takes it from the config if Cloudflare still has the object. This also works for a secret that [`secrets`](#secrets) marks. Document that deploy can't notice a secret that was changed outside deploy. If the object has one secret, only the secret is hidden in the output of deploy. Otherwise the whole object is hidden. A secret that the config gives as text is hidden in the output, but deploy writes it to the state. Use a credential of another resource to keep it out.
+
+An update might keep a secret that the config no longer has, and deploy couldn't notice it. A PUT alone is no proof that it doesn't. If the secret is optional, codegen asks for `membersEvidence`, the evidence that the update removes what the object leaves out. It asks the same for the optional members of a `writeOnly` Cloudflare object. Without evidence, leave the secret out with `omitFields`.
+
+Deploy has the value of a credential only in the deploy that issues it. An update without the value could remove the secret, so it fails and asks for a new value.
+
+Codegen refuses a secret in an entry of a list, because the read can't tell which entry of the config it belongs to.
 
 ## Waits
 
@@ -340,6 +370,7 @@ These values can contain outputs that deploy knows only later. The operations ch
 
 The generator stops with the reason if it can't write a resource in Blood. It can't write these yet:
 
+- A secret inside another value
 - AWS resources, because the Blood SDK has only Cloudflare calls
 - `deletionRefused`
 - `rejectClear`
@@ -348,9 +379,11 @@ The generator stops with the reason if it can't write a resource in Blood. It ca
 - An input that can have any JSON value, outside a list, a map or an object
 - An object with a member that an update can't send or a read doesn't return
 - A reference that isn't text
+- A resource with several update calls
 - A member of an object whose name can't be a name in Blood, such as `600`
 - `writeOnly` for a field that isn't sensitive
 - An update that reads show late
+- A resource that a read finds in a list
 - Enum values that aren't names in Blood, such as `1.0` and `<=`, and values that differ only in case
 - A `pattern` for a reference or a secret, or one with syntax that might mean something else in Blood, such as `\s` or a named group
 
@@ -362,10 +395,10 @@ Run `blood check blood/packages` and `blood test blood/packages` after you add a
 
 ## Ownership and changes
 
-Generation requires a direct read and delete by the full key. For AWS, a read can also [find the key in a list](#reads-of-aws-resources). When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
+Generation requires a direct read and delete by the full key. A read can also [find the key in a list](#reads-that-find-the-resource-in-a-list). When a call has no recorded missing-resource error, only an unmatched HTTP 404 counts as missing. Other errors propagate.
 
 - For an assigned key, create must return the key it alone supplies. Codegen puts that field last, even when the blueprint lists it first. A missing key stops deployment. Check for an unrecorded instance before retrying.
-- An AWS create can answer with a list of resources, such as `TrustStores` of `CreateTrustStore`. Create fails unless the list has exactly one entry, because deploy would lose the others. Codegen asks for `newKeyEvidence` that each request makes exactly one new resource, and that the answer lists only that resource. For example, `AuthorizeSecurityGroupIngress` fails this if the config can contain two address ranges, because it makes a rule for each.
+- A create can answer with a list of resources, such as `TrustStores` of `CreateTrustStore`. Create fails unless the list has exactly one entry, because deploy would lose the others. The error has the keys of the entries, unless they are secret. Codegen asks for `newKeyEvidence` that each request makes exactly one new resource, and that the answer lists only that resource. For example, `AuthorizeSecurityGroupIngress` fails this if the config can contain two address ranges, because it makes a rule for each. A Cloudflare create fails this if it answers with the whole list that it added to, as the create of a content scan payload does.
 - For a user-chosen key, create reads the key first and refuses an existing resource. With `requireCreateResult: true`, an interrupted attempt cannot grant ownership based on a later read. If destroy cannot confirm ownership, check who created the resource and remove only your own instance.
 - Some services give a resource an ID that their calls don't take. For example, an IAM user has a `UserId`, but `GetUser` and `DeleteUser` take the `UserName`. Set `key` to the fields that the calls take. Codegen accepts only fields that the blueprint records as unique and that the config sets.
 - With `key`, a create must not return or change an existing resource with the same name. If the blueprint doesn't say what the create does, set `newKeyEvidence` to the evidence that it always fails for a name that is taken. If it doesn't always fail, `acceptCreateRace` allows the create, as below.

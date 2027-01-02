@@ -92,6 +92,10 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
+  // `FolderArns` is a list, and the draft derives one ARN from the folder.
+  "aws/quicksight/data-set": [
+    "TS2322 Type 'Promise<{ AwsAccountId: string; FolderArns: string",
+  ],
   // `RequestModels` maps content types to model names. The draft sets it to the
   // name of one model.
   "aws/apigatewayv2/route": [

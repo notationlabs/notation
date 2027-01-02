@@ -1,0 +1,2931 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateDataSetInput,
+  UpdateDataSetInput,
+  DescribeDataSetOutput,
+} from "@notation/blueprints-aws-quicksight";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { quickSightClient } from "src/resources/quicksight/client";
+import type { QuickSightNamespaceInstance } from "src/resources/quicksight/quick-sight-namespace";
+import type { QuickSightFolderInstance } from "src/resources/quicksight/quick-sight-folder";
+
+const values = (
+  await optionalPackage(
+    "quicksight",
+    () => import("@notation/blueprints-aws-quicksight/data-set"),
+  )
+).values;
+
+export type QuickSightDataSetKey = {
+  AwsAccountId: string;
+  DataSetId: string;
+};
+
+export type QuickSightDataSetCreateParams = {
+  AwsAccountId: string;
+  DataSetId: string;
+  Name: string;
+  PhysicalTableMap: v.InferOutput<
+    (typeof quickSightDataSetItems)["PhysicalTableMap"]["value"]
+  >;
+  LogicalTableMap?: v.InferOutput<
+    (typeof quickSightDataSetItems)["LogicalTableMap"]["value"]
+  >;
+  ImportMode: (typeof values)["ImportMode"][number];
+  ColumnGroups?: v.InferOutput<
+    (typeof quickSightDataSetItems)["ColumnGroups"]["value"]
+  >;
+  FieldFolders?: v.InferOutput<
+    (typeof quickSightDataSetItems)["FieldFolders"]["value"]
+  >;
+  Permissions?: v.InferOutput<
+    (typeof quickSightDataSetItems)["Permissions"]["value"]
+  >;
+  RowLevelPermissionDataSet?: v.InferOutput<
+    (typeof quickSightDataSetItems)["RowLevelPermissionDataSet"]["value"]
+  >;
+  RowLevelPermissionTagConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["RowLevelPermissionTagConfiguration"]["value"]
+  >;
+  ColumnLevelPermissionRules?: v.InferOutput<
+    (typeof quickSightDataSetItems)["ColumnLevelPermissionRules"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof quickSightDataSetItems)["Tags"]["value"]>;
+  DataSetUsageConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["DataSetUsageConfiguration"]["value"]
+  >;
+  DatasetParameters?: v.InferOutput<
+    (typeof quickSightDataSetItems)["DatasetParameters"]["value"]
+  >;
+  FolderArns?: Array<string>;
+  PerformanceConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["PerformanceConfiguration"]["value"]
+  >;
+  UseAs?: (typeof values)["UseAs"][number];
+  DataPrepConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["DataPrepConfiguration"]["value"]
+  >;
+  SemanticModelConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["SemanticModelConfiguration"]["value"]
+  >;
+  UnmaterializedCalculatedColumns?: v.InferOutput<
+    (typeof quickSightDataSetItems)["UnmaterializedCalculatedColumns"]["value"]
+  >;
+};
+
+export type QuickSightDataSetUpdateParams = {
+  Name: string;
+  PhysicalTableMap: v.InferOutput<
+    (typeof quickSightDataSetItems)["PhysicalTableMap"]["value"]
+  >;
+  LogicalTableMap?: v.InferOutput<
+    (typeof quickSightDataSetItems)["LogicalTableMap"]["value"]
+  >;
+  ImportMode: (typeof values)["ImportMode"][number];
+  ColumnGroups?: v.InferOutput<
+    (typeof quickSightDataSetItems)["ColumnGroups"]["value"]
+  >;
+  FieldFolders?: v.InferOutput<
+    (typeof quickSightDataSetItems)["FieldFolders"]["value"]
+  >;
+  RowLevelPermissionDataSet?: v.InferOutput<
+    (typeof quickSightDataSetItems)["RowLevelPermissionDataSet"]["value"]
+  >;
+  RowLevelPermissionTagConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["RowLevelPermissionTagConfiguration"]["value"]
+  >;
+  ColumnLevelPermissionRules?: v.InferOutput<
+    (typeof quickSightDataSetItems)["ColumnLevelPermissionRules"]["value"]
+  >;
+  DataSetUsageConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["DataSetUsageConfiguration"]["value"]
+  >;
+  DatasetParameters?: v.InferOutput<
+    (typeof quickSightDataSetItems)["DatasetParameters"]["value"]
+  >;
+  PerformanceConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["PerformanceConfiguration"]["value"]
+  >;
+  DataPrepConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["DataPrepConfiguration"]["value"]
+  >;
+  SemanticModelConfiguration?: v.InferOutput<
+    (typeof quickSightDataSetItems)["SemanticModelConfiguration"]["value"]
+  >;
+  UnmaterializedCalculatedColumns?: v.InferOutput<
+    (typeof quickSightDataSetItems)["UnmaterializedCalculatedColumns"]["value"]
+  >;
+};
+
+export type QuickSightDataSetReadResult = {
+  Arn?: string;
+  IngestionArn?: string;
+  IngestionId?: string;
+  CreatedTime?: Date;
+  LastUpdatedTime?: Date;
+  OutputColumns?: v.InferOutput<
+    (typeof quickSightDataSetItems)["OutputColumns"]["value"]
+  >;
+  ConsumedSpiceCapacityInBytes?: number;
+  DataSetArn?: string;
+  RowLevelPermissionDataSetMap?: v.InferOutput<
+    (typeof quickSightDataSetItems)["RowLevelPermissionDataSetMap"]["value"]
+  >;
+  RowLevelPermissionTagConfigurationApplied?: boolean;
+  ColumnLevelPermissionRulesApplied?: boolean;
+};
+
+export type QuickSightDataSetSchema = {
+  Key: QuickSightDataSetKey;
+  CreateParams: QuickSightDataSetCreateParams;
+  UpdateParams: QuickSightDataSetUpdateParams;
+  ReadResult: QuickSightDataSetReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type QuickSightDataSetDependencies = {
+  namespace: QuickSightNamespaceInstance;
+  folder: QuickSightFolderInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/quicksight/data-source, which has no resource in the
+//   package yet.
+const quickSightDataSet = resource<QuickSightDataSetSchema>({
+  type: "aws/quicksight/QuickSightDataSet",
+  provider: "@notation/aws/resources/quicksight",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const quickSightDataSetItems = {
+  // TODO: check: 12 characters, matching ^[0-9]{12}$.
+  /**
+   * The Amazon Web Services account ID.
+   *
+   * Constraint: 12 characters, matching ^[0-9]{12}$
+   */
+  AwsAccountId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** An ID for the dataset that you want to create. */
+  DataSetId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters.
+  /**
+   * The display name for the dataset.
+   *
+   * Constraint: 1 to 128 characters
+   */
+  Name: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  // TODO: check: 0 to 32 entries.
+  // TODO: PhysicalTableMap[].RelationalTable.Catalog: check: 0 to 256
+  //   characters.
+  // TODO: PhysicalTableMap[].RelationalTable.Schema: check: 0 to 256
+  //   characters.
+  // TODO: PhysicalTableMap[].RelationalTable.Name: check: 1 to 256 characters.
+  // TODO: PhysicalTableMap[].RelationalTable.InputColumns: check: 0 to 2048
+  //   entries.
+  // TODO: PhysicalTableMap[].RelationalTable.InputColumns[].Name: check: 1 to
+  //   128 characters.
+  // TODO: PhysicalTableMap[].RelationalTable.InputColumns[].Id: check: 1 to 256
+  //   characters.
+  // TODO: PhysicalTableMap[].CustomSql.Name: check: 1 to 128 characters.
+  // TODO: PhysicalTableMap[].CustomSql.SqlQuery: check: 1 to 168000 characters.
+  // TODO: PhysicalTableMap[].CustomSql.Columns: check: 0 to 2048 entries.
+  // TODO: PhysicalTableMap[].CustomSql.Columns[].Name: check: 1 to 128
+  //   characters.
+  // TODO: PhysicalTableMap[].CustomSql.Columns[].Id: check: 1 to 256
+  //   characters.
+  // TODO: PhysicalTableMap[].S3Source.UploadSettings.StartFromRow: check: at
+  //   least 1.
+  // TODO: PhysicalTableMap[].S3Source.UploadSettings.Delimiter: check: 1
+  //   characters.
+  // TODO: PhysicalTableMap[].S3Source.InputColumns: check: 0 to 2048 entries.
+  // TODO: PhysicalTableMap[].S3Source.InputColumns[].Name: check: 1 to 128
+  //   characters.
+  // TODO: PhysicalTableMap[].S3Source.InputColumns[].Id: check: 1 to 256
+  //   characters.
+  // TODO: PhysicalTableMap[].SaaSTable.TablePath: check: 1 to 32 entries.
+  // TODO: PhysicalTableMap[].SaaSTable.TablePath[].Name: check: 1 to 256
+  //   characters.
+  // TODO: PhysicalTableMap[].SaaSTable.TablePath[].Id: check: 1 to 256
+  //   characters.
+  // TODO: PhysicalTableMap[].SaaSTable.InputColumns: check: 0 to 2048 entries.
+  // TODO: PhysicalTableMap[].SaaSTable.InputColumns[].Name: check: 1 to 128
+  //   characters.
+  // TODO: PhysicalTableMap[].SaaSTable.InputColumns[].Id: check: 1 to 256
+  //   characters.
+  // TODO: PhysicalTableMap[].FileSource.UploadSettings.StartFromRow: check: at
+  //   least 1.
+  // TODO: PhysicalTableMap[].FileSource.UploadSettings.Delimiter: check: 1
+  //   characters.
+  // TODO: PhysicalTableMap[].FileSource.InputColumns: check: 0 to 2048 entries.
+  // TODO: PhysicalTableMap[].FileSource.InputColumns[].Name: check: 1 to 128
+  //   characters.
+  // TODO: PhysicalTableMap[].FileSource.InputColumns[].Id: check: 1 to 256
+  //   characters.
+  /**
+   * Declares the physical tables that are available in the underlying data sources.
+   *
+   * Constraint: 0 to 32 entries
+   */
+  PhysicalTableMap: {
+    propertyType: "param",
+    presence: "required",
+    value: v.record(
+      v.string(),
+      v.union([
+        v.strictObject({
+          /** A physical table type for relational data sources. */
+          RelationalTable: v.object({
+            /** The Amazon Resource Name (ARN) for the data source. */
+            DataSourceArn: v.string(),
+            /**
+             * The catalog associated with a table.
+             *
+             * Constraint: 0 to 256 characters
+             */
+            Catalog: v.optional(v.string()),
+            /**
+             * The schema name.
+             *
+             * Constraint: 0 to 256 characters
+             */
+            Schema: v.optional(v.string()),
+            /**
+             * The name of the relational table.
+             *
+             * Constraint: 1 to 256 characters
+             */
+            Name: v.string(),
+            /**
+             * The column schema of the table.
+             *
+             * Constraint: 0 to 2048 entries
+             */
+            InputColumns: v.array(
+              v.object({
+                /**
+                 * The name of this column in the underlying data source.
+                 *
+                 * Constraint: 1 to 128 characters
+                 */
+                Name: v.string(),
+                /**
+                 * A unique identifier for the input column.
+                 *
+                 * Constraint: 1 to 256 characters
+                 */
+                Id: v.optional(v.string()),
+                /** The data type of the column. */
+                Type: v.picklist(
+                  values[
+                    "PhysicalTableMap[].RelationalTable.InputColumns[].Type"
+                  ],
+                ),
+                /** The sub data type of the column. */
+                SubType: v.optional(
+                  v.picklist(
+                    values[
+                      "PhysicalTableMap[].RelationalTable.InputColumns[].SubType"
+                    ],
+                  ),
+                ),
+              }),
+            ),
+          }),
+        }),
+        v.strictObject({
+          /** A physical table type built from the results of the custom SQL query. */
+          CustomSql: v.object({
+            /** The Amazon Resource Name (ARN) of the data source. */
+            DataSourceArn: v.string(),
+            /**
+             * A display name for the SQL query result.
+             *
+             * Constraint: 1 to 128 characters
+             */
+            Name: v.string(),
+            /**
+             * The SQL query.
+             *
+             * Constraint: 1 to 168000 characters
+             */
+            SqlQuery: v.string(),
+            /**
+             * The column schema from the SQL query result set.
+             *
+             * Constraint: 0 to 2048 entries
+             */
+            Columns: v.optional(
+              v.array(
+                v.object({
+                  /**
+                   * The name of this column in the underlying data source.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  Name: v.string(),
+                  /**
+                   * A unique identifier for the input column.
+                   *
+                   * Constraint: 1 to 256 characters
+                   */
+                  Id: v.optional(v.string()),
+                  /** The data type of the column. */
+                  Type: v.picklist(
+                    values["PhysicalTableMap[].CustomSql.Columns[].Type"],
+                  ),
+                  /** The sub data type of the column. */
+                  SubType: v.optional(
+                    v.picklist(
+                      values["PhysicalTableMap[].CustomSql.Columns[].SubType"],
+                    ),
+                  ),
+                }),
+              ),
+            ),
+          }),
+        }),
+        v.strictObject({
+          /** A physical table type for an S3 data source. */
+          S3Source: v.object({
+            /** The Amazon Resource Name (ARN) for the data source. */
+            DataSourceArn: v.string(),
+            /** Information about the format for the S3 source file or files. */
+            UploadSettings: v.optional(
+              v.object({
+                /** File format. */
+                Format: v.optional(
+                  v.picklist(
+                    values["PhysicalTableMap[].S3Source.UploadSettings.Format"],
+                  ),
+                ),
+                /**
+                 * A row number to start reading data from.
+                 *
+                 * Constraint: at least 1
+                 */
+                StartFromRow: v.optional(v.pipe(v.number(), v.integer())),
+                /** Whether the file has a header row, or the files each have a header row. */
+                ContainsHeader: v.optional(v.boolean()),
+                /** Text qualifier. */
+                TextQualifier: v.optional(
+                  v.picklist(
+                    values[
+                      "PhysicalTableMap[].S3Source.UploadSettings.TextQualifier"
+                    ],
+                  ),
+                ),
+                /**
+                 * The delimiter between values in the file.
+                 *
+                 * Constraint: 1 characters
+                 */
+                Delimiter: v.optional(v.string()),
+                /** A custom cell address range for Excel files, specifying which cells to import from the spreadsheet. */
+                CustomCellAddressRange: v.optional(v.string()),
+              }),
+            ),
+            /**
+             * A physical table type for an S3 data source.
+             *
+             * Constraint: 0 to 2048 entries
+             */
+            InputColumns: v.array(
+              v.object({
+                /**
+                 * The name of this column in the underlying data source.
+                 *
+                 * Constraint: 1 to 128 characters
+                 */
+                Name: v.string(),
+                /**
+                 * A unique identifier for the input column.
+                 *
+                 * Constraint: 1 to 256 characters
+                 */
+                Id: v.optional(v.string()),
+                /** The data type of the column. */
+                Type: v.picklist(
+                  values["PhysicalTableMap[].S3Source.InputColumns[].Type"],
+                ),
+                /** The sub data type of the column. */
+                SubType: v.optional(
+                  v.picklist(
+                    values[
+                      "PhysicalTableMap[].S3Source.InputColumns[].SubType"
+                    ],
+                  ),
+                ),
+              }),
+            ),
+          }),
+        }),
+        v.strictObject({
+          /** A physical table type for Software-as-a-Service (SaaS) sources. */
+          SaaSTable: v.object({
+            /** The Amazon Resource Name (ARN) of the SaaS data source. */
+            DataSourceArn: v.string(),
+            /**
+             * The hierarchical path to the table within the SaaS data source.
+             *
+             * Constraint: 1 to 32 entries
+             */
+            TablePath: v.array(
+              v.object({
+                /**
+                 * The name of the path element.
+                 *
+                 * Constraint: 1 to 256 characters
+                 */
+                Name: v.optional(v.string()),
+                /**
+                 * The unique identifier of the path element.
+                 *
+                 * Constraint: 1 to 256 characters
+                 */
+                Id: v.optional(v.string()),
+              }),
+            ),
+            /**
+             * The list of input columns available from the SaaS table.
+             *
+             * Constraint: 0 to 2048 entries
+             */
+            InputColumns: v.array(
+              v.object({
+                /**
+                 * The name of this column in the underlying data source.
+                 *
+                 * Constraint: 1 to 128 characters
+                 */
+                Name: v.string(),
+                /**
+                 * A unique identifier for the input column.
+                 *
+                 * Constraint: 1 to 256 characters
+                 */
+                Id: v.optional(v.string()),
+                /** The data type of the column. */
+                Type: v.picklist(
+                  values["PhysicalTableMap[].SaaSTable.InputColumns[].Type"],
+                ),
+                /** The sub data type of the column. */
+                SubType: v.optional(
+                  v.picklist(
+                    values[
+                      "PhysicalTableMap[].SaaSTable.InputColumns[].SubType"
+                    ],
+                  ),
+                ),
+              }),
+            ),
+          }),
+        }),
+        v.strictObject({
+          /** A physical table type for a file data source. */
+          FileSource: v.object({
+            /** The Amazon Resource Name (ARN) for the data source. */
+            DataSourceArn: v.string(),
+            /** Information about the format for the source file. */
+            UploadSettings: v.optional(
+              v.object({
+                /** File format. */
+                Format: v.optional(
+                  v.picklist(
+                    values[
+                      "PhysicalTableMap[].FileSource.UploadSettings.Format"
+                    ],
+                  ),
+                ),
+                /**
+                 * A row number to start reading data from.
+                 *
+                 * Constraint: at least 1
+                 */
+                StartFromRow: v.optional(v.pipe(v.number(), v.integer())),
+                /** Whether the file has a header row, or the files each have a header row. */
+                ContainsHeader: v.optional(v.boolean()),
+                /** Text qualifier. */
+                TextQualifier: v.optional(
+                  v.picklist(
+                    values[
+                      "PhysicalTableMap[].FileSource.UploadSettings.TextQualifier"
+                    ],
+                  ),
+                ),
+                /**
+                 * The delimiter between values in the file.
+                 *
+                 * Constraint: 1 characters
+                 */
+                Delimiter: v.optional(v.string()),
+                /** A custom cell address range for Excel files, specifying which cells to import from the spreadsheet. */
+                CustomCellAddressRange: v.optional(v.string()),
+              }),
+            ),
+            /** The zero-based index of the sheet to use within the file. */
+            SheetIndex: v.pipe(v.number(), v.integer()),
+            /**
+             * The column schema of the file.
+             *
+             * Constraint: 0 to 2048 entries
+             */
+            InputColumns: v.array(
+              v.object({
+                /**
+                 * The name of this column in the underlying data source.
+                 *
+                 * Constraint: 1 to 128 characters
+                 */
+                Name: v.string(),
+                /**
+                 * A unique identifier for the input column.
+                 *
+                 * Constraint: 1 to 256 characters
+                 */
+                Id: v.optional(v.string()),
+                /** The data type of the column. */
+                Type: v.picklist(
+                  values["PhysicalTableMap[].FileSource.InputColumns[].Type"],
+                ),
+                /** The sub data type of the column. */
+                SubType: v.optional(
+                  v.picklist(
+                    values[
+                      "PhysicalTableMap[].FileSource.InputColumns[].SubType"
+                    ],
+                  ),
+                ),
+              }),
+            ),
+          }),
+        }),
+      ]),
+    ),
+  },
+  // TODO: check: 1 to 64 entries.
+  // TODO: LogicalTableMap[].Alias: check: 1 to 64 characters.
+  // TODO: LogicalTableMap[].DataTransforms: check: 1 to 2048 entries.
+  // TODO: LogicalTableMap[].DataTransforms[].ProjectOperation.Alias: check: 1
+  //   to 64 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].ProjectOperation.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].ProjectOperation.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO: LogicalTableMap[].DataTransforms[].ProjectOperation.ProjectedColumns:
+  //   check: 0 to 2048 entries.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].FilterOperation.ConditionExpression:
+  //   check: 1 to 4096 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].FilterOperation.StringFilterCondition.ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].FilterOperation.NumericFilterCondition.ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].FilterOperation.DateFilterCondition.ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO: LogicalTableMap[].DataTransforms[].CreateColumnsOperation.Alias:
+  //   check: 1 to 64 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].CreateColumnsOperation.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].CreateColumnsOperation.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO: LogicalTableMap[].DataTransforms[].CreateColumnsOperation.Columns:
+  //   check: 0 to 256 entries.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].CreateColumnsOperation.Columns[].ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].CreateColumnsOperation.Columns[].ColumnId:
+  //   check: 1 to 256 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].CreateColumnsOperation.Columns[].Expression:
+  //   check: 1 to 250000 characters.
+  // TODO: LogicalTableMap[].DataTransforms[].RenameColumnOperation.ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].RenameColumnOperation.NewColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].CastColumnTypeOperation.ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO: LogicalTableMap[].DataTransforms[].CastColumnTypeOperation.Format:
+  //   check: 0 to 32 characters.
+  // TODO: LogicalTableMap[].DataTransforms[].TagColumnOperation.ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO: LogicalTableMap[].DataTransforms[].TagColumnOperation.Tags: check: 1
+  //   to 16 entries.
+  // TODO: LogicalTableMap[].DataTransforms[].UntagColumnOperation.ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].OverrideDatasetParameterOperation.ParameterName:
+  //   check: 1 to 2048 characters, matching ^[a-zA-Z0-9]+$.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].OverrideDatasetParameterOperation.NewParameterName:
+  //   check: 1 to 2048 characters, matching ^[a-zA-Z0-9]+$.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].OverrideDatasetParameterOperation.NewDefaultValues.StringStaticValues:
+  //   check: 1 to 32 entries, each entry 0 to 512 characters.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].OverrideDatasetParameterOperation.NewDefaultValues.DecimalStaticValues:
+  //   check: 1 to 32 entries.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].OverrideDatasetParameterOperation.NewDefaultValues.DateTimeStaticValues:
+  //   check: 1 to 32 entries.
+  // TODO:
+  //   LogicalTableMap[].DataTransforms[].OverrideDatasetParameterOperation.NewDefaultValues.IntegerStaticValues:
+  //   check: 1 to 32 entries.
+  // TODO: LogicalTableMap[].Source.JoinInstruction.LeftOperand: check: 1 to 64
+  //   characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO: LogicalTableMap[].Source.JoinInstruction.RightOperand: check: 1 to 64
+  //   characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO: LogicalTableMap[].Source.JoinInstruction.OnClause: check: 1 to 512
+  //   characters.
+  // TODO: LogicalTableMap[].Source.PhysicalTableId: check: 1 to 64 characters,
+  //   matching ^[0-9a-zA-Z-]*$.
+  /**
+   * Configures the combination and transformation of the data from the physical tables.
+   *
+   * Constraint: 1 to 64 entries
+   */
+  LogicalTableMap: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /**
+         * A display name for the logical table.
+         *
+         * Constraint: 1 to 64 characters
+         */
+        Alias: v.string(),
+        /**
+         * Transform operations that act on this logical table.
+         *
+         * Constraint: 1 to 2048 entries
+         */
+        DataTransforms: v.optional(
+          v.array(
+            v.union([
+              v.strictObject({
+                /** An operation that projects columns. */
+                ProjectOperation: v.object({
+                  /**
+                   * Alias for this operation.
+                   *
+                   * Constraint: 1 to 64 characters
+                   */
+                  Alias: v.optional(v.string()),
+                  /** The source transform operation that provides input data for column projection. */
+                  Source: v.optional(
+                    v.object({
+                      /**
+                       * The identifier of the transform operation that provides input data.
+                       *
+                       * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                       */
+                      TransformOperationId: v.string(),
+                      /**
+                       * The mappings between source column identifiers and target column identifiers for this transformation.
+                       *
+                       * Constraint: 1 to 2048 entries
+                       */
+                      ColumnIdMappings: v.optional(v.array(v.any())),
+                    }),
+                  ),
+                  /**
+                   * Projected columns.
+                   *
+                   * Constraint: 0 to 2048 entries
+                   */
+                  ProjectedColumns: v.array(v.string()),
+                }),
+              }),
+              v.strictObject({
+                /** An operation that filters rows based on some condition. */
+                FilterOperation: v.object({
+                  /**
+                   * An expression that must evaluate to a Boolean value.
+                   *
+                   * Constraint: 1 to 4096 characters
+                   */
+                  ConditionExpression: v.optional(v.string()),
+                  /** A string-based filter condition within a filter operation. */
+                  StringFilterCondition: v.optional(
+                    v.object({
+                      /**
+                       * The name of the string column to filter.
+                       *
+                       * Constraint: 1 to 128 characters
+                       */
+                      ColumnName: v.optional(v.string()),
+                      /** A comparison-based filter condition for the string column. */
+                      ComparisonFilterCondition: v.optional(v.any()),
+                      /** A list-based filter condition that includes or excludes values from a specified list. */
+                      ListFilterCondition: v.optional(v.any()),
+                    }),
+                  ),
+                  /** A numeric-based filter condition within a filter operation. */
+                  NumericFilterCondition: v.optional(
+                    v.object({
+                      /**
+                       * The name of the numeric column to filter.
+                       *
+                       * Constraint: 1 to 128 characters
+                       */
+                      ColumnName: v.optional(v.string()),
+                      /** A comparison-based filter condition for the numeric column. */
+                      ComparisonFilterCondition: v.optional(v.any()),
+                      /** A range-based filter condition for the numeric column, filtering values between minimum and maximum numbers. */
+                      RangeFilterCondition: v.optional(v.any()),
+                    }),
+                  ),
+                  /** A date-based filter condition within a filter operation. */
+                  DateFilterCondition: v.optional(
+                    v.object({
+                      /**
+                       * The name of the date column to filter.
+                       *
+                       * Constraint: 1 to 128 characters
+                       */
+                      ColumnName: v.optional(v.string()),
+                      /** A comparison-based filter condition for the date column. */
+                      ComparisonFilterCondition: v.optional(v.any()),
+                      /** A range-based filter condition for the date column, filtering values between minimum and maximum dates. */
+                      RangeFilterCondition: v.optional(v.any()),
+                    }),
+                  ),
+                }),
+              }),
+              v.strictObject({
+                /** An operation that creates calculated columns. */
+                CreateColumnsOperation: v.object({
+                  /**
+                   * Alias for this operation.
+                   *
+                   * Constraint: 1 to 64 characters
+                   */
+                  Alias: v.optional(v.string()),
+                  /** The source transform operation that provides input data for creating new calculated columns. */
+                  Source: v.optional(
+                    v.object({
+                      /**
+                       * The identifier of the transform operation that provides input data.
+                       *
+                       * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                       */
+                      TransformOperationId: v.string(),
+                      /**
+                       * The mappings between source column identifiers and target column identifiers for this transformation.
+                       *
+                       * Constraint: 1 to 2048 entries
+                       */
+                      ColumnIdMappings: v.optional(v.array(v.any())),
+                    }),
+                  ),
+                  /**
+                   * Calculated columns to create.
+                   *
+                   * Constraint: 0 to 256 entries
+                   */
+                  Columns: v.array(
+                    v.object({
+                      /**
+                       * Column name.
+                       *
+                       * Constraint: 1 to 128 characters
+                       */
+                      ColumnName: v.string(),
+                      /**
+                       * A unique ID to identify a calculated column.
+                       *
+                       * Constraint: 1 to 256 characters
+                       */
+                      ColumnId: v.string(),
+                      /**
+                       * An expression that defines the calculated column.
+                       *
+                       * Constraint: 1 to 250000 characters
+                       */
+                      Expression: v.string(),
+                    }),
+                  ),
+                }),
+              }),
+              v.strictObject({
+                /** An operation that renames a column. */
+                RenameColumnOperation: v.object({
+                  /**
+                   * The name of the column to be renamed.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  ColumnName: v.string(),
+                  /**
+                   * The new name for the column.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  NewColumnName: v.string(),
+                }),
+              }),
+              v.strictObject({
+                /** A transform operation that casts a column to a different type. */
+                CastColumnTypeOperation: v.object({
+                  /**
+                   * Column name.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  ColumnName: v.string(),
+                  /** New column data type. */
+                  NewColumnType: v.picklist(
+                    values[
+                      "LogicalTableMap[].DataTransforms[].CastColumnTypeOperation.NewColumnType"
+                    ],
+                  ),
+                  /** The sub data type of the new column. */
+                  SubType: v.optional(
+                    v.picklist(
+                      values[
+                        "LogicalTableMap[].DataTransforms[].CastColumnTypeOperation.SubType"
+                      ],
+                    ),
+                  ),
+                  /**
+                   * When casting a column from string to datetime type, you can supply a string in a format supported by Quick Sight to denote the source data format.
+                   *
+                   * Constraint: 0 to 32 characters
+                   */
+                  Format: v.optional(v.string()),
+                }),
+              }),
+              v.strictObject({
+                /** An operation that tags a column with additional information. */
+                TagColumnOperation: v.object({
+                  /**
+                   * The column that this operation acts on.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  ColumnName: v.string(),
+                  /**
+                   * The dataset column tag, currently only used for geospatial type tagging.
+                   *
+                   * Constraint: 1 to 16 entries
+                   */
+                  Tags: v.array(
+                    v.object({
+                      /** A geospatial role for a column. */
+                      ColumnGeographicRole: v.optional(
+                        v.picklist(
+                          values[
+                            "LogicalTableMap[].DataTransforms[].TagColumnOperation.Tags[].ColumnGeographicRole"
+                          ],
+                        ),
+                      ),
+                      /** A description for a column. */
+                      ColumnDescription: v.optional(v.any()),
+                    }),
+                  ),
+                }),
+              }),
+              v.strictObject({
+                UntagColumnOperation: v.object({
+                  /**
+                   * The column that this operation acts on.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  ColumnName: v.string(),
+                  /** The column tags to remove from this column. */
+                  TagNames: v.array(
+                    v.picklist(
+                      values[
+                        "LogicalTableMap[].DataTransforms[].UntagColumnOperation.TagNames"
+                      ],
+                    ),
+                  ),
+                }),
+              }),
+              v.strictObject({
+                OverrideDatasetParameterOperation: v.object({
+                  /**
+                   * The name of the parameter to be overridden with different values.
+                   *
+                   * Constraint: 1 to 2048 characters, matching ^[a-zA-Z0-9]+$
+                   */
+                  ParameterName: v.string(),
+                  /**
+                   * The new name for the parameter.
+                   *
+                   * Constraint: 1 to 2048 characters, matching ^[a-zA-Z0-9]+$
+                   */
+                  NewParameterName: v.optional(v.string()),
+                  /** The new default values for the parameter. */
+                  NewDefaultValues: v.optional(
+                    v.object({
+                      /**
+                       * A list of static default values for a given string parameter.
+                       *
+                       * Constraint: 1 to 32 entries, each entry 0 to 512 characters
+                       */
+                      StringStaticValues: v.optional(v.array(v.string())),
+                      /**
+                       * A list of static default values for a given decimal parameter.
+                       *
+                       * Constraint: 1 to 32 entries
+                       */
+                      DecimalStaticValues: v.optional(v.array(v.number())),
+                      /**
+                       * A list of static default values for a given date time parameter.
+                       *
+                       * Constraint: 1 to 32 entries
+                       */
+                      DateTimeStaticValues: v.optional(v.array(v.date())),
+                      /**
+                       * A list of static default values for a given integer parameter.
+                       *
+                       * Constraint: 1 to 32 entries
+                       */
+                      IntegerStaticValues: v.optional(
+                        v.array(v.pipe(v.number(), v.integer())),
+                      ),
+                    }),
+                  ),
+                }),
+              }),
+            ]),
+          ),
+        ),
+        /** Source of this logical table. */
+        Source: v.object({
+          /** Specifies the result of a join of two logical tables. */
+          JoinInstruction: v.optional(
+            v.object({
+              /**
+               * The operand on the left side of a join.
+               *
+               * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+               */
+              LeftOperand: v.string(),
+              /**
+               * The operand on the right side of a join.
+               *
+               * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+               */
+              RightOperand: v.string(),
+              /** Join key properties of the left operand. */
+              LeftJoinKeyProperties: v.optional(
+                v.object({
+                  /** A value that indicates that a row in a table is uniquely identified by the columns in a join key. */
+                  UniqueKey: v.optional(v.boolean()),
+                }),
+              ),
+              /** Join key properties of the right operand. */
+              RightJoinKeyProperties: v.optional(
+                v.object({
+                  /** A value that indicates that a row in a table is uniquely identified by the columns in a join key. */
+                  UniqueKey: v.optional(v.boolean()),
+                }),
+              ),
+              /** The type of join that it is. */
+              Type: v.picklist(
+                values["LogicalTableMap[].Source.JoinInstruction.Type"],
+              ),
+              /**
+               * The join instructions provided in the ON clause of a join.
+               *
+               * Constraint: 1 to 512 characters
+               */
+              OnClause: v.string(),
+            }),
+          ),
+          /**
+           * Physical table ID.
+           *
+           * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+           */
+          PhysicalTableId: v.optional(v.string()),
+          /** The Amazon Resource Number (ARN) of the parent dataset. */
+          DataSetArn: v.optional(v.string()),
+        }),
+      }),
+    ),
+  },
+  /** Indicates whether you want to import the data into SPICE. */
+  ImportMode: {
+    propertyType: "param",
+    presence: "required",
+    value: v.picklist(values.ImportMode),
+  },
+  // TODO: check: 1 to 8 entries.
+  // TODO: ColumnGroups[].GeoSpatialColumnGroup.Name: check: 1 to 64 characters.
+  // TODO: ColumnGroups[].GeoSpatialColumnGroup.Columns: check: 1 to 16 entries,
+  //   each entry 1 to 128 characters.
+  /**
+   * Groupings of columns that work together in certain Amazon Quick Sight features.
+   *
+   * Constraint: 1 to 8 entries
+   */
+  ColumnGroups: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** Geospatial column group that denotes a hierarchy. */
+        GeoSpatialColumnGroup: v.optional(
+          v.object({
+            /**
+             * A display name for the hierarchy.
+             *
+             * Constraint: 1 to 64 characters
+             */
+            Name: v.string(),
+            /** Country code. */
+            CountryCode: v.optional(
+              v.picklist(
+                values["ColumnGroups[].GeoSpatialColumnGroup.CountryCode"],
+              ),
+            ),
+            /**
+             * Columns in this hierarchy.
+             *
+             * Constraint: 1 to 16 entries, each entry 1 to 128 characters
+             */
+            Columns: v.array(v.string()),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: FieldFolders[].description: check: 0 to 500 characters.
+  // TODO: FieldFolders[].columns: check: 0 to 5000 entries.
+  /** The folder that contains fields and nested subfolders for your dataset. */
+  FieldFolders: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /**
+         * The description for a field folder.
+         *
+         * Constraint: 0 to 500 characters
+         */
+        description: v.optional(v.string()),
+        /**
+         * A folder has a list of columns.
+         *
+         * Constraint: 0 to 5000 entries
+         */
+        columns: v.optional(v.array(v.string())),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by UpdateDataSetPermissions, which the
+  //   update doesn't make.
+  // TODO: check: 1 to 64 entries.
+  // TODO: Permissions[].Principal: check: 1 to 256 characters.
+  // TODO: Permissions[].Actions: check: 1 to 20 entries.
+  // TODO: DescribeDataSet doesn't return it.
+  /**
+   * A list of resource permissions on the dataset.
+   *
+   * Constraint: 1 to 64 entries
+   */
+  Permissions: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The Amazon Resource Name (ARN) of the principal.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        Principal: v.string(),
+        /**
+         * The IAM action to grant or revoke permissions on.
+         *
+         * Constraint: 1 to 20 entries
+         */
+        Actions: v.array(v.string()),
+      }),
+    ),
+  },
+  // TODO: RowLevelPermissionDataSet.Namespace: check: 0 to 64 characters,
+  //   matching ^[a-zA-Z0-9._-]*$.
+  /** The row-level security configuration for the data that you want to create. */
+  RowLevelPermissionDataSet: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * The namespace associated with the dataset that contains permissions for RLS.
+       *
+       * Constraint: 0 to 64 characters, matching ^[a-zA-Z0-9._-]*$
+       */
+      Namespace: v.optional(v.string()),
+      /** The Amazon Resource Name (ARN) of the dataset that contains permissions for RLS. */
+      Arn: v.string(),
+      /** The type of permissions to use when interpreting the permissions for RLS. */
+      PermissionPolicy: v.picklist(
+        values["RowLevelPermissionDataSet.PermissionPolicy"],
+      ),
+      /** The user or group rules associated with the dataset that contains permissions for RLS. */
+      FormatVersion: v.optional(
+        v.picklist(values["RowLevelPermissionDataSet.FormatVersion"]),
+      ),
+      /** The status of the row-level security permission dataset. */
+      Status: v.optional(
+        v.picklist(values["RowLevelPermissionDataSet.Status"]),
+      ),
+    }),
+  },
+  // TODO: RowLevelPermissionTagConfiguration.TagRules: check: 1 to 50 entries.
+  // TODO: RowLevelPermissionTagConfiguration.TagRules[].TagKey: check: 1 to 128
+  //   characters.
+  // TODO: RowLevelPermissionTagConfiguration.TagRules[].TagMultiValueDelimiter:
+  //   check: 0 to 10 characters.
+  // TODO: RowLevelPermissionTagConfiguration.TagRules[].MatchAllValue: check: 1
+  //   to 256 characters.
+  // TODO: RowLevelPermissionTagConfiguration.TagRuleConfigurations: check: 1 to
+  //   50 entries, each entry 1 to 50 entries.
+  /** The configuration of tags on a dataset to set row-level security. */
+  RowLevelPermissionTagConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The status of row-level security tags. */
+      Status: v.optional(
+        v.picklist(values["RowLevelPermissionTagConfiguration.Status"]),
+      ),
+      /**
+       * A set of rules associated with row-level security, such as the tag names and columns that they are assigned to.
+       *
+       * Constraint: 1 to 50 entries
+       */
+      TagRules: v.array(
+        v.object({
+          /**
+           * The unique key for a tag.
+           *
+           * Constraint: 1 to 128 characters
+           */
+          TagKey: v.string(),
+          /** The column name that a tag key is assigned to. */
+          ColumnName: v.string(),
+          /**
+           * A string that you want to use to delimit the values when you pass the values at run time.
+           *
+           * Constraint: 0 to 10 characters
+           */
+          TagMultiValueDelimiter: v.optional(v.string()),
+          /**
+           * A string that you want to use to filter by all the values in a column in the dataset and don’t want to list the values one by one.
+           *
+           * Constraint: 1 to 256 characters
+           */
+          MatchAllValue: v.optional(v.string()),
+        }),
+      ),
+      /**
+       * A list of tag configuration rules to apply to a dataset.
+       *
+       * Constraint: 1 to 50 entries, each entry 1 to 50 entries
+       */
+      TagRuleConfigurations: v.optional(v.array(v.any())),
+    }),
+  },
+  // TODO: check: at least 1 entries.
+  // TODO: ColumnLevelPermissionRules[].Principals: check: 1 to 100 entries.
+  // TODO: ColumnLevelPermissionRules[].ColumnNames: check: at least 1 entries.
+  /**
+   * A set of one or more definitions of a ColumnLevelPermissionRule .
+   *
+   * Constraint: at least 1 entries
+   */
+  ColumnLevelPermissionRules: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * An array of Amazon Resource Names (ARNs) for Quick Sight users or groups.
+         *
+         * Constraint: 1 to 100 entries
+         */
+        Principals: v.optional(v.array(v.string())),
+        /**
+         * An array of column names.
+         *
+         * Constraint: at least 1 entries
+         */
+        ColumnNames: v.optional(v.array(v.string())),
+      }),
+    ),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/quicksight/tags,
+  //   UntagResource of aws/quicksight/tags, which the update doesn't make.
+  // TODO: check: 1 to 200 entries.
+  // TODO: Tags[].Key: check: 1 to 128 characters.
+  // TODO: Tags[].Value: check: 1 to 256 characters.
+  // TODO: DescribeDataSet doesn't return it.
+  /**
+   * Contains a map of the key-value pairs for the resource tag or tags assigned to the dataset.
+   *
+   * Constraint: 1 to 200 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * Tag key.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        Key: v.string(),
+        /**
+         * Tag value.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The usage configuration to apply to child datasets that reference this dataset as a source. */
+  DataSetUsageConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** An option that controls whether a child dataset of a direct query can use this dataset as a source. */
+      DisableUseAsDirectQuerySource: v.optional(v.boolean()),
+      /** An option that controls whether a child dataset that's stored in Quick Sight can use this dataset as a source. */
+      DisableUseAsImportedSource: v.optional(v.boolean()),
+    }),
+  },
+  // TODO: check: 1 to 32 entries.
+  // TODO: DatasetParameters[].StringDatasetParameter.Id: check: 1 to 128
+  //   characters, matching ^[a-zA-Z0-9-]+$.
+  // TODO: DatasetParameters[].StringDatasetParameter.Name: check: 1 to 2048
+  //   characters, matching ^[a-zA-Z0-9]+$.
+  // TODO:
+  //   DatasetParameters[].StringDatasetParameter.DefaultValues.StaticValues:
+  //   check: 1 to 32 entries, each entry 0 to 512 characters.
+  // TODO: DatasetParameters[].DecimalDatasetParameter.Id: check: 1 to 128
+  //   characters, matching ^[a-zA-Z0-9-]+$.
+  // TODO: DatasetParameters[].DecimalDatasetParameter.Name: check: 1 to 2048
+  //   characters, matching ^[a-zA-Z0-9]+$.
+  // TODO:
+  //   DatasetParameters[].DecimalDatasetParameter.DefaultValues.StaticValues:
+  //   check: 1 to 32 entries.
+  // TODO: DatasetParameters[].IntegerDatasetParameter.Id: check: 1 to 128
+  //   characters, matching ^[a-zA-Z0-9-]+$.
+  // TODO: DatasetParameters[].IntegerDatasetParameter.Name: check: 1 to 2048
+  //   characters, matching ^[a-zA-Z0-9]+$.
+  // TODO:
+  //   DatasetParameters[].IntegerDatasetParameter.DefaultValues.StaticValues:
+  //   check: 1 to 32 entries.
+  // TODO: DatasetParameters[].DateTimeDatasetParameter.Id: check: 1 to 128
+  //   characters, matching ^[a-zA-Z0-9-]+$.
+  // TODO: DatasetParameters[].DateTimeDatasetParameter.Name: check: 1 to 2048
+  //   characters, matching ^[a-zA-Z0-9]+$.
+  // TODO:
+  //   DatasetParameters[].DateTimeDatasetParameter.DefaultValues.StaticValues:
+  //   check: 1 to 32 entries.
+  /**
+   * The parameter declarations of the dataset.
+   *
+   * Constraint: 1 to 32 entries
+   */
+  DatasetParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** A string parameter that is created in the dataset. */
+        StringDatasetParameter: v.optional(
+          v.object({
+            /**
+             * An identifier for the string parameter that is created in the dataset.
+             *
+             * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9-]+$
+             */
+            Id: v.string(),
+            /**
+             * The name of the string parameter that is created in the dataset.
+             *
+             * Constraint: 1 to 2048 characters, matching ^[a-zA-Z0-9]+$
+             */
+            Name: v.string(),
+            /** The value type of the dataset parameter. */
+            ValueType: v.picklist(
+              values["DatasetParameters[].StringDatasetParameter.ValueType"],
+            ),
+            /** A list of default values for a given string dataset parameter type. */
+            DefaultValues: v.optional(
+              v.object({
+                /**
+                 * A list of static default values for a given string parameter.
+                 *
+                 * Constraint: 1 to 32 entries, each entry 0 to 512 characters
+                 */
+                StaticValues: v.optional(v.array(v.string())),
+              }),
+            ),
+          }),
+        ),
+        /** A decimal parameter that is created in the dataset. */
+        DecimalDatasetParameter: v.optional(
+          v.object({
+            /**
+             * An identifier for the decimal parameter created in the dataset.
+             *
+             * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9-]+$
+             */
+            Id: v.string(),
+            /**
+             * The name of the decimal parameter that is created in the dataset.
+             *
+             * Constraint: 1 to 2048 characters, matching ^[a-zA-Z0-9]+$
+             */
+            Name: v.string(),
+            /** The value type of the dataset parameter. */
+            ValueType: v.picklist(
+              values["DatasetParameters[].DecimalDatasetParameter.ValueType"],
+            ),
+            /** A list of default values for a given decimal parameter. */
+            DefaultValues: v.optional(
+              v.object({
+                /**
+                 * A list of static default values for a given decimal parameter.
+                 *
+                 * Constraint: 1 to 32 entries
+                 */
+                StaticValues: v.optional(v.array(v.number())),
+              }),
+            ),
+          }),
+        ),
+        /** An integer parameter that is created in the dataset. */
+        IntegerDatasetParameter: v.optional(
+          v.object({
+            /**
+             * An identifier for the integer parameter created in the dataset.
+             *
+             * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9-]+$
+             */
+            Id: v.string(),
+            /**
+             * The name of the integer parameter that is created in the dataset.
+             *
+             * Constraint: 1 to 2048 characters, matching ^[a-zA-Z0-9]+$
+             */
+            Name: v.string(),
+            /** The value type of the dataset parameter. */
+            ValueType: v.picklist(
+              values["DatasetParameters[].IntegerDatasetParameter.ValueType"],
+            ),
+            /** A list of default values for a given integer parameter. */
+            DefaultValues: v.optional(
+              v.object({
+                /**
+                 * A list of static default values for a given integer parameter.
+                 *
+                 * Constraint: 1 to 32 entries
+                 */
+                StaticValues: v.optional(
+                  v.array(v.pipe(v.number(), v.integer())),
+                ),
+              }),
+            ),
+          }),
+        ),
+        /** A date time parameter that is created in the dataset. */
+        DateTimeDatasetParameter: v.optional(
+          v.object({
+            /**
+             * An identifier for the parameter that is created in the dataset.
+             *
+             * Constraint: 1 to 128 characters, matching ^[a-zA-Z0-9-]+$
+             */
+            Id: v.string(),
+            /**
+             * The name of the date time parameter that is created in the dataset.
+             *
+             * Constraint: 1 to 2048 characters, matching ^[a-zA-Z0-9]+$
+             */
+            Name: v.string(),
+            /** The value type of the dataset parameter. */
+            ValueType: v.picklist(
+              values["DatasetParameters[].DateTimeDatasetParameter.ValueType"],
+            ),
+            /** The time granularity of the date time parameter. */
+            TimeGranularity: v.optional(
+              v.picklist(
+                values[
+                  "DatasetParameters[].DateTimeDatasetParameter.TimeGranularity"
+                ],
+              ),
+            ),
+            /** A list of default values for a given date time parameter. */
+            DefaultValues: v.optional(
+              v.object({
+                /**
+                 * A list of static default values for a given date time parameter.
+                 *
+                 * Constraint: 1 to 32 entries
+                 */
+                StaticValues: v.optional(v.array(v.date())),
+              }),
+            ),
+          }),
+        ),
+      }),
+    ),
+  },
+  // TODO: check: 0 to 1 entries.
+  // TODO: DescribeDataSet doesn't return it.
+  /**
+   * When you create the dataset, Amazon Quick Sight adds the dataset to these folders.
+   *
+   * Constraint: 0 to 1 entries
+   */
+  FolderArns: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(v.string()),
+  },
+  // TODO: PerformanceConfiguration.UniqueKeys: check: 1 entries.
+  // TODO: PerformanceConfiguration.UniqueKeys[].ColumnNames: check: 1 entries,
+  //   each entry 1 to 128 characters.
+  /** The configuration for the performance optimization of the dataset that contains a UniqueKey configuration. */
+  PerformanceConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A UniqueKey configuration.
+       *
+       * Constraint: 1 entries
+       */
+      UniqueKeys: v.optional(
+        v.array(
+          v.object({
+            /**
+             * The name of the column that is referenced in the UniqueKey configuration.
+             *
+             * Constraint: 1 entries, each entry 1 to 128 characters
+             */
+            ColumnNames: v.array(v.string()),
+          }),
+        ),
+      ),
+    }),
+  },
+  /** The usage of the dataset. */
+  UseAs: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.picklist(values.UseAs),
+  },
+  // TODO: DataPrepConfiguration.SourceTableMap: check: 1 to 32 entries.
+  // TODO: DataPrepConfiguration.SourceTableMap[].PhysicalTableId: check: 1 to
+  //   64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO: DataPrepConfiguration.SourceTableMap[].DataSet.InputColumns: check: 0
+  //   to 2048 entries.
+  // TODO: DataPrepConfiguration.SourceTableMap[].DataSet.InputColumns[].Name:
+  //   check: 1 to 128 characters.
+  // TODO: DataPrepConfiguration.SourceTableMap[].DataSet.InputColumns[].Id:
+  //   check: 1 to 256 characters.
+  // TODO: DataPrepConfiguration.TransformStepMap: check: 1 to 256 entries.
+  // TODO: DataPrepConfiguration.TransformStepMap[].ImportTableStep.Alias:
+  //   check: 1 to 64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].ImportTableStep.Source.SourceTableId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].ImportTableStep.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO: DataPrepConfiguration.TransformStepMap[].ProjectStep.Alias: check: 1
+  //   to 64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].ProjectStep.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].ProjectStep.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].ProjectStep.ProjectedColumns:
+  //   check: 0 to 2048 entries.
+  // TODO: DataPrepConfiguration.TransformStepMap[].FiltersStep.Alias: check: 1
+  //   to 64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].FiltersStep.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].FiltersStep.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].FiltersStep.FilterOperations:
+  //   check: 0 to 128 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].FiltersStep.FilterOperations[].ConditionExpression:
+  //   check: 1 to 4096 characters.
+  // TODO: DataPrepConfiguration.TransformStepMap[].CreateColumnsStep.Alias:
+  //   check: 1 to 64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CreateColumnsStep.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CreateColumnsStep.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO: DataPrepConfiguration.TransformStepMap[].CreateColumnsStep.Columns:
+  //   check: 0 to 256 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CreateColumnsStep.Columns[].ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CreateColumnsStep.Columns[].ColumnId:
+  //   check: 1 to 256 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CreateColumnsStep.Columns[].Expression:
+  //   check: 1 to 250000 characters.
+  // TODO: DataPrepConfiguration.TransformStepMap[].RenameColumnsStep.Alias:
+  //   check: 1 to 64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].RenameColumnsStep.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].RenameColumnsStep.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].RenameColumnsStep.RenameColumnOperations:
+  //   check: 0 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].RenameColumnsStep.RenameColumnOperations[].ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].RenameColumnsStep.RenameColumnOperations[].NewColumnName:
+  //   check: 1 to 128 characters.
+  // TODO: DataPrepConfiguration.TransformStepMap[].CastColumnTypesStep.Alias:
+  //   check: 1 to 64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CastColumnTypesStep.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CastColumnTypesStep.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CastColumnTypesStep.CastColumnTypeOperations:
+  //   check: 0 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CastColumnTypesStep.CastColumnTypeOperations[].ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].CastColumnTypesStep.CastColumnTypeOperations[].Format:
+  //   check: 0 to 32 characters.
+  // TODO: DataPrepConfiguration.TransformStepMap[].JoinStep.Alias: check: 1 to
+  //   64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].JoinStep.LeftOperand.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].JoinStep.LeftOperand.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].JoinStep.RightOperand.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].JoinStep.RightOperand.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO: DataPrepConfiguration.TransformStepMap[].JoinStep.OnClause: check: 1
+  //   to 512 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].JoinStep.LeftOperandProperties.OutputColumnNameOverrides:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].JoinStep.RightOperandProperties.OutputColumnNameOverrides:
+  //   check: 1 to 2048 entries.
+  // TODO: DataPrepConfiguration.TransformStepMap[].AggregateStep.Alias: check:
+  //   1 to 64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AggregateStep.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AggregateStep.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AggregateStep.GroupByColumnNames:
+  //   check: 0 to 128 entries, each entry 1 to 128 characters.
+  // TODO: DataPrepConfiguration.TransformStepMap[].AggregateStep.Aggregations:
+  //   check: 0 to 128 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AggregateStep.Aggregations[].NewColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AggregateStep.Aggregations[].NewColumnId:
+  //   check: 1 to 256 characters.
+  // TODO: DataPrepConfiguration.TransformStepMap[].PivotStep.Alias: check: 1 to
+  //   64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].PivotStep.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].PivotStep.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].PivotStep.GroupByColumnNames:
+  //   check: 0 to 128 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].PivotStep.PivotConfiguration.LabelColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].PivotStep.PivotConfiguration.PivotedLabels:
+  //   check: 0 to 100 entries.
+  // TODO: DataPrepConfiguration.TransformStepMap[].UnpivotStep.Alias: check: 1
+  //   to 64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].UnpivotStep.Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].UnpivotStep.Source.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].UnpivotStep.ColumnsToUnpivot:
+  //   check: 0 to 100 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].UnpivotStep.ColumnsToUnpivot[].ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].UnpivotStep.ColumnsToUnpivot[].NewValue:
+  //   check: 0 to 2047 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].UnpivotStep.UnpivotedLabelColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].UnpivotStep.UnpivotedLabelColumnId:
+  //   check: 1 to 256 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].UnpivotStep.UnpivotedValueColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].UnpivotStep.UnpivotedValueColumnId:
+  //   check: 1 to 256 characters.
+  // TODO: DataPrepConfiguration.TransformStepMap[].AppendStep.Alias: check: 1
+  //   to 64 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AppendStep.FirstSource.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AppendStep.FirstSource.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AppendStep.SecondSource.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AppendStep.SecondSource.ColumnIdMappings:
+  //   check: 1 to 2048 entries.
+  // TODO: DataPrepConfiguration.TransformStepMap[].AppendStep.AppendedColumns:
+  //   check: 0 to 2048 entries.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AppendStep.AppendedColumns[].ColumnName:
+  //   check: 1 to 128 characters.
+  // TODO:
+  //   DataPrepConfiguration.TransformStepMap[].AppendStep.AppendedColumns[].NewColumnId:
+  //   check: 1 to 256 characters.
+  // TODO: DataPrepConfiguration.DestinationTableMap: check: 1 entries.
+  // TODO: DataPrepConfiguration.DestinationTableMap[].Alias: check: 1 to 64
+  //   characters.
+  // TODO:
+  //   DataPrepConfiguration.DestinationTableMap[].Source.TransformOperationId:
+  //   check: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$.
+  /** The data preparation configuration for the dataset. */
+  DataPrepConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A map of source tables that provide information about underlying sources.
+       *
+       * Constraint: 1 to 32 entries
+       */
+      SourceTableMap: v.record(
+        v.string(),
+        v.object({
+          /**
+           * The identifier of the physical table that serves as the data source.
+           *
+           * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+           */
+          PhysicalTableId: v.optional(v.string()),
+          /** A parent dataset that serves as the data source instead of a physical table. */
+          DataSet: v.optional(
+            v.object({
+              /** The Amazon Resource Name (ARN) of the parent dataset. */
+              DataSetArn: v.string(),
+              /**
+               * The list of input columns available from the parent dataset.
+               *
+               * Constraint: 0 to 2048 entries
+               */
+              InputColumns: v.array(
+                v.object({
+                  /**
+                   * The name of this column in the underlying data source.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  Name: v.string(),
+                  /**
+                   * A unique identifier for the input column.
+                   *
+                   * Constraint: 1 to 256 characters
+                   */
+                  Id: v.optional(v.string()),
+                  /** The data type of the column. */
+                  Type: v.picklist(
+                    values[
+                      "DataPrepConfiguration.SourceTableMap[].DataSet.InputColumns[].Type"
+                    ],
+                  ),
+                  /** The sub data type of the column. */
+                  SubType: v.optional(
+                    v.picklist(
+                      values[
+                        "DataPrepConfiguration.SourceTableMap[].DataSet.InputColumns[].SubType"
+                      ],
+                    ),
+                  ),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /**
+       * A map of transformation steps that process the data.
+       *
+       * Constraint: 1 to 256 entries
+       */
+      TransformStepMap: v.record(
+        v.string(),
+        v.object({
+          /** A transform step that brings data from a source table. */
+          ImportTableStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.string(),
+              /** The source configuration that specifies which source table to import and any column mappings. */
+              Source: v.object({
+                /**
+                 * The identifier of the source table to import data from.
+                 *
+                 * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                 */
+                SourceTableId: v.string(),
+                /**
+                 * The mappings between source column identifiers and target column identifiers during the import.
+                 *
+                 * Constraint: 1 to 2048 entries
+                 */
+                ColumnIdMappings: v.optional(v.array(v.any())),
+              }),
+            }),
+          ),
+          ProjectStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.optional(v.string()),
+              /** The source transform operation that provides input data for column projection. */
+              Source: v.optional(
+                v.object({
+                  /**
+                   * The identifier of the transform operation that provides input data.
+                   *
+                   * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                   */
+                  TransformOperationId: v.string(),
+                  /**
+                   * The mappings between source column identifiers and target column identifiers for this transformation.
+                   *
+                   * Constraint: 1 to 2048 entries
+                   */
+                  ColumnIdMappings: v.optional(v.array(v.any())),
+                }),
+              ),
+              /**
+               * Projected columns.
+               *
+               * Constraint: 0 to 2048 entries
+               */
+              ProjectedColumns: v.array(v.string()),
+            }),
+          ),
+          /** A transform step that applies filter conditions. */
+          FiltersStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.string(),
+              /** The source transform operation that provides input data for filtering. */
+              Source: v.object({
+                /**
+                 * The identifier of the transform operation that provides input data.
+                 *
+                 * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                 */
+                TransformOperationId: v.string(),
+                /**
+                 * The mappings between source column identifiers and target column identifiers for this transformation.
+                 *
+                 * Constraint: 1 to 2048 entries
+                 */
+                ColumnIdMappings: v.optional(v.array(v.any())),
+              }),
+              /**
+               * The list of filter operations to apply.
+               *
+               * Constraint: 0 to 128 entries
+               */
+              FilterOperations: v.array(
+                v.object({
+                  /**
+                   * An expression that must evaluate to a Boolean value.
+                   *
+                   * Constraint: 1 to 4096 characters
+                   */
+                  ConditionExpression: v.optional(v.string()),
+                  /** A string-based filter condition within a filter operation. */
+                  StringFilterCondition: v.optional(v.any()),
+                  /** A numeric-based filter condition within a filter operation. */
+                  NumericFilterCondition: v.optional(v.any()),
+                  /** A date-based filter condition within a filter operation. */
+                  DateFilterCondition: v.optional(v.any()),
+                }),
+              ),
+            }),
+          ),
+          CreateColumnsStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.optional(v.string()),
+              /** The source transform operation that provides input data for creating new calculated columns. */
+              Source: v.optional(
+                v.object({
+                  /**
+                   * The identifier of the transform operation that provides input data.
+                   *
+                   * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                   */
+                  TransformOperationId: v.string(),
+                  /**
+                   * The mappings between source column identifiers and target column identifiers for this transformation.
+                   *
+                   * Constraint: 1 to 2048 entries
+                   */
+                  ColumnIdMappings: v.optional(v.array(v.any())),
+                }),
+              ),
+              /**
+               * Calculated columns to create.
+               *
+               * Constraint: 0 to 256 entries
+               */
+              Columns: v.array(
+                v.object({
+                  /**
+                   * Column name.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  ColumnName: v.string(),
+                  /**
+                   * A unique ID to identify a calculated column.
+                   *
+                   * Constraint: 1 to 256 characters
+                   */
+                  ColumnId: v.string(),
+                  /**
+                   * An expression that defines the calculated column.
+                   *
+                   * Constraint: 1 to 250000 characters
+                   */
+                  Expression: v.string(),
+                }),
+              ),
+            }),
+          ),
+          /** A transform step that changes the names of one or more columns. */
+          RenameColumnsStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.string(),
+              /** The source transform operation that provides input data for column renaming. */
+              Source: v.object({
+                /**
+                 * The identifier of the transform operation that provides input data.
+                 *
+                 * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                 */
+                TransformOperationId: v.string(),
+                /**
+                 * The mappings between source column identifiers and target column identifiers for this transformation.
+                 *
+                 * Constraint: 1 to 2048 entries
+                 */
+                ColumnIdMappings: v.optional(v.array(v.any())),
+              }),
+              /**
+               * The list of column rename operations to perform, specifying old and new column names.
+               *
+               * Constraint: 0 to 2048 entries
+               */
+              RenameColumnOperations: v.array(
+                v.object({
+                  /**
+                   * The name of the column to be renamed.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  ColumnName: v.string(),
+                  /**
+                   * The new name for the column.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  NewColumnName: v.string(),
+                }),
+              ),
+            }),
+          ),
+          /** A transform step that changes the data types of one or more columns. */
+          CastColumnTypesStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.string(),
+              /** The source transform operation that provides input data for the type casting. */
+              Source: v.object({
+                /**
+                 * The identifier of the transform operation that provides input data.
+                 *
+                 * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                 */
+                TransformOperationId: v.string(),
+                /**
+                 * The mappings between source column identifiers and target column identifiers for this transformation.
+                 *
+                 * Constraint: 1 to 2048 entries
+                 */
+                ColumnIdMappings: v.optional(v.array(v.any())),
+              }),
+              /**
+               * The list of column type casting operations to perform.
+               *
+               * Constraint: 0 to 2048 entries
+               */
+              CastColumnTypeOperations: v.array(
+                v.object({
+                  /**
+                   * Column name.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  ColumnName: v.string(),
+                  /** New column data type. */
+                  NewColumnType: v.picklist(
+                    values[
+                      "DataPrepConfiguration.TransformStepMap[].CastColumnTypesStep.CastColumnTypeOperations[].NewColumnType"
+                    ],
+                  ),
+                  /** The sub data type of the new column. */
+                  SubType: v.optional(
+                    v.picklist(
+                      values[
+                        "DataPrepConfiguration.TransformStepMap[].CastColumnTypesStep.CastColumnTypeOperations[].SubType"
+                      ],
+                    ),
+                  ),
+                  /**
+                   * When casting a column from string to datetime type, you can supply a string in a format supported by Quick Sight to denote the source data format.
+                   *
+                   * Constraint: 0 to 32 characters
+                   */
+                  Format: v.optional(v.string()),
+                }),
+              ),
+            }),
+          ),
+          /** A transform step that combines data from two sources based on specified join conditions. */
+          JoinStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.string(),
+              /** The left operand for the join operation. */
+              LeftOperand: v.object({
+                /**
+                 * The identifier of the transform operation that provides input data.
+                 *
+                 * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                 */
+                TransformOperationId: v.string(),
+                /**
+                 * The mappings between source column identifiers and target column identifiers for this transformation.
+                 *
+                 * Constraint: 1 to 2048 entries
+                 */
+                ColumnIdMappings: v.optional(v.array(v.any())),
+              }),
+              /** The right operand for the join operation. */
+              RightOperand: v.object({
+                /**
+                 * The identifier of the transform operation that provides input data.
+                 *
+                 * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                 */
+                TransformOperationId: v.string(),
+                /**
+                 * The mappings between source column identifiers and target column identifiers for this transformation.
+                 *
+                 * Constraint: 1 to 2048 entries
+                 */
+                ColumnIdMappings: v.optional(v.array(v.any())),
+              }),
+              /** The type of join to perform, such as INNER, LEFT, RIGHT, or OUTER. */
+              Type: v.picklist(
+                values[
+                  "DataPrepConfiguration.TransformStepMap[].JoinStep.Type"
+                ],
+              ),
+              /**
+               * The join condition that specifies how to match rows between the left and right operands.
+               *
+               * Constraint: 1 to 512 characters
+               */
+              OnClause: v.string(),
+              /** Properties that control how the left operand's columns are handled in the join result. */
+              LeftOperandProperties: v.optional(
+                v.object({
+                  /**
+                   * A list of column name overrides to apply to the join operand's output columns.
+                   *
+                   * Constraint: 1 to 2048 entries
+                   */
+                  OutputColumnNameOverrides: v.array(v.any()),
+                }),
+              ),
+              /** Properties that control how the right operand's columns are handled in the join result. */
+              RightOperandProperties: v.optional(
+                v.object({
+                  /**
+                   * A list of column name overrides to apply to the join operand's output columns.
+                   *
+                   * Constraint: 1 to 2048 entries
+                   */
+                  OutputColumnNameOverrides: v.array(v.any()),
+                }),
+              ),
+            }),
+          ),
+          /** A transform step that groups data and applies aggregation functions to calculate summary values. */
+          AggregateStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.string(),
+              /** The source transform operation that provides input data for the aggregation. */
+              Source: v.object({
+                /**
+                 * The identifier of the transform operation that provides input data.
+                 *
+                 * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                 */
+                TransformOperationId: v.string(),
+                /**
+                 * The mappings between source column identifiers and target column identifiers for this transformation.
+                 *
+                 * Constraint: 1 to 2048 entries
+                 */
+                ColumnIdMappings: v.optional(v.array(v.any())),
+              }),
+              /**
+               * The list of column names to group by when performing the aggregation.
+               *
+               * Constraint: 0 to 128 entries, each entry 1 to 128 characters
+               */
+              GroupByColumnNames: v.optional(v.array(v.string())),
+              /**
+               * The list of aggregation functions to apply to the grouped data, such as SUM, COUNT, or AVERAGE.
+               *
+               * Constraint: 0 to 128 entries
+               */
+              Aggregations: v.array(
+                v.object({
+                  /** The aggregation function to apply, such as SUM, COUNT, AVERAGE, MIN, MAX */
+                  AggregationFunction: v.any(),
+                  /**
+                   * The name for the new column that will contain the aggregated values.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  NewColumnName: v.string(),
+                  /**
+                   * A unique identifier for the new column that will contain the aggregated values.
+                   *
+                   * Constraint: 1 to 256 characters
+                   */
+                  NewColumnId: v.string(),
+                }),
+              ),
+            }),
+          ),
+          /** A transform step that converts row values into columns to reshape the data structure. */
+          PivotStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.string(),
+              /** The source transform operation that provides input data for pivoting. */
+              Source: v.object({
+                /**
+                 * The identifier of the transform operation that provides input data.
+                 *
+                 * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                 */
+                TransformOperationId: v.string(),
+                /**
+                 * The mappings between source column identifiers and target column identifiers for this transformation.
+                 *
+                 * Constraint: 1 to 2048 entries
+                 */
+                ColumnIdMappings: v.optional(v.array(v.any())),
+              }),
+              /**
+               * The list of column names to group by when performing the pivot operation.
+               *
+               * Constraint: 0 to 128 entries, each entry 1 to 128 characters
+               */
+              GroupByColumnNames: v.optional(v.array(v.string())),
+              /** Configuration for how to aggregate values when multiple rows map to the same pivoted column. */
+              ValueColumnConfiguration: v.object({
+                /** The aggregation function to apply when multiple values map to the same pivoted cell. */
+                AggregationFunction: v.optional(v.any()),
+              }),
+              /** Configuration that specifies which labels to pivot and how to structure the resulting columns. */
+              PivotConfiguration: v.object({
+                /**
+                 * The name of the column that contains the labels to be pivoted into separate columns.
+                 *
+                 * Constraint: 1 to 128 characters
+                 */
+                LabelColumnName: v.optional(v.string()),
+                /**
+                 * The list of specific label values to pivot into separate columns.
+                 *
+                 * Constraint: 0 to 100 entries
+                 */
+                PivotedLabels: v.array(v.any()),
+              }),
+            }),
+          ),
+          /** A transform step that converts columns into rows to normalize the data structure. */
+          UnpivotStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.string(),
+              /** The source transform operation that provides input data for unpivoting. */
+              Source: v.object({
+                /**
+                 * The identifier of the transform operation that provides input data.
+                 *
+                 * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                 */
+                TransformOperationId: v.string(),
+                /**
+                 * The mappings between source column identifiers and target column identifiers for this transformation.
+                 *
+                 * Constraint: 1 to 2048 entries
+                 */
+                ColumnIdMappings: v.optional(v.array(v.any())),
+              }),
+              /**
+               * The list of columns to unpivot from the source data.
+               *
+               * Constraint: 0 to 100 entries
+               */
+              ColumnsToUnpivot: v.array(
+                v.object({
+                  /**
+                   * The name of the column to unpivot from the source data.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  ColumnName: v.optional(v.string()),
+                  /**
+                   * The value to assign to this column in the unpivoted result, typically the column name or a descriptive label.
+                   *
+                   * Constraint: 0 to 2047 characters
+                   */
+                  NewValue: v.optional(v.string()),
+                }),
+              ),
+              /**
+               * The name for the new column that will contain the unpivoted column names.
+               *
+               * Constraint: 1 to 128 characters
+               */
+              UnpivotedLabelColumnName: v.string(),
+              /**
+               * A unique identifier for the new column that will contain the unpivoted column names.
+               *
+               * Constraint: 1 to 256 characters
+               */
+              UnpivotedLabelColumnId: v.string(),
+              /**
+               * The name for the new column that will contain the unpivoted values.
+               *
+               * Constraint: 1 to 128 characters
+               */
+              UnpivotedValueColumnName: v.string(),
+              /**
+               * A unique identifier for the new column that will contain the unpivoted values.
+               *
+               * Constraint: 1 to 256 characters
+               */
+              UnpivotedValueColumnId: v.string(),
+            }),
+          ),
+          /** A transform step that combines rows from multiple sources by stacking them vertically. */
+          AppendStep: v.optional(
+            v.object({
+              /**
+               * Alias for this operation.
+               *
+               * Constraint: 1 to 64 characters
+               */
+              Alias: v.string(),
+              /** The first data source to be included in the append operation. */
+              FirstSource: v.optional(
+                v.object({
+                  /**
+                   * The identifier of the transform operation that provides input data.
+                   *
+                   * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                   */
+                  TransformOperationId: v.string(),
+                  /**
+                   * The mappings between source column identifiers and target column identifiers for this transformation.
+                   *
+                   * Constraint: 1 to 2048 entries
+                   */
+                  ColumnIdMappings: v.optional(v.array(v.any())),
+                }),
+              ),
+              /** The second data source to be appended to the first source. */
+              SecondSource: v.optional(
+                v.object({
+                  /**
+                   * The identifier of the transform operation that provides input data.
+                   *
+                   * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+                   */
+                  TransformOperationId: v.string(),
+                  /**
+                   * The mappings between source column identifiers and target column identifiers for this transformation.
+                   *
+                   * Constraint: 1 to 2048 entries
+                   */
+                  ColumnIdMappings: v.optional(v.array(v.any())),
+                }),
+              ),
+              /**
+               * The list of columns to include in the appended result, mapping columns from both sources.
+               *
+               * Constraint: 0 to 2048 entries
+               */
+              AppendedColumns: v.array(
+                v.object({
+                  /**
+                   * The name of the column to include in the appended result.
+                   *
+                   * Constraint: 1 to 128 characters
+                   */
+                  ColumnName: v.string(),
+                  /**
+                   * A unique identifier for the column in the appended result.
+                   *
+                   * Constraint: 1 to 256 characters
+                   */
+                  NewColumnId: v.string(),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
+      /**
+       * A map of destination tables that receive the final prepared data.
+       *
+       * Constraint: 1 entries
+       */
+      DestinationTableMap: v.record(
+        v.string(),
+        v.object({
+          /**
+           * Alias for the destination table.
+           *
+           * Constraint: 1 to 64 characters
+           */
+          Alias: v.string(),
+          /** The source configuration that specifies which transform operation provides data to this destination table. */
+          Source: v.object({
+            /**
+             * The identifier of the transform operation that provides data to the destination table.
+             *
+             * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+             */
+            TransformOperationId: v.string(),
+          }),
+        }),
+      ),
+    }),
+  },
+  // TODO: SemanticModelConfiguration.TableMap: check: 1 entries.
+  // TODO: SemanticModelConfiguration.TableMap[].Alias: check: 1 to 64
+  //   characters.
+  // TODO: SemanticModelConfiguration.TableMap[].DestinationTableId: check: 1 to
+  //   64 characters, matching ^[0-9a-zA-Z-]*$.
+  // TODO:
+  //   SemanticModelConfiguration.TableMap[].RowLevelPermissionConfiguration.TagConfiguration.TagRules:
+  //   check: 1 to 50 entries.
+  // TODO:
+  //   SemanticModelConfiguration.TableMap[].RowLevelPermissionConfiguration.TagConfiguration.TagRuleConfigurations:
+  //   check: 1 to 50 entries, each entry 1 to 50 entries.
+  // TODO:
+  //   SemanticModelConfiguration.TableMap[].RowLevelPermissionConfiguration.RowLevelPermissionDataSet.Namespace:
+  //   check: 0 to 64 characters, matching ^[a-zA-Z0-9._-]*$.
+  // TODO:
+  //   SemanticModelConfiguration.TableMap[].SemanticMetadata.ColumnMetadata:
+  //   check: 1 to 2000 entries.
+  // TODO:
+  //   SemanticModelConfiguration.TableMap[].SemanticMetadata.ColumnMetadata[].ColumnNames:
+  //   check: 1 to 2000 entries, each entry 1 to 128 characters.
+  // TODO:
+  //   SemanticModelConfiguration.TableMap[].SemanticMetadata.ColumnMetadata[].ColumnProperties:
+  //   check: 1 to 3 entries.
+  // TODO: SemanticModelConfiguration.SemanticMetadata: check: 1 entries.
+  // TODO: SemanticModelConfiguration.SemanticMetadata[].Description.Text:
+  //   check: 1 to 500 characters.
+  // TODO: SemanticModelConfiguration.SemanticMetadata[].CustomInstructions:
+  //   check: 1 to 2 entries.
+  // TODO:
+  //   SemanticModelConfiguration.SemanticMetadata[].CustomInstructions[].InlineCustomInstruction.InstructionText:
+  //   check: 0 to 50000 characters.
+  /** The semantic model configuration for the dataset. */
+  SemanticModelConfiguration: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /**
+       * A map of semantic tables that define the analytical structure.
+       *
+       * Constraint: 1 entries
+       */
+      TableMap: v.optional(
+        v.record(
+          v.string(),
+          v.object({
+            /**
+             * Alias for the semantic table.
+             *
+             * Constraint: 1 to 64 characters
+             */
+            Alias: v.string(),
+            /**
+             * The identifier of the destination table from data preparation that provides data to this semantic table.
+             *
+             * Constraint: 1 to 64 characters, matching ^[0-9a-zA-Z-]*$
+             */
+            DestinationTableId: v.string(),
+            /** Configuration for row level security that control data access for this semantic table. */
+            RowLevelPermissionConfiguration: v.optional(
+              v.object({
+                TagConfiguration: v.optional(
+                  v.object({
+                    /** The status of row-level security tags. */
+                    Status: v.optional(
+                      v.picklist(
+                        values[
+                          "SemanticModelConfiguration.TableMap[].RowLevelPermissionConfiguration.TagConfiguration.Status"
+                        ],
+                      ),
+                    ),
+                    /**
+                     * A set of rules associated with row-level security, such as the tag names and columns that they are assigned to.
+                     *
+                     * Constraint: 1 to 50 entries
+                     */
+                    TagRules: v.array(v.any()),
+                    /**
+                     * A list of tag configuration rules to apply to a dataset.
+                     *
+                     * Constraint: 1 to 50 entries, each entry 1 to 50 entries
+                     */
+                    TagRuleConfigurations: v.optional(v.array(v.any())),
+                  }),
+                ),
+                RowLevelPermissionDataSet: v.optional(
+                  v.object({
+                    /**
+                     * The namespace associated with the dataset that contains permissions for RLS.
+                     *
+                     * Constraint: 0 to 64 characters, matching ^[a-zA-Z0-9._-]*$
+                     */
+                    Namespace: v.optional(v.string()),
+                    /** The Amazon Resource Name (ARN) of the dataset that contains permissions for RLS. */
+                    Arn: v.string(),
+                    /** The type of permissions to use when interpreting the permissions for RLS. */
+                    PermissionPolicy: v.picklist(
+                      values[
+                        "SemanticModelConfiguration.TableMap[].RowLevelPermissionConfiguration.RowLevelPermissionDataSet.PermissionPolicy"
+                      ],
+                    ),
+                    /** The user or group rules associated with the dataset that contains permissions for RLS. */
+                    FormatVersion: v.optional(
+                      v.picklist(
+                        values[
+                          "SemanticModelConfiguration.TableMap[].RowLevelPermissionConfiguration.RowLevelPermissionDataSet.FormatVersion"
+                        ],
+                      ),
+                    ),
+                    /** The status of the row-level security permission dataset. */
+                    Status: v.optional(
+                      v.picklist(
+                        values[
+                          "SemanticModelConfiguration.TableMap[].RowLevelPermissionConfiguration.RowLevelPermissionDataSet.Status"
+                        ],
+                      ),
+                    ),
+                  }),
+                ),
+              }),
+            ),
+            /** The column-level semantic metadata for this semantic table. */
+            SemanticMetadata: v.optional(
+              v.object({
+                /**
+                 * A list of column semantic metadata entries.
+                 *
+                 * Constraint: 1 to 2000 entries
+                 */
+                ColumnMetadata: v.optional(
+                  v.array(
+                    v.object({
+                      /**
+                       * The names of the columns this metadata applies to.
+                       *
+                       * Constraint: 1 to 2000 entries, each entry 1 to 128 characters
+                       */
+                      ColumnNames: v.optional(v.array(v.string())),
+                      /**
+                       * The semantic properties for the specified columns.
+                       *
+                       * Constraint: 1 to 3 entries
+                       */
+                      ColumnProperties: v.array(v.any()),
+                    }),
+                  ),
+                ),
+              }),
+            ),
+          }),
+        ),
+      ),
+      /**
+       * The dataset-level semantic metadata, including a description and custom instructions.
+       *
+       * Constraint: 1 entries
+       */
+      SemanticMetadata: v.optional(
+        v.array(
+          v.object({
+            /** A description of the dataset. */
+            Description: v.optional(
+              v.object({
+                /**
+                 * The descriptive text for the dataset.
+                 *
+                 * Constraint: 1 to 500 characters
+                 */
+                Text: v.string(),
+              }),
+            ),
+            /**
+             * A list of custom instructions that guide how the dataset should be consumed.
+             *
+             * Constraint: 1 to 2 entries
+             */
+            CustomInstructions: v.optional(
+              v.array(
+                v.object({
+                  /** An inline custom instruction containing text and optional uploaded document metadata. */
+                  InlineCustomInstruction: v.optional(
+                    v.object({
+                      /**
+                       * The instruction text content.
+                       *
+                       * Constraint: 0 to 50000 characters
+                       */
+                      InstructionText: v.string(),
+                      /** Metadata about an uploaded document associated with this instruction. */
+                      UploadedDocumentMetadata: v.optional(v.any()),
+                    }),
+                  ),
+                }),
+              ),
+            ),
+          }),
+        ),
+      ),
+    }),
+  },
+  // TODO: check: 0 to 512 entries.
+  // TODO: UnmaterializedCalculatedColumns[].ColumnId: check: 1 to 256
+  //   characters.
+  // TODO: UnmaterializedCalculatedColumns[].ColumnName: check: 1 to 128
+  //   characters.
+  // TODO: UnmaterializedCalculatedColumns[].Expression: check: 1 to 250000
+  //   characters.
+  /**
+   * A list of unmaterialized calculated columns for the dataset.
+   *
+   * Constraint: 0 to 512 entries
+   */
+  UnmaterializedCalculatedColumns: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /**
+         * A unique ID to identify the unmaterialized calculated column.
+         *
+         * Constraint: 1 to 256 characters
+         */
+        ColumnId: v.string(),
+        /**
+         * The name of the unmaterialized calculated column.
+         *
+         * Constraint: 1 to 128 characters
+         */
+        ColumnName: v.string(),
+        /**
+         * An expression that defines the unmaterialized calculated column.
+         *
+         * Constraint: 1 to 250000 characters
+         */
+        Expression: v.string(),
+        /** The data type of the unmaterialized calculated column. */
+        Type: v.optional(
+          v.picklist(values["UnmaterializedCalculatedColumns[].Type"]),
+        ),
+        /** The sub data type of the unmaterialized calculated column. */
+        SubType: v.optional(
+          v.picklist(values["UnmaterializedCalculatedColumns[].SubType"]),
+        ),
+      }),
+    ),
+  },
+  /** The Amazon Resource Name (ARN) of the dataset. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeDataSet doesn't return it.
+  /** The ARN for the ingestion, which is triggered as a result of dataset creation if the import mode is SPICE. */
+  IngestionArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeDataSet doesn't return it.
+  /** The ID of the ingestion, which is triggered as a result of dataset creation if the import mode is SPICE. */
+  IngestionId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The time that this dataset was created. */
+  CreatedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The last time that this dataset was updated. */
+  LastUpdatedTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The list of columns after all transforms. */
+  OutputColumns: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The display name of the column.. */
+        Name: v.optional(v.string()),
+        /** A unique identifier for the output column. */
+        Id: v.optional(v.string()),
+        /** A description for a column. */
+        Description: v.optional(v.string()),
+        /** The data type of the column. */
+        Type: v.optional(v.picklist(values["OutputColumns[].Type"])),
+        /** The sub data type of the column. */
+        SubType: v.optional(v.picklist(values["OutputColumns[].SubType"])),
+      }),
+    ),
+  },
+  /** The amount of SPICE capacity used by this dataset. */
+  ConsumedSpiceCapacityInBytes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: DescribeDataSet doesn't return it.
+  /** The Amazon Resource Name (ARN) of the dataset. */
+  DataSetArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: DescribeDataSet doesn't return it.
+  /** The row-level security configuration for the dataset in the new data preparation experience. */
+  RowLevelPermissionDataSetMap: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.record(
+      v.string(),
+      v.object({
+        /** The namespace associated with the dataset that contains permissions for RLS. */
+        Namespace: v.optional(v.string()),
+        /** The Amazon Resource Name (ARN) of the dataset that contains permissions for RLS. */
+        Arn: v.optional(v.string()),
+        /** The type of permissions to use when interpreting the permissions for RLS. */
+        PermissionPolicy: v.optional(
+          v.picklist(values["RowLevelPermissionDataSetMap[].PermissionPolicy"]),
+        ),
+        /** The user or group rules associated with the dataset that contains permissions for RLS. */
+        FormatVersion: v.optional(
+          v.picklist(values["RowLevelPermissionDataSetMap[].FormatVersion"]),
+        ),
+        /** The status of the row-level security permission dataset. */
+        Status: v.optional(
+          v.picklist(values["RowLevelPermissionDataSetMap[].Status"]),
+        ),
+      }),
+    ),
+  },
+  // TODO: DescribeDataSet doesn't return it.
+  /** Whether or not the row level permission tags are applied. */
+  RowLevelPermissionTagConfigurationApplied: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: DescribeDataSet doesn't return it.
+  /** A value that indicates if the dataset has column level permission configured. */
+  ColumnLevelPermissionRulesApplied: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: QuickSightDataSetCreateParams,
+): CreateDataSetInput => ({
+  AwsAccountId: params.AwsAccountId,
+  DataSetId: params.DataSetId,
+  Name: params.Name,
+  PhysicalTableMap: params.PhysicalTableMap,
+  LogicalTableMap: params.LogicalTableMap,
+  ImportMode: params.ImportMode,
+  ColumnGroups: params.ColumnGroups,
+  FieldFolders: params.FieldFolders,
+  Permissions: params.Permissions,
+  RowLevelPermissionDataSet: params.RowLevelPermissionDataSet,
+  RowLevelPermissionTagConfiguration: params.RowLevelPermissionTagConfiguration,
+  ColumnLevelPermissionRules: params.ColumnLevelPermissionRules,
+  Tags: params.Tags,
+  DataSetUsageConfiguration: params.DataSetUsageConfiguration,
+  DatasetParameters: params.DatasetParameters,
+  FolderArns: params.FolderArns,
+  PerformanceConfiguration: params.PerformanceConfiguration,
+  UseAs: params.UseAs,
+  DataPrepConfiguration: params.DataPrepConfiguration,
+  SemanticModelConfiguration: params.SemanticModelConfiguration,
+  UnmaterializedCalculatedColumns: params.UnmaterializedCalculatedColumns,
+});
+
+const updateRequest = (
+  key: QuickSightDataSetKey,
+  params: QuickSightDataSetUpdateParams,
+): UpdateDataSetInput => ({
+  AwsAccountId: key.AwsAccountId,
+  DataSetId: key.DataSetId,
+  Name: params.Name,
+  PhysicalTableMap: params.PhysicalTableMap,
+  LogicalTableMap: params.LogicalTableMap,
+  ImportMode: params.ImportMode,
+  ColumnGroups: params.ColumnGroups,
+  FieldFolders: params.FieldFolders,
+  RowLevelPermissionDataSet: params.RowLevelPermissionDataSet,
+  RowLevelPermissionTagConfiguration: params.RowLevelPermissionTagConfiguration,
+  ColumnLevelPermissionRules: params.ColumnLevelPermissionRules,
+  DataSetUsageConfiguration: params.DataSetUsageConfiguration,
+  DatasetParameters: params.DatasetParameters,
+  PerformanceConfiguration: params.PerformanceConfiguration,
+  DataPrepConfiguration: params.DataPrepConfiguration,
+  SemanticModelConfiguration: params.SemanticModelConfiguration,
+  UnmaterializedCalculatedColumns: params.UnmaterializedCalculatedColumns,
+});
+
+const keyRequest = (key: QuickSightDataSetKey) => ({
+  AwsAccountId: key.AwsAccountId,
+  DataSetId: key.DataSetId,
+});
+
+const readParams = (output: DescribeDataSetOutput) => ({
+  Name: output.DataSet?.Name,
+  PhysicalTableMap: output.DataSet?.PhysicalTableMap,
+  LogicalTableMap: output.DataSet?.LogicalTableMap,
+  ImportMode: output.DataSet?.ImportMode,
+  ColumnGroups: output.DataSet?.ColumnGroups,
+  FieldFolders: output.DataSet?.FieldFolders,
+  RowLevelPermissionDataSet: output.DataSet?.RowLevelPermissionDataSet,
+  RowLevelPermissionTagConfiguration:
+    output.DataSet?.RowLevelPermissionTagConfiguration,
+  ColumnLevelPermissionRules: output.DataSet?.ColumnLevelPermissionRules,
+  DataSetUsageConfiguration: output.DataSet?.DataSetUsageConfiguration,
+  DatasetParameters: output.DataSet?.DatasetParameters,
+  PerformanceConfiguration: output.DataSet?.PerformanceConfiguration,
+  UseAs: output.DataSet?.UseAs,
+  DataPrepConfiguration: output.DataSet?.DataPrepConfiguration,
+  SemanticModelConfiguration: output.DataSet?.SemanticModelConfiguration,
+  UnmaterializedCalculatedColumns:
+    output.DataSet?.UnmaterializedCalculatedColumns,
+  Arn: output.DataSet?.Arn,
+  CreatedTime: output.DataSet?.CreatedTime,
+  LastUpdatedTime: output.DataSet?.LastUpdatedTime,
+  OutputColumns: output.DataSet?.OutputColumns,
+  ConsumedSpiceCapacityInBytes: output.DataSet?.ConsumedSpiceCapacityInBytes,
+});
+
+/**
+ * Creates a dataset.
+ *
+ * Follows the blueprint `aws/quicksight/data-set` at version 1.0.0.
+ */
+export const QuickSightDataSet = quickSightDataSet
+  .defineSchema(quickSightDataSetItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ResourceExistsException already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const quickSight = quickSightClient();
+      try {
+        await quickSight.createDataSet(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after DescribeDataSet, make DescribeDataSetPermissions.
+    read: async (key) => {
+      let output: DescribeDataSetOutput | undefined;
+      const quickSight = quickSightClient();
+      try {
+        output = await quickSight.describeDataSet(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, quickSight.describeDataSet);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("QuickSightDataSet was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: after UpdateDataSet, make UpdateDataSetPermissions when Resource
+    //   permissions need to change.
+    // TODO: Supply the complete dataset definition because UpdateDataSet does
+    //   not support partial updates.
+    update: async (key, _patch, params) => {
+      const quickSight = quickSightClient();
+      try {
+        await quickSight.updateDataSet(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const quickSight = quickSightClient();
+      try {
+        await quickSight.deleteDataSet(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, quickSight.deleteDataSet);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<QuickSightDataSetDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    AwsAccountId: deps.namespace.output.AwsAccountId,
+    FolderArns: deps.folder.output.Arn,
+  }));
+
+export type QuickSightDataSetInstance = InstanceType<typeof QuickSightDataSet>;
