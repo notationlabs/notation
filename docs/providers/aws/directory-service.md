@@ -1,18 +1,20 @@
 # AWS Directory Service
 
-AWS Directory Service runs Microsoft Active Directory for you. These resources change the settings of a directory that already exists.
+AWS Directory Service runs Microsoft Active Directory for you. These resources change the settings of a directory that already exists, or check whether your own Active Directory can join one.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`DirectoryServiceTrust`](#trust) | The AWS side of a trust with another domain | **Untested** |
+| Class                                                            | Manages                                                | Status       |
+| :--------------------------------------------------------------- | :----------------------------------------------------- | :----------- |
+| [`DirectoryServiceTrust`](#trust)                                | The AWS side of a trust with another domain            | **Untested** |
 | [`DirectoryServiceConditionalForwarder`](#conditional-forwarder) | Where a directory sends DNS queries for another domain | **Untested** |
-| [`DirectoryServiceLogSubscription`](#log-subscription) | The security logs of a directory in CloudWatch Logs | **Untested** |
-| [`DirectoryServiceSnapshot`](#snapshot) | A backup of a directory | **Untested** |
-| [`DirectoryServiceClientAuthentication`](#client-authentication) | Sign-in with smart cards | **Untested** |
-| [`DirectoryServiceCaEnrollmentPolicy`](#certificate-enrollment) | Automatic certificates from a private CA | **Untested** |
-| [`DirectoryServiceDirectoryDataAccess`](#data-access) | The API that manages users and groups | **Untested** |
+| [`DirectoryServiceLogSubscription`](#log-subscription)           | The security logs of a directory in CloudWatch Logs    | **Untested** |
+| [`DirectoryServiceSnapshot`](#snapshot)                          | A backup of a directory                                | **Untested** |
+| [`DirectoryServiceClientAuthentication`](#client-authentication) | Sign-in with smart cards                               | **Untested** |
+| [`DirectoryServiceCaEnrollmentPolicy`](#certificate-enrollment)  | Automatic certificates from a private CA               | **Untested** |
+| [`DirectoryServiceDirectoryDataAccess`](#data-access)            | The API that manages users and groups                  | **Untested** |
+| [`DirectoryServiceCertificate`](#certificate)                    | A certificate for secure LDAP or smart cards           | **Untested** |
+| [`DirectoryServiceAdAssessment`](#assessment)                    | A check of your own Active Directory                   | **Untested** |
 
 Directory Service is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -149,16 +151,65 @@ export const dataApi = new DirectoryServiceDirectoryDataAccess("directory:data-a
 
 For certificate enrollment and data access, deploy checks that the setting is off before it turns it on. If someone else turns it on between the two calls, deploy can take it over.
 
+## Certificate
+
+This registers the certificate authority of your domain controllers, so that a directory can use LDAP over TLS:
+
+```ts [infra/directory.ts]
+import { readFileSync } from "node:fs";
+import { DirectoryServiceCertificate } from "@notation/aws/resources/directory-service";
+
+export const ldapCa = new DirectoryServiceCertificate("directory:ldap-ca", {
+  config: {
+    DirectoryId: directoryId,
+    Type: "ClientLDAPS",
+    CertificateData: readFileSync("infra/ldap-ca.pem", "utf8"),
+  },
+});
+```
+
+Use `"ClientCertAuth"` as the `Type` for sign-in with smart cards. The file must contain only the certificate. **Don't include a private key, because the state of your app stores the text.**
+
+Nothing can change after the create. Before a certificate expires, declare a new one with another ID, deploy, then remove the old one. AWS refuses to remove a certificate that LDAPS uses. Deploy waits until the certificate is registered, and until it is removed after a destroy.
+
+## Assessment
+
+An assessment checks whether your own Active Directory can be extended to AWS as a hybrid directory. Set either `DirectoryId` or `AssessmentConfiguration`:
+
+```ts [infra/directory.ts]
+import { DirectoryServiceAdAssessment } from "@notation/aws/resources/directory-service";
+
+export const readiness = new DirectoryServiceAdAssessment("directory:readiness", {
+  config: {
+    AssessmentConfiguration: {
+      DnsName: "corp.example.com",
+      CustomerDnsIps: ["10.0.0.10", "10.0.0.11"],
+      InstanceIds: ["mi-0123456789abcdef0", "mi-0123456789abcdef1"],
+      VpcSettings: {
+        VpcId: "vpc-0a1b2c3d4e5f60718",
+        SubnetIds: ["subnet-0a1b2c3d4e5f60718", "subnet-1b2c3d4e5f6071829"],
+      },
+    },
+  },
+});
+```
+
+Put `InstanceIds` and `CustomerDnsIps` in the same order. The check takes 30 minutes or more. **Deploy doesn't wait for it and doesn't show the result**, so look at the report in the console.
+
+Nothing can change after the create. Declare another assessment with another ID to check again. Destroying an assessment deletes its reports.
+
 ## Permissions
 
 Deploy needs these permissions of `ds`:
 
-| Resource | Permissions |
-| :--- | :--- |
-| Trust | `CreateTrust`, `DescribeTrusts`, `UpdateTrust`, `DeleteTrust` |
-| Conditional forwarder | `CreateConditionalForwarder`, `DescribeConditionalForwarders`, `UpdateConditionalForwarder`, `DeleteConditionalForwarder` |
-| Log subscription | `CreateLogSubscription`, `ListLogSubscriptions`, `DeleteLogSubscription` |
-| Snapshot | `CreateSnapshot`, `DescribeSnapshots`, `DeleteSnapshot` |
-| Client authentication | `EnableClientAuthentication`, `DescribeClientAuthenticationSettings`, `DisableClientAuthentication` |
-| Certificate enrollment | `EnableCAEnrollmentPolicy`, `DescribeCAEnrollmentPolicy`, `DisableCAEnrollmentPolicy` |
-| Data access | `EnableDirectoryDataAccess`, `DescribeDirectoryDataAccess`, `DisableDirectoryDataAccess` |
+| Resource               | Permissions                                                                                                               |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| Trust                  | `CreateTrust`, `DescribeTrusts`, `UpdateTrust`, `DeleteTrust`                                                             |
+| Conditional forwarder  | `CreateConditionalForwarder`, `DescribeConditionalForwarders`, `UpdateConditionalForwarder`, `DeleteConditionalForwarder` |
+| Log subscription       | `CreateLogSubscription`, `ListLogSubscriptions`, `DeleteLogSubscription`                                                  |
+| Snapshot               | `CreateSnapshot`, `DescribeSnapshots`, `DeleteSnapshot`                                                                   |
+| Client authentication  | `EnableClientAuthentication`, `DescribeClientAuthenticationSettings`, `DisableClientAuthentication`                       |
+| Certificate enrollment | `EnableCAEnrollmentPolicy`, `DescribeCAEnrollmentPolicy`, `DisableCAEnrollmentPolicy`                                     |
+| Data access            | `EnableDirectoryDataAccess`, `DescribeDirectoryDataAccess`, `DisableDirectoryDataAccess`                                  |
+| Certificate            | `RegisterCertificate`, `DescribeCertificate`, `DeregisterCertificate`                                                     |
+| Assessment             | `StartADAssessment`, `DescribeADAssessment`, `DeleteADAssessment`                                                         |

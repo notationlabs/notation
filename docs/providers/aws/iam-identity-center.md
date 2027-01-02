@@ -1,11 +1,13 @@
 # AWS IAM Identity Center
 
-AWS IAM Identity Center signs people in to AWS accounts and applications. Notation manages who can use an application, the policies of a permission set, and the attributes for access control. Create the instance, the applications and the permission sets outside Notation.
+AWS IAM Identity Center signs people in to AWS accounts and applications. Notation manages applications and who can use them, permission sets and their policies, and the attributes for access control. Create the instance outside Notation.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class                                                                                            | Manages                                      | Status       |
 | :----------------------------------------------------------------------------------------------- | :------------------------------------------- | :----------- |
+| [`IAMIdentityCenterApplication`](#application)                                                   | An OAuth 2.0 application                     | **Untested** |
+| [`IAMIdentityCenterPermissionSet`](#permission-set)                                              | What people may do in an AWS account         | **Untested** |
 | [`IAMIdentityCenterApplicationAssignment`](#application-assignment)                              | A user's or group's access to an application | **Untested** |
 | [`IAMIdentityCenterAWSManagedPolicyAttachment`](#policies-of-a-permission-set)                   | An AWS managed policy in a permission set    | **Untested** |
 | [`IAMIdentityCenterCustomerManagedPolicyAttachment`](#policies-of-a-permission-set)              | Your own policy in a permission set          | **Untested** |
@@ -18,6 +20,52 @@ IAM Identity Center is an [optional service](./overview.md#optional-services), s
 ```
 
 Import the classes from the path of the service, `@notation/aws/resources/sso-admin`.
+
+## Application
+
+```ts [infra/access.ts]
+import { IAMIdentityCenterApplication } from "@notation/aws/resources/sso-admin";
+
+export const desk = new IAMIdentityCenterApplication("access:desk", {
+  config: {
+    InstanceArn: "arn:aws:sso:::instance/ssoins-0123456789abcdef",
+    ApplicationProviderArn: "arn:aws:sso::aws:applicationProvider/custom",
+    Name: "Support desk",
+    PortalOptions: {
+      SignInOptions: {
+        Origin: "APPLICATION",
+        ApplicationUrl: "https://desk.example.com",
+      },
+    },
+  },
+});
+```
+
+AWS can't create SAML applications this way. Only people with an [assignment](#application-assignment) can use a new application. Notation doesn't manage this rule, background sessions, the OAuth grants or the `Visibility` in `PortalOptions`.
+
+`InstanceArn` and `ApplicationProviderArn` can't change. Deploy refuses to remove `Description`, `PortalOptions` or `Status`. **Destroy also removes the assignments of the application.**
+
+## Permission set
+
+```ts [infra/access.ts]
+import { IAMIdentityCenterPermissionSet } from "@notation/aws/resources/sso-admin";
+
+export const auditor = new IAMIdentityCenterPermissionSet("access:auditor", {
+  config: {
+    InstanceArn: "arn:aws:sso:::instance/ssoins-0123456789abcdef",
+    Name: "Auditor",
+    SessionDuration: "PT4H",
+  },
+});
+```
+
+A new permission set gives no access until it has [policies](#policies-of-a-permission-set) and is assigned to an account. Notation doesn't manage the assignment of a permission set.
+
+**A change doesn't reach accounts that already use the permission set.** Deploy changes `Description`, `SessionDuration` and `RelayState` only in IAM Identity Center. Run `aws sso-admin provision-permission-set` afterwards to update the roles in those accounts.
+
+`InstanceArn` and `Name` can't change, and deploy refuses to remove a setting that it can change. Take the permission set away from every account before you destroy it.
+
+If a deploy stops while it creates an application or a permission set, look for it in IAM Identity Center before you deploy again, and delete it if it is yours.
 
 ## Application assignment
 
@@ -109,6 +157,8 @@ Deploy needs these permissions of `sso`:
 
 | Class                                                          | Permissions                                                                                                                                                                                                          |
 | :------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `IAMIdentityCenterApplication`                                 | `CreateApplication`, `DescribeApplication`, `UpdateApplication`, `DeleteApplication`, `ListTagsForResource`, `TagResource`, `UntagResource`                                                                          |
+| `IAMIdentityCenterPermissionSet`                               | `CreatePermissionSet`, `DescribePermissionSet`, `UpdatePermissionSet`, `DeletePermissionSet`, `ListTagsForResource`, `TagResource`, `UntagResource`                                                                  |
 | `IAMIdentityCenterApplicationAssignment`                       | `CreateApplicationAssignment`, `DescribeApplicationAssignment`, `DeleteApplicationAssignment`                                                                                                                        |
 | `IAMIdentityCenterAWSManagedPolicyAttachment`                  | `AttachManagedPolicyToPermissionSet`, `ListManagedPoliciesInPermissionSet`, `DetachManagedPolicyFromPermissionSet`                                                                                                   |
 | `IAMIdentityCenterCustomerManagedPolicyAttachment`             | `AttachCustomerManagedPolicyReferenceToPermissionSet`, `ListCustomerManagedPolicyReferencesInPermissionSet`, `DetachCustomerManagedPolicyReferenceFromPermissionSet`                                                 |

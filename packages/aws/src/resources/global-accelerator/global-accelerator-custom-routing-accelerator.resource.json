@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/global-accelerator/custom-routing-accelerator",
+  "level": "untested",
+  "tags": {
+    "resource": "AcceleratorArn"
+  },
+  "newKeyEvidence": "The blueprint records AcceleratorArn as the identifier that CreateCustomRoutingAccelerator returns, and lists no unique name. The only link to an earlier request is IdempotencyToken, which the resource never repeats.",
+  "deletes": "static IP addresses",
+  "readCall": "DescribeCustomRoutingAccelerator",
+  "deleteCall": "DeleteCustomRoutingAccelerator",
+  "beforeDelete": false,
+  "updateCalls": [
+    "UpdateCustomRoutingAccelerator"
+  ],
+  "deletionRefused": "AWS deletes only an accelerator that is disabled and has no listeners. Delete its listeners, set Enabled to false and deploy, then delete the accelerator.",
+  "outputs": [
+    "DnsName"
+  ],
+  "fields": {
+    "Enabled": {
+      "clear": true
+    },
+    "IpAddresses": {
+      "writeOnly": true,
+      "rejectClear": "AWS doesn't say how to remove IpAddresses. Set it to another value instead."
+    }
+  }
+}

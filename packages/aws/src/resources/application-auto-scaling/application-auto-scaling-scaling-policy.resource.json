@@ -1,0 +1,33 @@
+{
+  "blueprint": "aws/application-auto-scaling/scaling-policy",
+  "level": "untested",
+  "outputs": ["PolicyARN"],
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The blueprint says that PutScalingPolicy updates the existing policy with the same PolicyName, ServiceNamespace, ResourceId and ScalableDimension. The request names no other policy that it changes.",
+    "readEvidence": "DescribeScalingPolicies takes the same PolicyName, ServiceNamespace, ResourceId and ScalableDimension as PutScalingPolicy, and returns them in each entry."
+  },
+  "fields": {
+    "ServiceNamespace": {
+      "external": true
+    },
+    "ResourceId": {
+      "external": true
+    },
+    "ScalableDimension": {
+      "external": true
+    },
+    "PolicyType": {
+      "required": true
+    },
+    "StepScalingPolicyConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove the step scaling settings. Set it to another value instead."
+    },
+    "TargetTrackingScalingPolicyConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove the target tracking settings. Set it to another value instead."
+    },
+    "PredictiveScalingPolicyConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove the predictive scaling settings. Set it to another value instead."
+    }
+  }
+}

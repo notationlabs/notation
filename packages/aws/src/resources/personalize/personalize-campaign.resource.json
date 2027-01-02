@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/personalize/campaign",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "solutionVersionArn": {
+      "external": true,
+      "pattern": "^(?!.*\\$LATEST$).+$"
+    },
+    "minProvisionedTPS": {
+      "rejectClear": "AWS doesn't document how to remove the minimum throughput. Set another value instead."
+    },
+    "campaignConfig": {
+      "rejectClear": "AWS doesn't document how to remove the configuration. Set another value instead."
+    }
+  },
+  "newKeyEvidence": "The blueprint lists ResourceAlreadyExistsException with status 403 for CreateCampaign. The request has no idempotency token.",
+  "waitStates": {
+    "status": [
+      "CREATE PENDING",
+      "CREATE IN_PROGRESS",
+      "DELETE PENDING",
+      "DELETE IN_PROGRESS"
+    ]
+  }
+}

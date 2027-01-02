@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/synthetics/group-membership",
+  "level": "untested",
+  "deletes": false,
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the group and the canary, which are the whole key, so a repeated create can only make the same membership again.",
+    "readEvidence": "ListGroupResources takes the same GroupIdentifier as AssociateResource, so the ID, the name and the ARN of a group all reach the same group. It returns the ARN of each member."
+  },
+  "fields": {
+    "GroupIdentifier": {
+      "external": true
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/sso-admin/permission-set",
+  "level": "untested",
+  "deletes": "access",
+  "updateCalls": ["UpdatePermissionSet"],
+  "newKeyEvidence": "The blueprint says that AWS assigns the ARN at creation, and records no lookup by name. CreatePermissionSet has no idempotency token.",
+  "fields": {
+    "InstanceArn": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't say how to remove the description. Set it to another value instead."
+    },
+    "SessionDuration": {
+      "rejectClear": "AWS doesn't say how to remove the session duration. Set it to another value instead."
+    },
+    "RelayState": {
+      "rejectClear": "AWS doesn't say how to remove the relay state. Set it to another value instead."
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/codebuild/fleet",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that CreateFleet refuses a fleet that already exists with ResourceAlreadyExistsException, and that AWS puts a new fleet ID in each ARN.",
+  "fields": {
+    "computeConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove computeConfiguration. Set it to another value instead."
+    },
+    "scalingConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove scalingConfiguration. Set it to another value instead."
+    },
+    "overflowBehavior": {
+      "rejectClear": "AWS doesn't say how to remove overflowBehavior. Set it to another value instead."
+    },
+    "vpcConfig": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove vpcConfig. Set it to another value instead."
+    },
+    "proxyConfiguration": {
+      "rejectClear": "AWS doesn't say how to remove proxyConfiguration. Set it to another value instead."
+    },
+    "imageId": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove imageId. Set it to another value instead."
+    },
+    "fleetServiceRole": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how to remove fleetServiceRole. Set it to another value instead."
+    },
+    "tags": {
+      "rejectClear": "AWS doesn't say how to remove tags. Set it to another value instead."
+    }
+  }
+}

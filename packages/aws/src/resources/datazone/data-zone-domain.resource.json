@@ -1,0 +1,27 @@
+{
+  "blueprint": "aws/datazone/domain",
+  "level": "untested",
+  "deletes": "catalog, users and settings",
+  "omitRequests": ["clientToken", "skipDeletionCheck", "cascadeDelete"],
+  "newKeyEvidence": "The blueprint describes clientToken as the token that ensures the idempotency of CreateDomain, and records no other link to an earlier request. DataZone assigns the ID, and the blueprint lists ConflictException with status 409 for CreateDomain. The resource never repeats a token.",
+  "updateCalls": ["UpdateDomain"],
+  "tags": false,
+  "deletedStates": { "status": ["DELETED"] },
+  "outputs": ["rootDomainUnitId", "arn", "portalUrl"],
+  "fields": {
+    "domainExecutionRole": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes DomainExecutionRole. Set it to another value instead."
+    },
+    "kmsKeyIdentifier": { "external": true },
+    "serviceRole": {
+      "external": true,
+      "rejectClear": "AWS doesn't say how an update removes ServiceRole. Set it to another value instead."
+    },
+    "description": { "clear": "" },
+    "singleSignOn": {
+      "rejectClear": "AWS doesn't say how an update removes SingleSignOn. Set it to another value instead."
+    },
+    "rootDomainUnitId": { "external": true }
+  }
+}

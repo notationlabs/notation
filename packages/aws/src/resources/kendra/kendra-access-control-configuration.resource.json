@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/kendra/access-control-configuration",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records Id as the identifier that CreateAccessControlConfiguration returns for the resource that it creates. Its only documented link to an earlier request is ClientToken: \"Reusing the same ClientToken across create requests creates a single resource.\" The resource never repeats a token.",
+  "fields": {
+    "IndexId": {
+      "external": true
+    },
+    "AccessControlList": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes AccessControlList. Set the value that you want instead."
+    },
+    "HierarchicalAccessControlList": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes HierarchicalAccessControlList. Set the value that you want instead."
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    }
+  },
+  "omitRequests": ["ClientToken"]
+}

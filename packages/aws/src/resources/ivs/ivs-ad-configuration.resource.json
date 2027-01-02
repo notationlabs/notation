@@ -1,0 +1,20 @@
+{
+  "blueprint": "aws/ivs/ad-configuration",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that IVS assigns an ARN to the ad configuration. It records no unique name and no idempotency token, and lists ConflictException with status 409 for CreateAdConfiguration as a refusal.",
+  "fields": {
+    "mediaTailorPlaybackConfigurations": {
+      "external": true
+    },
+    "name": {
+      "clear": ""
+    },
+    "postRollConfiguration": {
+      "clear": {
+        "enabled": false,
+        "durationSeconds": 15
+      }
+    }
+  }
+}

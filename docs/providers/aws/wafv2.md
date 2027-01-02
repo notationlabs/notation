@@ -6,9 +6,11 @@ AWS WAF checks the requests to a CloudFront distribution, a load balancer or ano
 | :--- | :--- | :--- |
 | [`WAFV2WebACL`](#web-acl) | The rules, and what to do with all other requests | **Untested** |
 | [`WAFV2WebACLAssociation`](#protect-a-resource) | The web ACL of a load balancer or another regional resource | **Untested** |
+| [`WAFV2IPSet`](#ip-set) | A list of IP address ranges | **Untested** |
+| [`WAFV2RegexPatternSet`](#regex-pattern-set) | A list of regular expressions | **Untested** |
 | [`WAFV2APIKey`](#api-key) | A key for the CAPTCHA JavaScript API | **Untested** |
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them, and change a web ACL in place.
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them, and change a web ACL or a set in place.
 
 AWS WAF is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -101,7 +103,7 @@ Create fails if a web ACL with the name exists in the scope, and deploy never ta
 - The body, also as JSON
 - Headers other than the usual ones, such as `Host` and `User-Agent`
 
-Put such a text in a regex pattern set outside Notation, and refer to the set by its ARN:
+Put such a text in a regex pattern set that you make outside Notation, and refer to the set by its ARN. Don't use `WAFV2RegexPatternSet` for it, because state keeps its patterns as plain text too.
 
 ```ts
 Statement: {
@@ -141,7 +143,7 @@ The outputs are `Id` and `ARN`. These parts of AWS WAF are left out:
 - Payments (`MonetizationConfig` and the action `Monetize`). Deploy keeps a configuration that you made elsewhere
 - `ApplicationConfig`, and the older members `ExcludedRules`, `LoginPath`, `PayloadType`, `UsernameField` and `PasswordField` of a managed rule group
 
-IP sets, regex pattern sets and your own rule groups have no resource yet. Make them outside Notation, and refer to them by ARN.
+Your own rule groups have no resource yet. Make them outside Notation, and refer to them by ARN. For an [IP set](#ip-set) or a [regex pattern set](#regex-pattern-set), use the output `ARN` of its resource.
 
 ## Protect a resource
 
@@ -168,6 +170,46 @@ AWS WAF can need several minutes until a new web ACL is ready to use. Deploy tri
 Create fails if the resource already has a web ACL, even the same one. Otherwise a later destroy could remove the protection that another team set up. If a deploy stopped while it made the association, check the web ACL in AWS WAF, and remove the resource from it before you deploy again.
 
 Both parameters are required, and deploy refuses to change them. AWS documents only for Envoy proxies that it swaps the web ACL of a resource without a gap. Change the rules of the web ACL in place where you can. To move a resource to another web ACL, remove the association and deploy, then add one for the new web ACL. The resource has no protection in between.
+
+## IP set
+
+```ts [infra/firewall.ts]
+import { WAFV2IPSet } from "@notation/aws/resources/wafv2";
+
+export const office = new WAFV2IPSet("firewall:office", {
+  config: {
+    Name: "shop-office",
+    Scope: "REGIONAL",
+    IPAddressVersion: "IPV4",
+    Addresses: ["203.0.113.0/24", "198.51.100.7/32"],
+  },
+});
+```
+
+Write each address as a range, such as `/32` for a single IPv4 address. AWS WAF doesn't accept `/0`. An empty list is allowed.
+
+## Regex pattern set
+
+```ts [infra/firewall.ts]
+import { WAFV2RegexPatternSet } from "@notation/aws/resources/wafv2";
+
+export const scanners = new WAFV2RegexPatternSet("firewall:scanners", {
+  config: {
+    Name: "shop-scanners",
+    Scope: "REGIONAL",
+    RegularExpressionList: [{ RegexString: "^/wp-admin" }],
+  },
+});
+```
+
+**State keeps the patterns as plain text, so don't put a secret in them.** Make a set with a secret outside Notation, as for the [secrets in rules](#secrets-in-rules).
+
+### What both sets have in common
+
+- `Name`, `Scope` and `IPAddressVersion` can't change. `Addresses`, `RegularExpressionList`, `Description` and `Tags` can. Deploy fails if the name already exists.
+- Each update sends the whole list, so AWS removes an entry that isn't in your code. A change can take several minutes to apply everywhere.
+- The output `ARN` goes in a rule. As for a web ACL, `"CLOUDFRONT"` needs the region `us-east-1`.
+- **Remove a set from all rules before you destroy it.** AWS usually refuses to delete a set in use, but says that it can miss a use in rare cases.
 
 ## API key
 
@@ -205,6 +247,9 @@ Deploy needs these actions of `wafv2`:
 | :--- | :--- |
 | Web ACL | `CreateWebACL`, `GetWebACL`, `UpdateWebACL`, `DeleteWebACL`, `ListTagsForResource`, `TagResource` and `UntagResource` |
 | Association | `AssociateWebACL`, `GetWebACLForResource`, `GetWebACL` and `DisassociateWebACL` |
+| IP set | `CreateIPSet`, `GetIPSet`, `UpdateIPSet` and `DeleteIPSet` |
+| Regex pattern set | `CreateRegexPatternSet`, `GetRegexPatternSet`, `UpdateRegexPatternSet` and `DeleteRegexPatternSet` |
+| Both sets | `ListTagsForResource`, `TagResource` and `UntagResource` |
 | API key | `CreateAPIKey`, `ListAPIKeys` and `DeleteAPIKey` |
 
 An association also needs an action of the service that it protects, such as `elasticloadbalancing:SetWebAcl`, `apigateway:SetWebACL` or `appsync:SetWebACL`. A web ACL with Bedrock guardrails needs `iam:PassRole` on the role.

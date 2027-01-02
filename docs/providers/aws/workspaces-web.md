@@ -4,13 +4,16 @@ WorkSpaces Secure Browser streams a browser from AWS to your users, who open it 
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production users first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class | Manages | Status |
-| :--- | :--- | :--- |
-| [`WorkSpacesWebBrowserSettings`](#browser-settings) | Chrome policies and blocked websites | **Untested** |
-| [`WorkSpacesWebUserSettings`](#user-settings) | What users can do in a session, and for how long | **Untested** |
-| [`WorkSpacesWebNetworkSettings`](#network-settings) | The VPC that sessions connect to | **Untested** |
-| [`WorkSpacesWebTrustStore`](#trust-store) | More certificate authorities that sessions trust | **Untested** |
+| Class                                                                     | Manages                                          | Status       |
+| :------------------------------------------------------------------------ | :----------------------------------------------- | :----------- |
+| [`WorkSpacesWebBrowserSettings`](#browser-settings)                       | Chrome policies and blocked websites             | **Untested** |
+| [`WorkSpacesWebUserSettings`](#user-settings)                             | What users can do in a session, and for how long | **Untested** |
+| [`WorkSpacesWebNetworkSettings`](#network-settings)                       | The VPC that sessions connect to                 | **Untested** |
+| [`WorkSpacesWebTrustStore`](#trust-store)                                 | More certificate authorities that sessions trust | **Untested** |
 | [`WorkSpacesWebUserAccessLoggingSettings`](#user-access-logging-settings) | A Kinesis stream that gets the activity of users | **Untested** |
+| [`WorkSpacesWebDataProtectionSettings`](#data-protection-settings)        | Text that sessions hide from users               | **Untested** |
+| [`WorkSpacesWebIpAccessSettings`](#ip-access-settings)                    | The IP addresses that can open a portal          | **Untested** |
+| [`WorkSpacesWebSessionLogger`](#session-logger)                           | Logs of sessions in an S3 bucket                 | **Untested** |
 
 WorkSpaces Secure Browser is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -123,6 +126,75 @@ export const activity = new WorkSpacesWebUserAccessLoggingSettings(
 ```
 
 The name of the stream must start with `amazon-workspaces-web-`. If the stream is encrypted, it must use a key that AWS manages.
+
+## Data protection settings
+
+This hides email addresses on every website:
+
+```ts [infra/browser.ts]
+import { WorkSpacesWebDataProtectionSettings } from "@notation/aws/resources/workspaces-web";
+
+export const redaction = new WorkSpacesWebDataProtectionSettings(
+  "portal:redaction",
+  {
+    config: {
+      DisplayName: "Hide email addresses",
+      InlineRedactionConfiguration: {
+        inlineRedactionPatterns: [
+          {
+            builtInPatternId: "emailAddress",
+            redactionPlaceHolder: {
+              redactionPlaceHolderType: "CustomText",
+              redactionPlaceHolderText: "[email]",
+            },
+          },
+        ],
+      },
+    },
+  },
+);
+```
+
+Each pattern has either a `builtInPatternId` from AWS's list or a `customPattern` with a regular expression. `enforcedUrls` and `exemptUrls` limit it to some websites.
+
+## IP access settings
+
+```ts [infra/browser.ts]
+import { WorkSpacesWebIpAccessSettings } from "@notation/aws/resources/workspaces-web";
+
+export const offices = new WorkSpacesWebIpAccessSettings("portal:offices", {
+  config: {
+    IpRules: [{ ipRange: "203.0.113.0/24", description: "London" }],
+  },
+});
+```
+
+Only IPv4 addresses are possible, so users on a network with only IPv6 are blocked. **If you remove a rule, AWS disconnects the users who came in through it.**
+
+## Session logger
+
+```ts [infra/browser.ts]
+import { WorkSpacesWebSessionLogger } from "@notation/aws/resources/workspaces-web";
+
+export const downloads = new WorkSpacesWebSessionLogger("portal:downloads", {
+  config: {
+    EventFilter: {
+      include: ["SessionStart", "FileDownloadFromSecureBrowserToRemoteDisk"],
+    },
+    LogConfiguration: {
+      s3: {
+        bucket: "shop-browser-logs",
+        logFileFormat: "JSONLines",
+        folderStructure: "NestedByDate",
+      },
+    },
+  },
+});
+```
+
+Use `{ all: {} }` as the filter to log every event, including types that AWS adds later. The policy of the bucket must let WorkSpaces Secure Browser write to it. Destroy keeps the logs in the bucket.
+
+In these three resources, `CustomerManagedKey` and `AdditionalEncryptionContext` can't change after the create.
 
 ## Permissions
 

@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/codebuild/report-group",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "deleteReports"
+  ],
+  "newKeyEvidence": "The blueprint says that CreateReportGroup refuses a report group that already exists with ResourceAlreadyExistsException, and that the ARN contains the name.",
+  "fields": {
+    "exportConfig": {
+      "external": true
+    }
+  }
+}

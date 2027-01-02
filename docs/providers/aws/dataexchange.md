@@ -1,13 +1,15 @@
 # AWS Data Exchange
 
-AWS Data Exchange shares data sets between companies. These resources add revisions to a data set, and export new revisions to Amazon S3.
+AWS Data Exchange shares data sets between companies. These resources create data sets, share them with other accounts, and export new data to Amazon S3.
 
 > **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production data or traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
-| Class                                      | Manages                              | Status       |
-| :----------------------------------------- | :----------------------------------- | :----------- |
-| [`DataExchangeRevision`](#revision)        | A version of the data in a data set  | **Untested** |
-| [`DataExchangeEventAction`](#event-action) | An export of each new revision to S3 | **Untested** |
+| Class                                      | Manages                                  | Status       |
+| :----------------------------------------- | :--------------------------------------- | :----------- |
+| [`DataExchangeRevision`](#revision)        | A version of the data in a data set      | **Untested** |
+| [`DataExchangeEventAction`](#event-action) | An export of each new revision to S3     | **Untested** |
+| [`DataExchangeDataSet`](#data-set)         | A collection of data                     | **Untested** |
+| [`DataExchangeDataGrant`](#data-grant)     | Access to a data set for another account | **Untested** |
 
 Data Exchange is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -19,7 +21,48 @@ Import the classes from the path of the service, `@notation/aws/resources/dataex
 
 > **AWS ends support for Data Exchange on February 28, 2028.** The API stops working then, so remove these resources from your code before that date.
 
-Notation doesn't manage data sets, products or data grants. Create them outside Notation.
+Notation doesn't manage products. Create them outside Notation.
+
+## Data set
+
+```ts [infra/data.ts]
+import { DataExchangeDataSet } from "@notation/aws/resources/dataexchange";
+
+export const catalogue = new DataExchangeDataSet("data:catalogue", {
+  config: {
+    Name: "Shop prices",
+    Description: "The prices of all products, once a month",
+    AssetType: "S3_SNAPSHOT",
+  },
+});
+```
+
+`AssetType` says what kind of data the set holds, and can't change. `Name`, `Description` and `Tags` can. A new name or description doesn't reach the people who already have the data set.
+
+**Destroying a data set deletes its revisions and their assets.** AWS can refuse this while the data set is in use.
+
+## Data grant
+
+A data grant gives another AWS account access to all published revisions of a data set:
+
+```ts [infra/data.ts]
+import { DataExchangeDataGrant } from "@notation/aws/resources/dataexchange";
+
+export const partner = new DataExchangeDataGrant("data:partner", {
+  config: {
+    Name: "Prices for our partner",
+    SourceDataSetId: catalogue.outputRef("Id"),
+    ReceiverPrincipal: "210987654321",
+    GrantDistributionScope: "NONE",
+  },
+});
+```
+
+The data set needs a finalized revision first. Notation can't finalize one, so declare the grant after you have done that. The receiver must accept the grant.
+
+Set `GrantDistributionScope` to `"AWS_ORGANIZATION"` to let the receiver share the data in their organization. `EndsAt` is a `Date` at which the access ends. Only `Tags` can change, and deploy can't see whether the other parameters differ from your code.
+
+**Destroying a grant should end the receiver's access.** AWS doesn't say this clearly, so check it in the console.
 
 ## Revision
 
@@ -71,8 +114,10 @@ export const prices = new DataExchangeEventAction("data:prices", {
 
 ## Permissions
 
-| Resource     | Permissions of `dataexchange`                                                                                                      |
-| :----------- | :--------------------------------------------------------------------------------------------------------------------------------- |
-| Revision     | `CreateRevision`, `GetRevision`, `UpdateRevision`, `DeleteRevision`                                                                |
-| Event action | `CreateEventAction`, `GetEventAction`, `UpdateEventAction`, `DeleteEventAction`, and `kms:CreateGrant` for a bucket with a KMS key |
-| Both         | `TagResource`, `UntagResource`                                                                                                     |
+| Resource     | Permissions of `dataexchange`                                                                                                                                |
+| :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Data set     | `CreateDataSet`, `GetDataSet`, `UpdateDataSet`, `DeleteDataSet`                                                                                              |
+| Data grant   | `CreateDataGrant`, `GetDataGrant`, `DeleteDataGrant`, and `PublishToDataGrant`, `PublishDataSet`, `CreateJob` and `StartJob`, which AWS lists for the create |
+| Revision     | `CreateRevision`, `GetRevision`, `UpdateRevision`, `DeleteRevision`                                                                                          |
+| Event action | `CreateEventAction`, `GetEventAction`, `UpdateEventAction`, `DeleteEventAction`, and `kms:CreateGrant` for a bucket with a KMS key                           |
+| All of them  | `TagResource`, `UntagResource`                                                                                                                               |

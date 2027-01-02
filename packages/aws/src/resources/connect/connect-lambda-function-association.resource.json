@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/connect/lambda-function-association",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["ClientToken"],
+  "acceptCreateRace": {
+    "createEvidence": "The request names only the instance and the function, which are the whole key, so a repeated create can only make the same association again.",
+    "readEvidence": "ListLambdaFunctions takes the same instance and returns the associated functions, and the blueprint says to match the ARN against them. The pattern refuses a name in place of the ARN."
+  },
+  "fields": {
+    "InstanceId": {
+      "external": true
+    },
+    "FunctionArn": {
+      "external": true,
+      "pattern": "^arn:[^:]+:lambda:[^:]+:[0-9]{12}:function:.+$"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/mediaconnect/router-network-interface",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that AWS assigns Arn to identify the resource for its lifetime. Its only documented link to an earlier request is ClientToken: \"Reuse the same client token to retry the original request idempotently.\" The resource never repeats a token, and the blueprint lists ConflictException, with the kind refused, for CreateRouterNetworkInterface.",
+  "fields": {
+    "Configuration": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientToken"],
+  "waitForDelete": true
+}

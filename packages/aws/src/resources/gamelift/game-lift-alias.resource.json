@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/gamelift/alias",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint says that an alias name doesn't have to be unique, and that AWS assigns AliasId. It records no token that links a request to an earlier one.",
+  "fields": {
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes the description. Set another value instead."
+    },
+    "RoutingStrategy": {
+      "external": true
+    }
+  }
+}
