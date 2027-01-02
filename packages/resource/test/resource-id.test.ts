@@ -6,6 +6,9 @@ it("qualifies a published provider by package, including its scope", () => {
     resourceIdFor({ type: "vendor/storage/HTTPServer", provider }, "team:api");
   expect(id("@acme/cloud/resources")).toBe("@acme/cloud:http-server:team:api");
   expect(id("cloud/storage")).toBe("cloud:http-server:team:api");
+  expect(id("@notation/factory-railway")).toBe(
+    "@notation/factory-railway:http-server:team:api",
+  );
   expect(resourceName(id("@acme/cloud"))).toBe("team:api");
 });
 
