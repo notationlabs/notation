@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import {
   resource,
@@ -16,6 +16,7 @@ import { orMissing, readOrMissing } from "src/resources/utils/calls";
 import { mapToStandardError } from "src/resources/utils/errors";
 import { resourcePolicy } from "src/resources/utils/resource-policy";
 import { LambdaFunction } from "./lambda";
+import { LambdaAlias } from "./lambda-alias";
 import { createError, existsError } from "./shared";
 
 /** A policy document has the same form as that of an S3 bucket. */
@@ -32,12 +33,11 @@ const lambdaResourcePolicy = resource<LambdaResourcePolicySchema>({
   type: "aws/lambda/LambdaResourcePolicy",
   provider: "@notation/aws/resources",
   deletes: false,
-  untested: true,
   // PutResourcePolicy replaces a policy that exists, whoever wrote it.
   requireCreateResult: true,
-  // The policy belongs to the function, or to a version or an alias that Lambda
-  // deletes with it.
-  blocksDeleteOf: [LambdaFunction.type],
+  // The policy belongs to the function, or to a version or an alias, and Lambda
+  // deletes it with them.
+  blocksDeleteOf: [LambdaFunction.type, LambdaAlias.type],
 });
 
 const lambdaResourcePolicySchema = lambdaResourcePolicy.defineSchema({
@@ -81,11 +81,10 @@ const lambdaResourcePolicySchema = lambdaResourcePolicy.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. The whole policy of a Lambda function, a
- * version or an alias, which says who else can use it. Create fails when there
- * is a policy. `LambdaPermission` and other tools add statements to the same
- * policy, so an update and a delete refuse to remove a statement that this
- * resource didn't write.
+ * The whole policy of a Lambda function, a version or an alias, which says who
+ * else can use it. Create fails when there is a policy. `LambdaPermission` and
+ * other tools add statements to the same policy, so an update and a delete
+ * refuse to remove a statement that this resource didn't write.
  *
  * Follows the blueprint `aws/lambda/resource-policy` at version 1.0.0.
  */
@@ -162,6 +161,11 @@ export const LambdaResourcePolicy = lambdaResourcePolicySchema.defineOperations(
         }
       });
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this LambdaResourcePolicy would take access away from those who have it now. Declare another LambdaResourcePolicy with its own ID for the other function, version or alias, then remove this one."
+        : undefined,
   },
 );
 
