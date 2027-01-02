@@ -86,7 +86,7 @@ const createRequest = (
 const keyRequest = (key: NamespaceKey) => ({ namespace_id: key.Namespace });
 
 const readParams = (output: NonNullable<GetNamespaceOutput>) => ({
-  ApiHost: output.namespace?.api_host,
+  ApiHost: output.namespace?.api_host ?? undefined,
 });
 
 /**

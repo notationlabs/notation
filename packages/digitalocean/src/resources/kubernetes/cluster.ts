@@ -568,8 +568,8 @@ const readParams = (output: NonNullable<GetClusterOutput>) => ({
   AmdGpuDraDriver: output.kubernetes_cluster?.amd_gpu_dra_driver,
   RdmaSharedDevPlugin: output.kubernetes_cluster?.rdma_shared_dev_plugin,
   CorednsAutoscaler: output.kubernetes_cluster?.coredns_autoscaler,
-  Ipv4: output.kubernetes_cluster?.ipv4,
-  Endpoint: output.kubernetes_cluster?.endpoint,
+  Ipv4: output.kubernetes_cluster?.ipv4 ?? undefined,
+  Endpoint: output.kubernetes_cluster?.endpoint ?? undefined,
 });
 
 const readOutput = async (key: ClusterKey) => {

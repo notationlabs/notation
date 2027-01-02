@@ -295,7 +295,7 @@ const createRequest = (params: DropletCreateParams): CreateDropletInput => ({
 const keyRequest = (key: DropletKey) => ({ droplet_id: key.DropletId });
 
 const readParams = (output: NonNullable<GetDropletOutput>) => ({
-  Networks: output.droplet?.networks,
+  Networks: output.droplet?.networks ?? undefined,
 });
 
 const readOutput = async (key: DropletKey) => {

@@ -120,7 +120,7 @@ const keyRequest = (key: VpcKey) => ({ vpc_id: key.VpcId });
 const readParams = (output: NonNullable<GetVpcOutput>) => ({
   VpcName: output.vpc?.name,
   Description: output.vpc?.description,
-  Urn: output.vpc?.urn,
+  Urn: output.vpc?.urn ?? undefined,
 });
 
 const readOutput = async (key: VpcKey) => {
