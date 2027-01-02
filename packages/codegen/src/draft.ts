@@ -345,7 +345,11 @@ export function draft(blueprint: Blueprint, options: DraftOptions): Draft {
       ...param.todos,
       ...uncheckedRules(index, param.path),
       ...(readValues.missing.has(param.name)
-        ? [`${read.call.name} doesn't return it`]
+        ? [
+            readValues.inEntries.has(param.name)
+              ? `${read.call.name} returns it in the entries of a list`
+              : `${read.call.name} doesn't return it`,
+          ]
         : []),
     ],
   }));
@@ -602,13 +606,32 @@ export function generate(
   if (spec.tags && !tags) unsupported("No tags need a choice");
   const creation = context.operations.get("create")!;
   const existing = creation.onCreateIfExists;
-  const outcomes = [existing?.sameInput, existing?.differentInput];
+  const { replayToken } = spec;
+  const replayProblem =
+    replayToken &&
+    tokenReplayProblem(blueprint, creation, create.call, replayToken);
+  if (replayProblem) unsupported(replayProblem);
+  // The recorded answers are for a repeated token, and each create sends a new
+  // one. So the blueprint doesn't say what a create does to other resources.
+  const outcomes = replayToken
+    ? [undefined, undefined]
+    : [existing?.sameInput, existing?.differentInput];
+  const disputed = Boolean(
+    blueprint.identity.conflicts?.length || existing?.conflicts?.length,
+  );
   if (
-    blueprint.identity.conflicts?.length ||
-    existing?.conflicts?.length ||
+    disputed ||
     outcomes.some((answer) => answer === "kept" || answer === "changed")
   ) {
-    unsupported("Create can adopt or change an existing resource");
+    const token = disputed
+      ? undefined
+      : create.call.sends.find(
+          ({ path }) =>
+            !tokenReplayProblem(blueprint, creation, create.call, path),
+        );
+    unsupported(
+      `Create can adopt or change an existing resource${token ? `. If it does so only for a repeated ${token.path}, set replayToken to ${token.path}` : ""}`,
+    );
   }
   if (
     outcomes.includes(undefined) &&
@@ -749,6 +772,14 @@ export function generate(
       `${create.call.name} might return an existing resource with the same ${given}. Set newKeyEvidence to the evidence that it fails or returns a new key`,
     );
   }
+  if (replayToken && !assigned.length) {
+    unsupported("replayToken needs a key that the service assigns");
+  }
+  if (replayToken && !spec.newKeyEvidence) {
+    unsupported(
+      `replayToken needs newKeyEvidence that ${create.call.name} with a new ${replayToken} never returns an existing resource`,
+    );
+  }
   context.keys = assignedLast(keys, (path) => assigned.includes(path));
   const params = generatedParams(
     context,
@@ -803,7 +834,12 @@ export function generate(
     }
   }
   if (values.missing.size) {
-    unsupported(`Read lacks ${[...values.missing].join(", ")}`);
+    const listed = [...values.missing].filter((name) =>
+      values.inEntries.has(name),
+    );
+    unsupported(
+      `Read lacks ${[...values.missing].join(", ")}${listed.length ? `. It returns ${listed.join(" and ")} in the entries of a list, which deploy can't compare. Set writeOnly to true to manage a field without detecting drift` : ""}`,
+    );
   }
   if (
     spec.deletedWhenSet &&
@@ -900,6 +936,10 @@ function generatedParams(
       ({ call }) =>
         call.onOmittedFields !== "kept" && !unchangedBy(field, call),
     );
+  const steps = context.operations.get("update")?.steps ?? [];
+  const updateCalls = blueprint.calls.filter((call) =>
+    steps.some((step) => namesCall(step.oneOfCalls, call.name)),
+  );
   const params = keyParams(context, inputs);
   for (const path of spec.outputs) {
     if (
@@ -976,13 +1016,39 @@ function generatedParams(
     const changes = updates.filter((op) =>
       namesCall(field.updatedBy, op.call.name),
     );
+    const choice = spec.fields[path];
+    // The blueprint names a call that changes the field, but not where the call
+    // takes the value, such as a call that only adds entries. The decisions say
+    // what a change does instead.
+    const unsent =
+      blueprint.provider === "AWS" &&
+      field !== tagsField(blueprint) &&
+      field.updatedBy?.some(isOwnCall) &&
+      !updateCalls.some((call) => sentFields(index, call).includes(path));
+    // A call that the resource makes for other fields might clear this one.
+    const unsure = unsent
+      ? changes.filter(({ call }) => call.onOmittedFields !== "kept")
+      : [];
+    const clearing = unsure.find(
+      ({ call }) => call.onOmittedFields === "removed",
+    );
+    if (clearing) {
+      unsupported(
+        `${clearing.call.name} clears ${path}, because the blueprint doesn't say where the call takes it`,
+      );
+    }
+    if (unsent) changes.length = 0;
     const immutable = changes.length === 0;
     if (
       changes.some((op) => !senders(path).includes(op)) ||
       senders(path).some(
-        (op) => !changes.includes(op) && !unchangedBy(field, op.call),
+        (op) =>
+          !changes.includes(op) &&
+          !unchangedBy(field, op.call) &&
+          !repeats(blueprint, field, op.call),
       ) ||
       (immutable &&
+        !unsent &&
         field.updatedBy?.length &&
         (field === tagsField(blueprint) ||
           ((updates.length || blueprint.provider === "AWS") &&
@@ -996,14 +1062,17 @@ function generatedParams(
         }`,
       );
     }
-    const others = immutable ? otherUpdates(index, path) : [];
-    const choice = spec.fields[path];
+    const others = unsent
+      ? field.updatedBy!
+      : immutable
+        ? otherUpdates(index, path)
+        : [];
     if (choice?.replace && (!others.length || choice.rejectReplace)) {
       unsupported(`Leave out replace for ${path}`);
     }
     if (others.length && !choice?.replace && !choice?.rejectReplace) {
       unsupported(
-        `Only ${others.map(callRefName).join(" and ")} can change ${path}, so a change would replace the resource. In fields.${path}, set replace to true to accept that, or rejectReplace to a message that refuses the change`,
+        `Only ${others.map(callRefName).join(" and ")} can change ${path}, so a change would replace the resource. In fields.${path}, set replace to true to accept that, or rejectReplace to a message that refuses the change${unsure.length ? `. First check that ${unsure.map(({ call }) => call.name).join(" and ")} keeps ${path} when a request leaves it out` : ""}`,
       );
     }
     if (changes.length > 1) {
@@ -2102,8 +2171,9 @@ function findReadValues(
   index: FieldIndex,
   shape: ReadShape,
   params: Param[],
-): { at: Map<string, string>; missing: Set<string> } {
+): { at: Map<string, string>; missing: Set<string>; inEntries: Set<string> } {
   const at = new Map<string, string>();
+  const inEntries = new Set<string>();
   const missing = new Set<string>();
   for (const param of params) {
     if (param.role || param.field.sensitive) continue;
@@ -2111,10 +2181,16 @@ function findReadValues(
     const path = returned
       ? returned.path
       : objectReturned(index, shape, param.path);
-    if (path !== undefined) at.set(param.name, path);
-    else missing.add(param.name);
+    // The whole answer is at an empty path.
+    if (path !== undefined && !path.includes("[]")) {
+      at.set(param.name, path);
+      continue;
+    }
+    missing.add(param.name);
+    // A path such as `Memberships[].Domain` can have several values.
+    if (path !== undefined) inEntries.add(param.name);
   }
-  return { at, missing };
+  return { at, missing, inEntries };
 }
 
 // The keys that refer to a related resource come from a dependency on it, so
@@ -2910,7 +2986,7 @@ function resourceModule(
     ) {
       return false;
     }
-    if (requiredTokens(op.call).includes(item.path)) return false;
+    if (newTokens(context, op).includes(item.path)) return false;
     // `generate` has checked that the decisions say what to send.
     if (delayPaths(op.call).includes(item.path)) return false;
     const entry = op.call.sends.find((send) => send.path === item.path);
@@ -3504,23 +3580,59 @@ function withoutParam(
 }
 
 /**
- * Returns the paths of the idempotency tokens that an AWS call requires. Each
- * request gets a new token. A token made from the config could match an older
- * request, and the service would then answer with that request's resource.
+ * Returns the paths of the idempotency tokens that a request sends. Each request
+ * gets a new token. A token made from the config could match an older request,
+ * and the service would then answer with that request's resource.
  */
-function requiredTokens(call: Call): string[] {
-  return call.sends.flatMap((entry) =>
+function newTokens(context: CallContext, operation: DraftOperation): string[] {
+  const replayToken =
+    operation.lifecycle === "create" ? context.spec?.replayToken : undefined;
+  return operation.call.sends.flatMap((entry) =>
+    isToken(entry) &&
+    (("required" in entry && entry.required) || entry.path === replayToken)
+      ? [entry.path]
+      : [],
+  );
+}
+
+/** Whether a request entry is an idempotency token without a field. */
+function isToken(entry: Call["sends"][number]): boolean {
+  return (
     !isMapped(entry) &&
-    "required" in entry &&
-    entry.required &&
     /^(client|idempotency|clientRequest|creatorRequest|request)(Token|Id)$/i.test(
       entry.path,
     ) &&
     (/token$/i.test(entry.path) ||
       /idempoten|unique/i.test(("text" in entry && entry.text) || ""))
-      ? [entry.path]
-      : [],
   );
+}
+
+/**
+ * Returns why `replayToken` can't be `path`. Every claim of the blueprint about
+ * a repeated create must mention a token. Otherwise the create might also return
+ * an existing resource for another reason, such as its name.
+ */
+function tokenReplayProblem(
+  blueprint: Blueprint,
+  creation: BlueprintOperation,
+  create: Call,
+  path: string,
+): string | undefined {
+  const entry = create.sends.find((send) => send.path === path);
+  if (blueprint.provider !== "AWS" || !entry || !isToken(entry)) {
+    return `${create.name} has no idempotency token ${path}`;
+  }
+  const existing = creation.onCreateIfExists;
+  const answers = [existing?.sameInput, existing?.differentInput];
+  const claims = Object.values(existing?.claims ?? {});
+  if (
+    answers.includes("changed") ||
+    !answers.includes("kept") ||
+    !claims.length ||
+    claims.some(({ statement }) => !/token/i.test(statement))
+  ) {
+    return `The blueprint doesn't say that ${create.name} keeps a resource only for a repeated token`;
+  }
 }
 
 /** A mapping whose path is in the method's input, with the blueprint's path. */
@@ -3569,6 +3681,24 @@ function unchangedBy(field: Field, call: Call): boolean {
     field.createOnly === true ||
     (field.ignoredOnUpdateBy?.calls.includes(call.name) ?? false)
   );
+}
+
+/**
+ * Whether an update repeats the value that the create sent. The call requires a
+ * field that it isn't known to change, such as the type of the resource. The
+ * param is immutable, so the value is always the same.
+ */
+function repeats(blueprint: Blueprint, field: Field, call: Call): boolean {
+  return (
+    blueprint.provider === "AWS" &&
+    !isUpdated(field) &&
+    isRequiredBy(field, call.name)
+  );
+}
+
+/** Whether a call is known to change the field or one of its members. */
+function isUpdated(field: Field): boolean {
+  return Boolean(field.updatedBy?.length || field.fields?.some(isUpdated));
 }
 
 // The fields that a call sends inside a param's object go in one object, such
@@ -3780,9 +3910,16 @@ function entryProjections(
 
 // A param left out of the config is unset with the value that the blueprint
 // lists for the update call.
-function updateSource(update: DraftOperation, spec?: Decisions) {
+function updateSource(
+  update: DraftOperation,
+  repeated: Param[],
+  spec?: Decisions,
+) {
   return (param: Param) => {
     if (param.role) return `key.${param.name}`;
+    if (repeated.some(({ path }) => path === param.path)) {
+      return `params.${param.name}`;
+    }
     if (param.immutable) return undefined;
     if (spec) {
       const choice = spec.fields[param.path];
@@ -3859,7 +3996,7 @@ function requestBuilders(
   const tokens = (operation: DraftOperation): [string, string][] =>
     context.spec
       ? [
-          ...requiredTokens(operation.call).map((path): [string, string] => [
+          ...newTokens(context, operation).map((path): [string, string] => [
             "randomUUID()",
             path,
           ]),
@@ -3900,6 +4037,25 @@ function requestBuilders(
     `const createRequest = (\n  params: ${name}CreateParams,\n): ${client.inputType(create.call)} => (${request(create, createEntries)});`,
   ];
   for (const update of updates) {
+    const repeated = context.spec
+      ? params.filter(
+          (param) =>
+            !param.role &&
+            !param.tags &&
+            param.immutable &&
+            param.propertyType === "param" &&
+            sentFields(context.index, update.call).includes(param.path) &&
+            repeats(context.blueprint, param.field, update.call),
+        )
+      : [];
+    const paramsType = [
+      `${name}UpdateParams`,
+      ...(repeated.length
+        ? [
+            `Pick<${name}CreateParams, ${repeated.map((param) => JSON.stringify(param.name)).join(" | ")}>`,
+          ]
+        : []),
+    ].join(" & ");
     const updateEntries = requestEntries(
       context.index,
       update,
@@ -3910,7 +4066,7 @@ function requestBuilders(
             immutable: param.immutable || param.update !== update,
           }))
         : params,
-      updateSource(update, context.spec),
+      updateSource(update, repeated, context.spec),
       omitted,
       false,
       Boolean(context.spec),
@@ -3920,7 +4076,7 @@ function requestBuilders(
     types.push(client.inputType(update.call));
     if (withOutput(updateEntries)) takesOutput.add(update.call.name);
     code.push(
-      `const ${updateRequest(updates, update)} = (\n  key: ${name}Key,\n  params: ${name}UpdateParams${withOutput(updateEntries)},\n): ${client.inputType(update.call)} => (${request(update, updateEntries)});`,
+      `const ${updateRequest(updates, update)} = (\n  key: ${name}Key,\n  params: ${paramsType}${withOutput(updateEntries)},\n): ${client.inputType(update.call)} => (${request(update, updateEntries)});`,
     );
   }
   code.push(
