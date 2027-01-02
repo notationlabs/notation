@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/kendra/query-suggestions-block-list",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "IndexId": {
+      "external": true
+    },
+    "SourceS3Path": {
+      "external": true
+    },
+    "RoleArn": {
+      "external": true
+    },
+    "Description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    }
+  },
+  "omitRequests": ["ClientToken"],
+  "newKeyEvidence": "The blueprint says that CreateQuerySuggestionsBlockList creates the resource, and that the response includes the resource ID. It records no lookup by name and no answer that returns an existing block list. An index can have only one block list, and the blueprint lists ServiceQuotaExceededException and ConflictException for the call. The resource never sends a ClientToken."
+}

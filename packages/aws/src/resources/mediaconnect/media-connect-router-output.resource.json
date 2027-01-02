@@ -1,0 +1,28 @@
+{
+  "blueprint": "aws/mediaconnect/router-output",
+  "level": "untested",
+  "deletes": false,
+  "beforeDelete": false,
+  "updateCalls": ["UpdateRouterOutput"],
+  "newKeyEvidence": "The blueprint says that AWS assigns Arn to identify the resource for its lifetime. Its only documented link to an earlier request is ClientToken: \"Reuse the same client token to retry the original request idempotently.\" The resource never repeats a token, and the blueprint lists ConflictException, with the kind refused, for CreateRouterOutput.",
+  "fields": {
+    "Configuration": {
+      "external": true
+    },
+    "MaintenanceConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes MaintenanceConfiguration. Set the value that you want instead."
+    },
+    "FabricConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes FabricConfiguration. Set the value that you want instead."
+    },
+    "Processors": {
+      "rejectClear": "AWS doesn't document how an update removes Processors. Set the value that you want instead."
+    }
+  },
+  "omitRequests": ["ClientToken"],
+  "deleteCall": "DeleteRouterOutput",
+  "secrets": {
+    "Configuration.Standard.ProtocolConfiguration.RtmpPush.StreamName": true
+  },
+  "omitFields": ["Configuration.Standard.ProtocolConfiguration.RtmpPush"]
+}

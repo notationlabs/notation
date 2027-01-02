@@ -1,0 +1,18 @@
+{
+  "blueprint": "aws/mailmanager/archive",
+  "level": "untested",
+  "deletes": "archived emails",
+  "newKeyEvidence": "The blueprint records ArchiveId as the identifier that CreateArchive returns for the resource that it creates. It says that the archive has a unique name in the Region. It describes ClientToken as an idempotency token for the request, and the resource never repeats a token. It lists ConflictException as the answer to a conflict.",
+  "deletedStates": {
+    "ArchiveState": ["PENDING_DELETION"]
+  },
+  "fields": {
+    "KmsKeyArn": {
+      "external": true
+    },
+    "Retention": {
+      "rejectClear": "AWS doesn't document how an update removes Retention. Set the value that you want instead."
+    }
+  },
+  "omitRequests": ["ClientToken"]
+}
