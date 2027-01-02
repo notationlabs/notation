@@ -1,0 +1,51 @@
+{
+  "blueprint": "aws/qconnect/quick-response",
+  "level": "untested",
+  "name": "QConnectQuickResponse",
+  "deletes": "text",
+  "newKeyEvidence": "The blueprint describes clientToken as the idempotency token of CreateQuickResponse, and says that a request that conflicts with a resource of the same name fails with ConflictException. Deploy never repeats a token, so each create gets the ID that AWS assigns.",
+  "deletedStates": {
+    "status": [
+      "DELETED"
+    ]
+  },
+  "omitRequests": [
+    "clientToken",
+    "removeGroupingConfiguration",
+    "removeDescription",
+    "removeShortcutKey"
+  ],
+  "tags": {
+    "resource": "quickResponseArn"
+  },
+  "fields": {
+    "knowledgeBaseId": {
+      "external": true,
+      "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+    },
+    "contentType": {
+      "rejectClear": "AWS doesn't document how to remove the content type. Set another value instead."
+    },
+    "groupingConfiguration": {
+      "rejectClear": "Deploy can't remove the user groups. Set another value instead."
+    },
+    "description": {
+      "rejectClear": "Deploy can't remove the description. Set another value instead."
+    },
+    "shortcutKey": {
+      "rejectClear": "Deploy can't remove the shortcut key. Set another value instead."
+    },
+    "isActive": {
+      "rejectClear": "AWS doesn't document how to remove this setting. Set it to true or false instead."
+    },
+    "channels": {
+      "rejectClear": "AWS doesn't document how to remove the channels. Set another value instead."
+    },
+    "language": {
+      "rejectClear": "AWS doesn't document how to remove the language. Set another value instead."
+    },
+    "content": {
+      "writeOnly": true
+    }
+  }
+}

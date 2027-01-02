@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 
 const values = (
   await optionalPackage(
@@ -167,6 +168,11 @@ export type CognitoIdentityProviderUserPoolSchema = {
   ReadResult: CognitoIdentityProviderUserPoolReadResult;
 };
 
+// TODO: delete the dependencies that the resource doesn't need.
+export type CognitoIdentityProviderUserPoolDependencies = {
+  iAMRole: IAMRoleInstance;
+};
+
 // TODO: This blueprint has not been tested. Its claims, including those of
 //   notes marked verified, come only from AWS's documentation and API model.
 // TODO: write find, which returns the key of the resource that a create with
@@ -184,7 +190,6 @@ export type CognitoIdentityProviderUserPoolSchema = {
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
 // TODO: depend on aws/ses/email-identity, which has no resource in the package
 //   yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 // TODO: depend on aws/cognito-identity-provider/user-pool-domain, which has no
 //   resource in the package yet.
 const cognitoIdentityProviderUserPool =
@@ -1281,7 +1286,9 @@ export const CognitoIdentityProviderUserPool = cognitoIdentityProviderUserPool
         throw mapToStandardError(error, { known });
       }
     },
-  });
+  })
+  .requireDependencies<CognitoIdentityProviderUserPoolDependencies>()
+  .deriveParams(async () => ({}));
 
 export type CognitoIdentityProviderUserPoolInstance = InstanceType<
   typeof CognitoIdentityProviderUserPool

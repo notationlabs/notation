@@ -12,6 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 import type { SecretsManagerSecretInstance } from "src/resources/secrets-manager/secrets-manager-secret";
 
 const values = (
@@ -108,6 +109,7 @@ export type CognitoIdentityProviderUserPoolClientSchema = {
 
 // TODO: delete the dependencies that the resource doesn't need.
 export type CognitoIdentityProviderUserPoolClientDependencies = {
+  iAMRole: IAMRoleInstance;
   secretsManagerSecret: SecretsManagerSecretInstance;
 };
 
@@ -117,7 +119,6 @@ export type CognitoIdentityProviderUserPoolClientDependencies = {
 //   the params makes, since AWS assigns ClientId.
 // TODO: depend on aws/cognito-identity-provider/user-pool, which has no
 //   resource in the package yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 const cognitoIdentityProviderUserPoolClient =
   resource<CognitoIdentityProviderUserPoolClientSchema>({
     type: "aws/cognito-identity-provider/CognitoIdentityProviderUserPoolClient",

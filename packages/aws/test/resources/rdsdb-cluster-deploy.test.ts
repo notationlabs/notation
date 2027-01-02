@@ -211,6 +211,46 @@ it("doesn't take over, change or delete a cluster that has the name", async () =
   expect(rds.writes).toEqual([]);
 });
 
+it("refuses a change whose wait for the window RDS doesn't show", async () => {
+  const later = { ApplyImmediately: false };
+  await deploy({ ...later, DBSubnetGroupName: "shop" });
+  live!.MasterUserSecret = { SecretArn: "arn:aws:secretsmanager:secret" };
+  rds.writes = [];
+  await expect(
+    deploy({ ...later, DBSubnetGroupName: "web", EnableHttpEndpoint: true }),
+  ).rejects.toThrow("a change of DBSubnetGroupName waits");
+  await expect(
+    deploy({ ...later, DBSubnetGroupName: "shop", NetworkType: "DUAL" }),
+  ).rejects.toThrow("Set ApplyImmediately to true");
+  expect(rds.writes).toEqual([]);
+
+  // RDS shows that this change waits.
+  await deploy({
+    ...later,
+    DBSubnetGroupName: "shop",
+    BackupRetentionPeriod: 7,
+  });
+  expect(rds.calls()).toEqual(["ModifyDBCluster"]);
+});
+
+it("refuses a new class of a Multi-AZ cluster in the window", async () => {
+  const later = { ...multiAZ, ApplyImmediately: false };
+  await deploy(later);
+  live!.MasterUserSecret = { SecretArn: "arn:aws:secretsmanager:secret" };
+  rds.writes = [];
+  const larger = { DBClusterInstanceClass: "db.m6gd.xlarge" };
+  await expect(deploy({ ...later, ...larger })).rejects.toThrow(
+    "a change of DBClusterInstanceClass waits",
+  );
+  expect(rds.writes).toEqual([]);
+  await deploy({ ...multiAZ, ...larger });
+  expect(lastInput()).toEqual({
+    DBClusterIdentifier: "shop",
+    ...larger,
+    ApplyImmediately: true,
+  });
+});
+
 describe("a delete", () => {
   beforeEach(async () => {
     await deploy();
@@ -243,6 +283,28 @@ describe("a delete", () => {
   ])("is refused when RDS has %j", async (change, message) => {
     Object.assign(live!, change);
     await expect(rds.destroy()).rejects.toThrow(message);
+    expect(rds.writes).toEqual([]);
+  });
+
+  it("is refused for a cluster that was created again, also after an update", async () => {
+    const skips = {
+      FinalDBSnapshotIdentifier: undefined,
+      SkipFinalSnapshot: true,
+    };
+    live!.MasterUserSecret = { SecretArn: "arn:aws:secretsmanager:secret" };
+    await deploy(skips);
+    live!.DbClusterResourceId = "cluster-X";
+    for (const change of [
+      { BackupRetentionPeriod: 8 },
+      { BackupRetentionPeriod: 8 },
+      { EnableHttpEndpoint: true },
+      { Tags: { team: "shop" } },
+    ]) {
+      await expect(deploy({ ...skips, ...change })).rejects.toThrow(
+        "isn't the one",
+      );
+    }
+    await expect(rds.destroy()).rejects.toThrow("isn't the one");
     expect(rds.writes).toEqual([]);
   });
 

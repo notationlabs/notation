@@ -17,6 +17,7 @@ import type { RDSDBSubnetGroupInstance } from "src/resources/rds/rdsdb-subnet-gr
 import type { RDSDBParameterGroupInstance } from "src/resources/rds/rdsdb-parameter-group";
 import type { RDSOptionGroupInstance } from "src/resources/rds/rds-option-group";
 import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+import type { IAMRoleInstance } from "src/resources/iam/iam-role";
 import type { RDSDBInstanceInstance } from "src/resources/rds/rdsdb-instance";
 
 const values = (
@@ -179,6 +180,7 @@ export type RDSDBInstanceDependencies = {
   dBParameterGroup: RDSDBParameterGroupInstance;
   optionGroup: RDSOptionGroupInstance;
   securityGroup: EC2SecurityGroupInstance;
+  role: IAMRoleInstance;
   dBInstance: RDSDBInstanceInstance;
 };
 
@@ -204,7 +206,6 @@ export type RDSDBInstanceDependencies = {
 // TODO: AssociatedRoles is not a param, since CreateDBInstance doesn't send it.
 //   It is set by AddRoleToDBInstance, RemoveRoleFromDBInstance.
 // TODO: depend on aws/kms/key, which has no resource in the package yet.
-// TODO: depend on aws/iam/role, which has no resource in the package yet.
 // TODO: depend on aws/rds/certificate, which has no resource in the package
 //   yet.
 // TODO: depend on aws/secretsmanager/secret, which has no resource in the
@@ -1669,6 +1670,7 @@ export const RDSDBInstance = rdsdbInstance
     DBParameterGroupName: deps.dBParameterGroup.output.DBParameterGroupName,
     OptionGroupName: deps.optionGroup.output.OptionGroupName,
     VpcSecurityGroupIds: deps.securityGroup.output.GroupId,
+    MonitoringRoleArn: deps.role.output.Arn,
     DBInstanceIdentifier: deps.dBInstance.output.DBInstanceIdentifier,
   }));
 

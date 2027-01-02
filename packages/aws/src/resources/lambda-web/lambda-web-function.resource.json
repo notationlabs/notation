@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/lambda-web/web-function",
+  "level": "untested",
+  "deletes": "revisions and endpoints",
+  "name": "LambdaWebFunction",
+  "omitFields": ["revisionConfig.serviceConfig.environmentVariables"],
+  "fields": {
+    "revisionConfig": {
+      "external": true
+    }
+  },
+  "outputs": ["functionArn"]
+}

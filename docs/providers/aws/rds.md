@@ -105,7 +105,9 @@ To delete a database, set `DeletionProtection` to `false` and deploy. Then remov
 
 **RDS deletes nothing if a snapshot already has the name.** Set `FinalDBSnapshotIdentifier` to a new name, deploy, and delete the database again. This can happen when you create a database again under its old name.
 
-Notation also keeps the database if someone else deleted it and created another one with the same name.
+**Notation never changes or deletes a database that it didn't create**, also if someone deleted yours and created another one with the same name. Deploy and destroy then fail if they would change or delete it.
+
+If a database failed, for example because it has no network, deploy can't change it, and RDS can't take the final snapshot. If nobody needs its data, delete it in RDS without a snapshot.
 
 ### Change a database
 
@@ -133,6 +135,13 @@ Notation also keeps the database if someone else deleted it and created another 
 | `ApplyImmediately`                                                                                                                      | Defaults to `true`. With `false`, a change that needs the maintenance window waits for it, and deploy doesn't                                         |
 
 **A change starts at once by default, and can restart the database.** RDS then also starts every other change that waits for the maintenance window. Set `ApplyImmediately` to `false` to wait for the window. Some changes, such as a new port, still start at once.
+
+RDS doesn't show that some changes wait for the window. With `ApplyImmediately: false`, deploy refuses them before it changes the database:
+
+- **A DB instance:** `NetworkType`, and `VpcSecurityGroupIds` together with a new `DBSubnetGroupName`
+- **A DB cluster:** `DBSubnetGroupName`, `NetworkType`, `DBClusterInstanceClass`, `EngineLifecycleSupport`, `AutoMinorVersionUpgrade`, `BacktrackWindow`, monitoring and performance data
+
+To make such a change, set `ApplyImmediately` to `true` and deploy when an interruption is acceptable.
 
 Deploy waits until RDS shows the change. If RDS cancels an upgrade, deploy fails and tells you to check the events of the database.
 

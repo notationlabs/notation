@@ -119,7 +119,8 @@ export const applyFields = {
   /**
    * Whether a change starts at once. It then also starts every change that
    * waits for the maintenance window. With `false`, a change that needs the
-   * window waits for it, and deploy doesn't wait for the change.
+   * window waits for it, and deploy doesn't wait for the change. Deploy refuses
+   * such a change if RDS can't show that it waits.
    */
   ApplyImmediately: {
     propertyType: "param",
@@ -357,22 +358,39 @@ export function logExportRequest(live: string[] = [], wanted: string[]) {
     : { EnableLogTypes, DisableLogTypes };
 }
 
+/** When one of `changes` changes, `sends` are sent with it if they are set. */
+type Together = { changes: readonly string[]; sends: readonly string[] };
+
+/** Params that RDS checks as one. */
+export const asOne = (names: readonly string[]): Together => ({
+  changes: names,
+  sends: names,
+});
+
 /**
- * Returns the params of `names` that an update has to send. When one param of
- * a group in `together` changes, every param of the group that is set is sent,
- * because RDS checks them as one.
+ * A move to another VPC without these sets the defaults of that VPC. A change
+ * of only these doesn't name the subnet group, because RDS can take that for a
+ * move.
  */
+export const MOVE: Together = {
+  changes: ["DBSubnetGroupName"],
+  sends: ["VpcSecurityGroupIds", "NetworkType"],
+};
+
+/** Returns the params of `names` that an update has to send. */
 export function changedParams(
   patch: object,
   params: object,
   names: readonly string[],
-  together: readonly (readonly string[])[] = [],
+  together: readonly Together[] = [],
 ): Params {
   const changes = (name: string) => (patch as Params)[name] !== undefined;
   const sent = names.filter(
     (name) =>
       changes(name) ||
-      together.some((group) => group.includes(name) && group.some(changes)),
+      together.some(
+        (group) => group.sends.includes(name) && group.changes.some(changes),
+      ),
   );
   return Object.fromEntries(
     sent.flatMap((name) => {
@@ -422,6 +440,27 @@ export const notApplied = (
       !sameValue((read as Params)[name], value)
     );
   });
+
+/**
+ * Refuses a change that may wait for the maintenance window and that RDS
+ * doesn't list with the changes that wait. Deploy couldn't tell such a change
+ * from one that RDS gave up. `names` are the params that this applies to.
+ */
+export function assertShowsWait(
+  kind: string,
+  names: readonly string[],
+  request: object,
+  wanted: ApplyParams,
+  read: object,
+): void {
+  if (wanted.ApplyImmediately !== false) return;
+  const sent = names.filter((name) => Object.hasOwn(request, name));
+  const hidden = notApplied(sent, wanted, read);
+  if (hidden.length === 0) return;
+  throw new Error(
+    `RDS doesn't show whether a change of ${hidden.join(", ")} waits for the maintenance window, so deploy can't make it while ApplyImmediately is false. Nothing was changed. Set ApplyImmediately to true to change the ${kind} now, which also starts every change that waits.`,
+  );
+}
 
 export const withoutUndefined = <T extends object>(params: T): Partial<T> =>
   Object.fromEntries(
@@ -481,6 +520,25 @@ function comparePatch(a: string, b: string): number {
   return 0;
 }
 
+const notOurs = (kind: string, name: string, live: string, recorded: string) =>
+  `The ${kind} ${name} isn't the one that Notation created, because its resource ID is ${live} and not ${recorded}.`;
+
+/**
+ * Throws if someone created another database with the name. An update of it
+ * would record its ID, and a later delete would then lose its data.
+ */
+export function assertSameDatabase(
+  kind: string,
+  name: string,
+  live: string,
+  recorded: string | undefined,
+): void {
+  if (recorded === undefined || recorded === live) return;
+  throw new Error(
+    `${notOurs(kind, name, live, recorded)} Nothing was changed. Rename it in RDS, or delete it if nobody needs its data. The next deploy then creates a new one.`,
+  );
+}
+
 /**
  * Throws unless a database may be deleted. Checks the live database, because
  * someone can have protected it, or created another with its name.
@@ -493,12 +551,12 @@ export function assertDeletable(
 ): void {
   if (recorded.id !== undefined && recorded.id !== live.id) {
     throw new ResourceDeletionRefusedError(
-      `The ${kind} ${name} isn't the one that Notation created, because its resource ID is ${live.id} and not ${recorded.id}. Delete it in RDS if nobody needs its data.`,
+      `${notOurs(kind, name, live.id, recorded.id)} Delete it in RDS if nobody needs its data.`,
     );
   }
   if (live.protected) {
     throw new ResourceDeletionRefusedError(
-      `The ${kind} ${name} has deletion protection. Set DeletionProtection to false and deploy, and then delete it.`,
+      `The ${kind} ${name} has deletion protection. Set DeletionProtection to false and deploy, and then delete it. If the ${kind} failed, deploy can't change it, so turn the protection off in RDS.`,
     );
   }
 }

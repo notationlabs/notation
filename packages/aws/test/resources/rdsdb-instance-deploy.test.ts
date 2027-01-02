@@ -339,6 +339,65 @@ describe("an update", () => {
     expect(live!.DBInstanceClass).toBe("db.t4g.small");
   });
 
+  it("refuses a change whose wait for the window RDS doesn't show", async () => {
+    const later = { ApplyImmediately: false, DBSubnetGroupName: "shop" };
+    await deploy(later);
+    Object.assign(live!, {
+      NetworkType: "IPV4",
+      DBSubnetGroup: { DBSubnetGroupName: "shop" },
+    });
+    rds.writes = [];
+    await expect(deploy({ ...later, NetworkType: "DUAL" })).rejects.toThrow(
+      "Set ApplyImmediately to true",
+    );
+    const move = { DBSubnetGroupName: "web", VpcSecurityGroupIds: ["sg-9"] };
+    await expect(deploy({ ...later, ...move })).rejects.toThrow(
+      "a change of VpcSecurityGroupIds waits",
+    );
+    expect(rds.writes).toEqual([]);
+    await deploy({ ...later, NetworkType: "IPV4" });
+    answer.modify = ({ VpcSecurityGroupIds: [VpcSecurityGroupId] }) => {
+      live!.VpcSecurityGroups = [{ VpcSecurityGroupId, Status: "active" }];
+    };
+    await deploy({
+      ...later,
+      NetworkType: "IPV4",
+      VpcSecurityGroupIds: ["sg-3"],
+    });
+    expect(lastInput()).toMatchObject({ ApplyImmediately: false });
+  });
+
+  it("names the subnet group only when it changes", async () => {
+    const network = {
+      DBSubnetGroupName: "shop",
+      VpcSecurityGroupIds: ["sg-1"],
+    };
+    await deploy(network);
+    answer.modify = (input) => {
+      if (input.DBSubnetGroupName) {
+        live!.DBSubnetGroup = { DBSubnetGroupName: input.DBSubnetGroupName };
+      }
+      live!.VpcSecurityGroups = input.VpcSecurityGroupIds.map(
+        (VpcSecurityGroupId: string) => ({ VpcSecurityGroupId }),
+      );
+    };
+    live!.DBSubnetGroup = { DBSubnetGroupName: "shop" };
+    await deploy({ ...network, VpcSecurityGroupIds: ["sg-2"] });
+    expect(lastInput()).toEqual({
+      DBInstanceIdentifier: "shop",
+      VpcSecurityGroupIds: ["sg-2"],
+      ApplyImmediately: true,
+    });
+    // Without its security groups, a move sets the defaults of the new VPC.
+    const moved = { DBSubnetGroupName: "web", VpcSecurityGroupIds: ["sg-2"] };
+    await deploy(moved);
+    expect(lastInput()).toEqual({
+      DBInstanceIdentifier: "shop",
+      ...moved,
+      ApplyImmediately: true,
+    });
+  });
+
   it("sends the IOPS that RDS needs with more storage", async () => {
     const io = { StorageType: "io1", Iops: 3000 } as const;
     await deploy({ ...io, AllocatedStorage: 100 });
@@ -486,6 +545,41 @@ describe("a delete", () => {
     Object.assign(live!, { DeletionProtection: false, DbiResourceId: "db-X" });
     await expect(rds.destroy()).rejects.toThrow("isn't the one");
     expect(rds.writes).toEqual([]);
+  });
+
+  it("keeps a database that was created again, also after an update", async () => {
+    const config = {
+      FinalDBSnapshotIdentifier: undefined,
+      SkipFinalSnapshot: true,
+      BackupRetentionPeriod: 7,
+    };
+    await deploy(config);
+    Object.assign(live!, { DbiResourceId: "db-X", BackupRetentionPeriod: 9 });
+    rds.writes = [];
+    const changes = [
+      {}, // This update is only for drift.
+      { BackupRetentionPeriod: 8 },
+      { BackupRetentionPeriod: 8 },
+      { Tags: { team: "shop" } },
+      { DeleteAutomatedBackups: false },
+    ];
+    for (const change of changes) {
+      await expect(deploy({ ...config, ...change })).rejects.toThrow(
+        "isn't the one",
+      );
+    }
+    await expect(rds.destroy()).rejects.toThrow("isn't the one");
+    expect(rds.writes).toEqual([]);
+  });
+
+  it("says how to delete an instance that failed", async () => {
+    await deploy();
+    live!.DBInstanceStatus = "failed";
+    answer.delete = () => {
+      throw refusal("InvalidDBInstanceStateFault");
+    };
+    await expect(rds.destroy()).rejects.toThrow("delete the instance in RDS");
+    expect(live).toBeDefined();
   });
 
   it("waits for a change that is running", async () => {

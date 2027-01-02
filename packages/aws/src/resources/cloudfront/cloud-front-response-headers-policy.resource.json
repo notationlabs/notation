@@ -1,0 +1,6 @@
+{
+  "blueprint": "aws/cloudfront/response-headers-policy",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "GetResponseHeadersPolicy"
+}

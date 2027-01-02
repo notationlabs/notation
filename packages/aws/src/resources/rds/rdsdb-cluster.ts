@@ -25,11 +25,14 @@ import { keepContext, waiting } from "src/resources/utils/wait";
 import { rdsClient } from "./client";
 import {
   applyFields,
+  asOne,
   assertApplied,
   assertDeletable,
   assertDeletion,
   assertPassword,
+  assertSameDatabase,
   assertSet,
+  assertShowsWait,
   assertTogether,
   assertUnset,
   changedParams,
@@ -40,6 +43,7 @@ import {
   fixed,
   logExportRequest,
   lostData,
+  MOVE,
   notApplied,
   onlyManaged,
   passwordFields,
@@ -223,10 +227,26 @@ const UPDATED = [
 ];
 
 const TOGETHER = [
-  ["MonitoringInterval", "MonitoringRoleArn"],
-  INSIGHTS,
-  // A move to another VPC without them sets the defaults of that VPC.
-  ["DBSubnetGroupName", "VpcSecurityGroupIds", "NetworkType"],
+  asOne(["MonitoringInterval", "MonitoringRoleArn"]),
+  asOne(INSIGHTS),
+  MOVE,
+];
+
+/**
+ * The params whose change can wait for the maintenance window without a place
+ * in `PendingModifiedValues`. AWS says that most changes of a cluster wait, and
+ * the blueprint doesn't say that these start at once.
+ */
+const HIDDEN_WAIT = [
+  "DBSubnetGroupName",
+  "NetworkType",
+  "DBClusterInstanceClass",
+  "EngineLifecycleSupport",
+  "AutoMinorVersionUpgrade",
+  "BacktrackWindow",
+  "MonitoringInterval",
+  "MonitoringRoleArn",
+  ...INSIGHTS,
 ];
 
 const isAurora = (params: { Engine?: string }) =>
@@ -612,9 +632,15 @@ export const RDSDBCluster = rdsDBClusterSchema.defineOperations({
     } as RDSDBClusterReadResult;
   },
 
-  update: async ({ DBClusterIdentifier }, patch, params, _state, context) =>
+  update: async ({ DBClusterIdentifier }, patch, params, state, context) =>
     keepContext(context, async () => {
       const live = await requireCluster(DBClusterIdentifier);
+      assertSameDatabase(
+        KIND,
+        DBClusterIdentifier,
+        live.DbClusterResourceId,
+        state.DbClusterResourceId,
+      );
       settled(KIND, live.Status, context);
       const wanted = { ...params, ...withoutUndefined(patch) };
       const rds = rdsClient();
@@ -624,6 +650,13 @@ export const RDSDBCluster = rdsDBClusterSchema.defineOperations({
           patch,
           params,
           live,
+        );
+        assertShowsWait(
+          KIND,
+          HIDDEN_WAIT,
+          request,
+          wanted,
+          readParams(live, wanted),
         );
         const sent = Object.keys(request);
         const logs =

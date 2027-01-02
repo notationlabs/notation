@@ -20,11 +20,14 @@ import { keepContext, waiting } from "src/resources/utils/wait";
 import { rdsClient } from "./client";
 import {
   applyFields,
+  asOne,
   assertApplied,
   assertDeletable,
   assertDeletion,
   assertPassword,
+  assertSameDatabase,
   assertSet,
+  assertShowsWait,
   assertTogether,
   assertUnset,
   changedParams,
@@ -36,6 +39,7 @@ import {
   isSet,
   logExportRequest,
   lostData,
+  MOVE,
   notApplied,
   onlyManaged,
   passwordFields,
@@ -228,10 +232,9 @@ const UPDATED = [
 ];
 
 const TOGETHER = [
-  ["MonitoringInterval", "MonitoringRoleArn"],
-  INSIGHTS,
-  // A move to another VPC without them sets the defaults of that VPC.
-  ["DBSubnetGroupName", "VpcSecurityGroupIds", "NetworkType"],
+  asOne(["MonitoringInterval", "MonitoringRoleArn"]),
+  asOne(INSIGHTS),
+  MOVE,
 ];
 
 const rdsDBInstance = resource<RDSDBInstanceSchema>({
@@ -596,9 +599,15 @@ export const RDSDBInstance = rdsDBInstanceSchema.defineOperations({
     } as RDSDBInstanceReadResult;
   },
 
-  update: async ({ DBInstanceIdentifier }, patch, params, _state, context) =>
+  update: async ({ DBInstanceIdentifier }, patch, params, state, context) =>
     keepContext(context, async () => {
       const live = await requireInstance(DBInstanceIdentifier);
+      assertSameDatabase(
+        KIND,
+        DBInstanceIdentifier,
+        live.DbiResourceId,
+        state.DbiResourceId,
+      );
       settled(KIND, live.DBInstanceStatus, context);
       const wanted = { ...params, ...withoutUndefined(patch) };
 
@@ -607,6 +616,17 @@ export const RDSDBInstance = rdsDBInstanceSchema.defineOperations({
           patch,
           params,
           live,
+        );
+        assertShowsWait(
+          KIND,
+          // RDS lists a subnet group that waits, but not the security groups
+          // that wait with it.
+          "DBSubnetGroupName" in request
+            ? ["NetworkType", "VpcSecurityGroupIds"]
+            : ["NetworkType"],
+          request,
+          wanted,
+          readParams(live, wanted),
         );
         const sent = Object.keys(request);
         if (Port !== undefined) sent.push("Port");
@@ -694,7 +714,7 @@ export const RDSDBInstance = rdsDBInstanceSchema.defineOperations({
         }
         if (known?.kind === "refused") {
           throw new ResourceDeletionRefusedError(
-            `${message} RDS can't take a final snapshot of an instance that failed or that has no network. If nobody needs its data, set SkipFinalSnapshot to true in place of FinalDBSnapshotIdentifier and deploy, or delete the instance in RDS.`,
+            `${message} RDS deleted nothing. It can't take a final snapshot of an instance that failed or that has no network, and deploy can't change such an instance. If nobody needs its data, delete the instance in RDS without a final snapshot.`,
             { cause: error },
           );
         }

@@ -80,8 +80,8 @@ export type Project = {
    */
   write(file: string, contents: string): void;
   read(file: string): string;
-  /** Runs the built CLI in the project, as a user would. */
-  notation(command: "deploy" | "destroy"): Promise<void>;
+  /** Runs the built CLI in the project, as a user would. Returns what it prints. */
+  notation(command: "plan" | "deploy" | "destroy"): Promise<string>;
 };
 
 /**
@@ -107,17 +107,18 @@ export function useProject({ stage = "e2e" } = {}): Project {
     read: (file) => readFileSync(path.join(project.root, file), "utf8"),
     notation: async (command) => {
       try {
-        await promisify(execFile)(
+        const { stdout, stderr } = await promisify(execFile)(
           process.execPath,
           [
             cli,
             command,
-            "--yes",
+            ...(command === "plan" ? [] : ["--yes"]),
             "--config",
             path.join(project.root, "notation.config.ts"),
           ],
           { cwd: project.root, env: process.env, maxBuffer: 16 * 1024 * 1024 },
         );
+        return stdout + stderr;
       } catch (error) {
         const { stdout, stderr } = error as {
           stdout?: string;

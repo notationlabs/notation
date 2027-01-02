@@ -1,0 +1,22 @@
+{
+  "blueprint": "aws/pinpoint-sms-voice-v2/notify-configuration",
+  "level": "untested",
+  "name": "EndUserMessagingNotifyConfiguration",
+  "deletes": "ID and the approval of its display name",
+  "newKeyEvidence": "The blueprint says that only a repeated ClientToken makes CreateNotifyConfiguration repeat an earlier request. Deploy never repeats a token, so each create gets the ID that AWS assigns.",
+  "omitRequests": [
+    "ClientToken",
+    "NotifyConfigurationIds"
+  ],
+  "fields": {
+    "PoolId": {
+      "external": true
+    },
+    "DeletionProtectionEnabled": {
+      "required": true
+    },
+    "EnabledCountries": {
+      "rejectClear": "AWS doesn't document how to remove the list of countries. Set another value instead."
+    }
+  }
+}
