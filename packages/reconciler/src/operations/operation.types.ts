@@ -218,6 +218,12 @@ export type UpdateResourceParams = ResolvedResourceParams & {
    */
   recordedParams: Record<string, unknown>;
   /**
+   * All the params in the record, also those that an unfinished update could
+   * have changed. `recordedParams` leaves those out, and has the values of the
+   * drift read for a drift update.
+   */
+  lastParams?: Record<string, unknown>;
+  /**
    * The output that the drift read found, set for a drift update. Where
    * the remote's outputs before the update differ from the record, this
    * holds the remote's values.

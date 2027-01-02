@@ -1311,6 +1311,17 @@ export type ResourceOperationsOptions<
    * when its version differs from the version in this resource's record.
    * Every other credential is `undefined` in its place, so an update that
    * sends every param to the provider has to leave it out of the request.
+   *
+   * `state` has what the last read returned, so it can have a setting that
+   * someone else has made. `recorded` has only the params that the last finished
+   * deploy had, so use it to tell if the code had a setting. `patch` can't tell
+   * that after an update that failed, because it then names each param that the
+   * failed update could have changed.
+   *
+   * In `recorded`, a param that holds a credential or a sensitive value is
+   * `undefined`, because the record doesn't have the value. Use `in` to see if
+   * the code had it, and never compare it. `recorded` is absent if the engine
+   * doesn't know these params.
    */
   update?: (
     key: T["compoundKey"],
@@ -1318,6 +1329,7 @@ export type ResourceOperationsOptions<
     params: T["params"],
     state: T["state"],
     context?: ResourceOperationContext,
+    recorded?: Partial<T["params"]>,
   ) => Promise<void>;
   delete: (
     key: T["compoundKey"],

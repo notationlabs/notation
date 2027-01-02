@@ -835,6 +835,7 @@ export async function* renewCredentials(
     resourceParams,
     patch: action.patch,
     recordedParams,
+    lastParams: node.params,
     persistedOutput: node.output,
     config: withCredentialVersions(node.config, versions),
     dependsOn,
@@ -984,6 +985,7 @@ async function* applyAction(
         ...shared,
         patch: action.patch,
         recordedParams: shared.recordedParams ?? session.node?.params ?? {},
+        lastParams: session.node?.params,
         ...(action.decision === "drift-update"
           ? { observedOutput: action.observed }
           : {}),
