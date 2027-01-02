@@ -13,8 +13,6 @@
   },
   "omitFields": ["standby_connection", "standby_private_connection"],
   "secrets": {
-    "connection.uri": true,
-    "private_connection.uri": true,
     "private_connection.database": false,
     "private_connection.host": false,
     "private_connection.port": false,

@@ -17,8 +17,5 @@
       "writeOnly": true
     }
   },
-  "name": "Alert",
-  "secrets": {
-    "notifications.slack[].url": true
-  }
+  "name": "Alert"
 }

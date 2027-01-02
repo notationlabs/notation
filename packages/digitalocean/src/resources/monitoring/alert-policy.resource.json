@@ -8,8 +8,5 @@
     "alerts": {
       "writeOnly": true
     }
-  },
-  "secrets": {
-    "alerts.slack[].url": true
   }
 }

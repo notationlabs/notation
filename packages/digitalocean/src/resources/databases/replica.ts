@@ -183,7 +183,7 @@ const readOutput = async (key: ReplicaKey) => {
 /**
  * Untested. Replacement is disabled. A read-only replica of a database cluster.
  *
- * Follows the blueprint `digitalocean/databases/replica` at version 1.1.0.
+ * Follows the blueprint `digitalocean/databases/replica` at version 1.2.0.
  */
 export const Replica = replica.defineSchema(replicaItems).defineOperations({
   create: async (params) => {

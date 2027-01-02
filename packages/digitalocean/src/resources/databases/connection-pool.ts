@@ -164,7 +164,7 @@ const readOutput = async (key: ConnectionPoolKey) => {
  * Untested. Replacement is disabled. A PgBouncer connection pool of a
  * PostgreSQL cluster.
  *
- * Follows the blueprint `digitalocean/databases/connection-pool` at version 1.1.0.
+ * Follows the blueprint `digitalocean/databases/connection-pool` at version 1.2.0.
  */
 export const ConnectionPool = connectionPool
   .defineSchema(connectionPoolItems)
