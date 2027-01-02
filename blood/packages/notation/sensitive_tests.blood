@@ -1,0 +1,25 @@
+namespace notation
+
+priv fn hashed(text: str) -> std.json.Value fails { HashError, std.json.Bad } {
+    let held = SensitiveValues.new(1)
+    held.hide("r", "Field", [SensitivePath { path: [] }], std.json.Value.parse(text)?)?
+}
+
+// The durable codec of state marks the values that JSON doesn't have.
+test "a value in state has the same hash as in the app" {
+    assert hashed(r#"{"a":{"$type":"undefined"},"b":1.0}"#)? == hashed(r#"{"b":1}"#)?
+    assert hashed(r#"[{"$type":"undefined"}]"#)? == hashed("[null]")?
+    assert hashed(r#"{"$type":"date","value":"2026-01-02T03:04:05.000Z"}"#)? == hashed(r#""2026-01-02T03:04:05.000Z""#)?
+    assert hashed(r#"{"$type":"undefined"}"#)? == std.json.Value.parse(r#"{"$type":"undefined"}"#)?
+}
+
+test "an object with a member named $$type keeps its form" {
+    let held = SensitiveValues.new(1)
+    let value = std.json.Value.parse(r#"{"$type":"object","value":{"$type":"date","key":"private"}}"#)?
+    let hidden = held.hide("r", "Field", [SensitivePath { path: ["*"] }], value)?
+    assert at(hidden, "$$type") == notation.value("object")
+    assert is_sensitive_marker(at(hidden, "value.key"))
+    assert held.reveal(hidden) == value
+    // Another process gets nothing back.
+    assert SensitiveValues.new(1).reveal(hidden) == hidden
+}

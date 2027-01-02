@@ -55,6 +55,8 @@ During deploy and destroy, `State.Cached` in `state_cache.blood` loads records u
 | `lastOperationAt` | RFC 3339 timestamp of the last recorded operation |
 | `retired` | Previous instances retained from create-first replacements |
 
+`config`, `params` and `output` have a hash in place of each [sensitive value](./secrets-engine.md#sensitive-values).
+
 An absent `dependsOn` field in an older record tells `Record.current_edges()` to fall back to declared edges, whereas an explicit empty array means the deployed resource had no dependencies.
 
 `blood/packages/cli/durable.blood` implements the value codec shared with `@notation/durable`. Four `Conversion` modes handle JSON values crossing the boundary between SQLite and native providers:

@@ -83,8 +83,16 @@ pub fn review(wanted: notation.Manifest, options: DeployOptions, destroying: boo
     let stage = check_aws_stage(records, wanted, if destroying { .Destroy } else { .Deploy }, options.confirm_target)?
     let preview = options.clone()
     preview.detect_drift = false
-    let plan = if destroying { destruction(wanted, records, preview, stage.keep)? } else { make_plan(records, wanted, preview, false)? }
-    reviewed(wanted, options, destroying, records, move plan)
+    Cloud.prepare(records, checked_aws(options.accounts))?
+    provide { Cloud.Hashing(wanted.clone()) } {
+        provide { Cloud.Hiding } {
+            let hidden = hide_records(records)?
+            provide { State.Hiding, Credentials.Hiding, FrontEnd.Hiding(wanted.clone(), hidden.clone()) } {
+                let plan = if destroying { destruction(wanted, hidden, preview, stage.keep)? } else { plan_hidden(hidden, wanted, preview, false)? }
+                return reviewed(wanted, options, destroying, hidden, move plan)
+            }
+        }
+    }
 }
 
 priv fn check_approval(reviewed_plan: Review, options: DeployOptions) fails { EngineError } {

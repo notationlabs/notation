@@ -131,6 +131,8 @@ pub shareable service State {
     /// Adds the record, or replaces the one with the same ID.
     fn write(record: Record) fails { EngineError }
     fn remove(id: str) fails { EngineError }
+    /// Whether the store has sensitive values in the record, as v0.45 wrote it.
+    fn has_values(_id: str) -> bool fails { EngineError } { false }
     /// The saved location for AWS instances without an ARN or queue URL.
     fn aws_target() -> Option<AwsTarget> fails { EngineError }
     fn save_aws_target(target: AwsTarget) fails { EngineError }
@@ -155,6 +157,8 @@ pub struct EngineError {
     pub message: str
     /// Losing the state store stops every branch of a deployment.
     pub stop: bool = false
+    /// The output that params need, if state has only a hash of its value.
+    pub missing: Option<notation.OutputOf> = .None
 }
 
 pub fn Record.instance(r: Record) -> notation.Instance needs { Cloud } {

@@ -57,7 +57,7 @@ test "an incomplete read keeps the write and blocks only its readers" (seed: u64
 
 test "an incomplete read cannot hide a change of an immutable output" {
     provide { Simulation } {
-        Lab.put(World {})
+        Lab.put(World { plain: true })
         let app: Vec<Part> = [part("a", .Given, [])]
         assert settle(app) == ""
         let world = Lab.world()

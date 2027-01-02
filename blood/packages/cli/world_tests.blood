@@ -75,6 +75,10 @@ priv fn test_kind(shape: Shape) -> notation.Kind {
         create_first: shape == .Opaque,
     }
     kind.defaults.insert("Size", notation.value(1u64))
+    // A param, and an output that other resources take. Each deploy is a new
+    // process, which has only the hashes that the one before it left in state.
+    kind.sensitive.insert("Path", [])
+    kind.sensitive.insert("Serial", [])
     if shape == .Named {
         kind.names = [notation.NameRule { param: "Name", max: 60 }]
     }
@@ -163,6 +167,9 @@ priv struct World {
     priv refused_keys: Vec<str> = []
     /// Whether the cloud accepts a reference to something that doesn't exist.
     priv trusting: bool = false
+    /// Whether no field is sensitive, so that a test can read the values in state.
+    /// Tests of concurrent calls run in a VM without enough memory for the hashes.
+    priv plain: bool = false
     /// The types that work in another way than `test_kind` says.
     priv kinds: Map<str, notation.Kind> = Map.new()
     /// The resources that their provider refuses to delete for the replacement
@@ -212,7 +219,9 @@ priv struct World {
 }
 
 priv fn kind_in(world: World, shape: Shape) -> notation.Kind {
-    world.kinds.get_cloned(type_of(shape)) ?? test_kind(shape)
+    let kind = world.kinds.get_cloned(type_of(shape)) ?? test_kind(shape)
+    if world.plain { kind.sensitive = Map.new() }
+    kind
 }
 
 priv fn thing_at(world: World, shape: Shape, key: str) -> Option<u64> {
@@ -389,6 +398,17 @@ priv fn change_state(mut world: World, id: str, record: Option<Record>) fails { 
         for (name, value) in entries(stored.output) {
             if value.encode().contains("$$unknown") { world.mistakes.push("the state has no value for $id.$name") }
         }
+        for copy in record_copies(stored) {
+            for name in ["Path", "Serial"] {
+                if !world.plain && copy.get_cloned(name) is .Some(value) && !notation.is_sensitive_marker(value) && !has_unknown(value) {
+                    world.mistakes.push("the state has the sensitive value $id.$name")
+                }
+            }
+        }
+        // It takes the serial numbers of other resources.
+        if !world.plain && notation.items(stored.config.get_cloned("Pinned") ?? .Null).any({ value => !has_unknown(value) }) {
+            world.mistakes.push("the state has the sensitive values in $id.Pinned")
+        }
         // Plan would announce the deletion of the live instance.
         if shape_of(stored.kind) is .Some(shape) && key_field(shape) != "Name"
             && stored.retired.any({ old => old.has_key(kind_in(world, shape), stored.output) }) {
@@ -403,6 +423,14 @@ priv fn change_state(mut world: World, id: str, record: Option<Record>) fails { 
         world.stopped = true
         fail stopped_error()
     }
+}
+
+priv fn record_copies(record: Record) -> Vec<Map<str, std.json.Value>> {
+    let copies = [record.config.clone(), record.params.clone(), record.output.clone()]
+    for old in record.retired {
+        copies.append_cloned([old.config.clone(), old.params.clone(), old.output.clone()])
+    }
+    copies
 }
 
 /// Records pass through the same encoding as in SQLite.
@@ -493,6 +521,8 @@ priv layer SimulatedCloud: Cloud needs { Lab, std.sys.Clock } {
     }
 
     fn derive(i: notation.Instance) -> Map<str, std.json.Value> fails { notation.Fault } { i.params.clone() }
+
+    fn hash_cost() -> u8 { 1 }
 
     fn provider(request: std.json.Value) -> std.json.Value fails { EngineError } {
         let id = notation.at(request, "id").as_str() ?? ""
@@ -653,7 +683,7 @@ priv layer SimpleFrontEnd: FrontEnd needs { Cloud } {
                 for (member, inside) in entries(members) {
                     for ref in notation.references(inside, false) {
                         let found = known.get_cloned(ref.resource)
-                        members.insert(member.clone(), if found is .Some(i) { Cloud.output(i, ref.name) ?? unknown() } else { unknown() })
+                        members.insert(member.clone(), if found is .Some(i) { present(Cloud.output(i, ref.name) ?? unknown(), ref.resource, ref.name)? } else { unknown() })
                     }
                 }
                 params.insert(name.clone(), notation.value(members))
@@ -666,7 +696,7 @@ priv layer SimpleFrontEnd: FrontEnd needs { Cloud } {
             let resolved: Vec<std.json.Value> = []
             for ref in notation.references(value, false) {
                 let found = known.get_cloned(ref.resource)
-                resolved.push(if found is .Some(i) { Cloud.output(i, ref.name) ?? unknown() } else { unknown() })
+                resolved.push(if found is .Some(i) { present(Cloud.output(i, ref.name) ?? unknown(), ref.resource, ref.name)? } else { unknown() })
             }
             params.insert(name.clone(), notation.value(resolved))
         }
