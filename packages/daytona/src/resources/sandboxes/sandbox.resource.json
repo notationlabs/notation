@@ -30,28 +30,28 @@
   },
   "fields": {
     "networkBlockAll": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "networkAllowList": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "domainAllowList": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "cpu": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "memory": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "disk": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "ttlMinutes": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "secrets": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "labels": {
       "default": {},

@@ -139,6 +139,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.boolean(),
   },
   /** Comma-separated CIDR blocks that outbound traffic may reach. */
@@ -146,6 +148,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.string(),
   },
   /** Comma-separated domains that outbound traffic may reach. */
@@ -153,6 +157,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.string(),
   },
   /** The region of the sandbox. */
@@ -171,6 +177,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.pipe(v.number(), v.integer()),
   },
   /** GPU units allocated to the sandbox */
@@ -196,6 +204,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.pipe(v.number(), v.integer()),
   },
   /**
@@ -207,6 +217,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.pipe(v.number(), v.integer()),
   },
   /** Idle minutes before the sandbox stops. 0 disables it. */
@@ -232,6 +244,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.pipe(v.number(), v.integer()),
   },
   /** Volumes to mount. */
@@ -255,6 +269,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.array(v.unknown()),
   },
 } as const;
