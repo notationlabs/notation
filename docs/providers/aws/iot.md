@@ -10,6 +10,9 @@ AWS IoT Core connects devices to AWS over MQTT and HTTPS. These resources manage
 | [`IoTAuthorizer`](#authorizer) | A Lambda function that decides which devices can connect | **Untested** |
 | [`IoTCertificateProvider`](#certificate-provider) | A Lambda function that signs the certificates of new devices | **Untested** |
 | [`IoTPolicyVersion`](#policy-version) | A version of an IoT policy | **Untested** |
+| [`IoTPolicyAttachment`](#policy-attachment) | The policy of a certificate, thing group or Cognito identity | **Untested** |
+| [`IoTThingGroupMembership`](#thing-group-membership) | A thing in a thing group | **Untested** |
+| [`IoTDomainConfiguration`](#domain-configuration) | An endpoint that devices connect to | **Untested** |
 | [`IoTProvisioningTemplate`](#provisioning-template) | A template that registers new devices | **Untested** |
 | [`IoTProvisioningTemplateVersion`](#provisioning-template-version) | A version of a template that registers new devices | **Untested** |
 | [`IoTJobTemplate`](#job-template) | The settings of jobs that run on devices | **Untested** |
@@ -22,6 +25,7 @@ AWS IoT Core connects devices to AWS over MQTT and HTTPS. These resources manage
 | [`IoTMitigationAction`](#mitigation-action) | What to do about a finding | **Untested** |
 | [`IoTCustomMetric`](#custom-metric-and-dimension) | A metric that your devices report to Device Defender | **Untested** |
 | [`IoTDimension`](#custom-metric-and-dimension) | The MQTT topics that a Device Defender metric counts | **Untested** |
+| [`IoTSecurityProfile`](#security-profile) | The normal behaviour of devices | **Untested** |
 | [`IoTSecurityProfileAttachment`](#security-profile-attachment) | The things that a security profile watches | **Untested** |
 
 AWS IoT is an [optional service](./overview.md#optional-services), so install its package first:
@@ -30,7 +34,7 @@ AWS IoT is an [optional service](./overview.md#optional-services), so install it
 @pm.add("@notation/blueprints-aws-iot")
 ```
 
-Notation doesn't manage things, certificates, policies, software packages, domain configurations or security profiles. Create them outside Notation and use their names in your code.
+Notation doesn't manage things, thing groups, billing groups, certificates, CA certificates, policies or software packages. Create them outside Notation and use their names in your code.
 
 ## What the resources have in common
 
@@ -38,7 +42,7 @@ Import the classes from the path of the service, `@notation/aws/resources/iot`.
 
 - **Names are fixed.** Deploy refuses a change of a name, and fails if the name already exists in the account and region.
 - **Descriptions and some other settings are required.** AWS doesn't document whether an update that leaves out a setting also clears it.
-- **`Tags` is an object**, such as `{ team: "fleet" }`. Deploy removes a tag that isn't in your code. Policy versions, provisioning template versions, audit suppressions and security profile attachments have no tags.
+- **`Tags` is an object**, such as `{ team: "fleet" }`. Deploy removes a tag that isn't in your code. Policy versions, provisioning template versions, audit suppressions, attachments and thing group memberships have no tags.
 - **Roles and Lambda functions are set by ARN.** Deploy doesn't check that AWS IoT can use them. A Lambda function needs a permission that lets `iot.amazonaws.com` invoke it.
 
 ## Role alias
@@ -136,6 +140,70 @@ export const readOnly = new IoTPolicyVersion("iot:sensor-policy:read-only", {
 A version can't change. To change the policy, declare another version with a new resource ID. A policy can have 5 versions. AWS IoT refuses to delete the default version, so choose another default before you remove it from your code.
 
 Deploy only checks that the version still exists. It doesn't compare the document.
+
+## Policy attachment
+
+This gives the permissions of a policy to the devices in a thing group:
+
+```ts [infra/iot.ts]
+import { IoTPolicyAttachment } from "@notation/aws/resources/iot";
+
+export const sensorPolicy = new IoTPolicyAttachment("iot:sensor-policy", {
+  config: {
+    PolicyName: "sensor",
+    Target: "arn:aws:iot:eu-west-1:123456789012:thinggroup/sensors",
+  },
+});
+```
+
+`Target` is the ARN of a certificate or thing group, or the ID of a Cognito identity. A certificate or Cognito identity can have 10 policies. Neither parameter can change.
+
+**The devices lose these permissions when you destroy the attachment.** AWS IoT can then need five minutes until it lets you delete the policy.
+
+Deploy refuses an attachment that already exists. If someone else attaches the policy between that check and the create, deploy takes the attachment over, and destroy later removes it.
+
+## Thing group membership
+
+This puts a thing into a static thing group:
+
+```ts [infra/iot.ts]
+import { IoTThingGroupMembership } from "@notation/aws/resources/iot";
+
+export const gateSensor = new IoTThingGroupMembership("iot:gate-sensor", {
+  config: { ThingGroupName: "sensors", ThingName: "gate-sensor" },
+});
+```
+
+Nothing can change after the create. A thing can be in 10 groups, but not in two groups of the same hierarchy. Leave out `ThingGroupArn` and `ThingArn`, because the names already say which group and thing you mean.
+
+**`OverrideDynamicGroups: true` can remove the thing from a dynamic group** if it is already in 10 groups.
+
+Deploy refuses a membership that already exists. If someone else adds the thing between that check and the create, deploy takes the membership over, and destroy later removes the thing from the group.
+
+## Domain configuration
+
+A domain configuration is an endpoint with its own settings. This one is for devices that use the custom [authorizer](#authorizer):
+
+```ts [infra/iot.ts]
+import { IoTDomainConfiguration } from "@notation/aws/resources/iot";
+
+export const tokenEndpoint = new IoTDomainConfiguration("iot:token-endpoint", {
+  config: {
+    DomainConfigurationName: `${app}--${stage}--token`,
+    ServiceType: "DATA",
+    AuthorizerConfig: {
+      defaultAuthorizerName: sensors.outputRef("AuthorizerName"),
+      allowAuthorizerOverride: false,
+    },
+  },
+});
+```
+
+For your own domain, set `DomainName` and the ARN of its ACM certificate in `ServerCertificateArns`. You can't change these two, `ServiceType` or `ValidationCertificateArn` later, and deploy doesn't notice if they differ from your code.
+
+`AuthorizerConfig`, `TlsConfig`, `ServerCertificateConfig`, `AuthenticationType`, `ApplicationProtocol` and `ClientCertificateConfig` can change, but deploy refuses to remove one after you set it.
+
+**Devices can no longer connect to the endpoint after a delete.** Deploy doesn't manage whether the configuration is enabled. If AWS IoT refuses to delete it, disable it in AWS first.
 
 ## Provisioning template
 
@@ -401,16 +469,49 @@ export const alarms = new IoTDimension("iot:alarms", {
 
 `MetricType` is `"number"`, `"number-list"`, `"string-list"` or `"ip-address-list"`, and can't change. Remove a custom metric from every security profile before you delete it.
 
+## Security profile
+
+A security profile says which behaviour of a device is normal. Device Defender Detect reports a device that breaks a rule:
+
+```ts [infra/iot.ts]
+import { IoTSecurityProfile } from "@notation/aws/resources/iot";
+
+export const sensorBehaviour = new IoTSecurityProfile("iot:sensor-behaviour", {
+  config: {
+    SecurityProfileName: `${app}--${stage}--sensor-behaviour`,
+    Behaviors: [
+      {
+        name: "few-messages",
+        metric: "aws:num-messages-sent",
+        criteria: {
+          comparisonOperator: "less-than",
+          value: { count: 100 },
+          durationSeconds: 300,
+          consecutiveDatapointsToAlarm: 1,
+          consecutiveDatapointsToClear: 1,
+        },
+      },
+    ],
+  },
+});
+```
+
+It only watches devices after you [attach](#security-profile-attachment) it. Detect is closed to new customers, as [above](#custom-metric-and-dimension).
+
+`AlertTargets` sends alerts to an SNS topic, and `MetricsExportConfig` sends metrics to an MQTT topic. Use `AdditionalMetricsToRetainV2` in place of `AdditionalMetricsToRetain`, which AWS has deprecated.
+
+Deploy refuses to remove a setting after you set it. If someone else changes the profile at the same time as deploy, the last change wins.
+
 ## Security profile attachment
 
-A security profile of Device Defender Detect says which behaviour of a device is normal. This applies a profile to the devices of a thing group:
+This applies a [security profile](#security-profile) to the devices of a thing group:
 
 ```ts [infra/iot.ts]
 import { IoTSecurityProfileAttachment } from "@notation/aws/resources/iot";
 
 export const watchSensors = new IoTSecurityProfileAttachment("iot:watch-sensors", {
   config: {
-    SecurityProfileName: "sensor-behaviour",
+    SecurityProfileName: sensorBehaviour.outputRef("SecurityProfileName"),
     SecurityProfileTargetArn:
       "arn:aws:iot:eu-west-1:123456789012:thinggroup/sensors",
   },
@@ -431,6 +532,8 @@ Deploy needs the permissions of `iot` to create, describe, update and delete eac
 | Provisioning template version, job template | No update permission |
 | Provisioning template | `iot:CreateProvisioningTemplate`, `iot:DescribeProvisioningTemplate`, `iot:UpdateProvisioningTemplate` and `iot:DeleteProvisioningTemplate` |
 | Command, package version | `iot:GetCommand` and `iot:GetPackageVersion` in place of a describe permission |
+| Policy attachment | `iot:AttachPolicy`, `iot:ListAttachedPolicies` and `iot:DetachPolicy` |
+| Thing group membership | `iot:AddThingToThingGroup`, `iot:ListThingGroupsForThing` and `iot:RemoveThingFromThingGroup` |
 | Security profile attachment | `iot:AttachSecurityProfile`, `iot:ListTargetsForSecurityProfile` and `iot:DetachSecurityProfile` |
 | Every resource with `Tags` | `iot:ListTagsForResource`, `iot:TagResource` and `iot:UntagResource` |
-| Role alias, stream, mitigation action, provisioning template, command with `RoleArn`, job template with `PresignedUrlConfig` | `iam:PassRole` for the role |
+| Role alias, stream, mitigation action, provisioning template, command with `RoleArn`, security profile with a role, job template with `PresignedUrlConfig` | `iam:PassRole` for the role |
