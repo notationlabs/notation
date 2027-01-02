@@ -792,6 +792,21 @@ export function generate(
     tags,
     unsupported,
   );
+  const unnamed = lookup?.fields.find(
+    ({ path }) =>
+      !params.some((param) => param.path === path) ||
+      create.call.sends.some(
+        (entry) =>
+          isMapped(entry) &&
+          entry.field === path &&
+          spec.omitRequests.includes(entry.path),
+      ),
+  );
+  if (unnamed) {
+    unsupported(
+      `Deploy can't look for an existing resource without ${unnamed.path}. Take it out of omitRequests, or write the resource by hand`,
+    );
+  }
   // Some update operations only trigger an action, such as refreshing
   // a pipeline's tables. Config changes still require replacement.
   const needed = updates.filter((op) =>
@@ -1894,6 +1909,13 @@ function uniqueLookup(
       `${create.name} might overwrite or return a resource with the same ${names}, which the config can't rule out`,
     );
   }
+  // The errors of the search contain the values.
+  const secret = unique.fields.find((path) => index.get(path).sensitive);
+  if (secret) {
+    unsupported(
+      `Deploy can't look for an existing resource by ${secret}, because it is sensitive`,
+    );
+  }
   const required = (path: string) =>
     isRequiredBy(index.get(path), create.name) ||
     Boolean(spec.fields[path]?.required);
@@ -1912,6 +1934,7 @@ function uniqueLookup(
   ];
   for (const call of calls) {
     const shape = readShape(call, (path) => path);
+    const search: DraftOperation = { lifecycle: "read", call, todos: [] };
     const fields = unique.fields.map((path) => ({
       path,
       member: shape.members.find(
@@ -1922,6 +1945,7 @@ function uniqueLookup(
     if (
       shape.list !== undefined &&
       pageOf(call) !== null &&
+      !failurePaths(blueprint, search, search).length &&
       fields.every(({ member }) => member) &&
       call.sends.every((entry) =>
         isMapped(entry)
@@ -1955,8 +1979,9 @@ function existingLookup(
   const value = (path: string) => `params.${nameOf(params, path)}`;
   const request = call.sends.filter(isMapped).flatMap((entry) => {
     const field = fields.find(({ path }) => path === entry.field);
-    const sent = field?.required && !index.get(field.path).sensitive;
-    return sent ? [[value(entry.field), entry.path] as [string, string]] : [];
+    return field?.required
+      ? [[value(entry.field), entry.path] as [string, string]]
+      : [];
   });
   const found = fields.map(({ path, member, required }) => {
     const entry = `entry.${member.replace(/\./g, "?.")}`;

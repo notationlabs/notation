@@ -842,6 +842,10 @@ describe("a create that can return the resource with the same unique name", () =
     );
     b.identity.lookups = [{ ...lookups![0]!, fields: ["stage"] }];
     expect(() => generate(b, spec)).toThrow("The service can choose stage");
+    b.identity.lookups = [{ ...lookups![0]!, fields: ["name", "stage"] }];
+    expect(() => generate(b, { ...spec, omitRequests: ["stage"] })).toThrow(
+      "can't look for an existing resource without stage",
+    );
   });
 
   it("refuses a create if no search finds what it could return", () => {
@@ -854,6 +858,32 @@ describe("a create that can return the resource with the same unique name", () =
     const list = b.calls.find((call) => call.name === "ListActivities")!;
     list.returns = list.returns.filter(({ path }) => path !== "nextToken");
     expect(() => generate(b, spec)).toThrow("No call lists the resources");
+  });
+
+  it("refuses a search that could miss a resource or print a secret", () => {
+    const failing = structuredClone(activity);
+    failing.calls
+      .find((call) => call.name === "ListActivities")!
+      .returns.push({ path: "errors[].code" } as never);
+    expect(() => generate(failing, spec)).toThrow(
+      "No call lists the resources",
+    );
+    const secret = structuredClone(activity);
+    secret.fields.find((field) => field.name === "name")!.sensitive = true;
+    expect(() => generate(secret, spec)).toThrow(
+      "can't look for an existing resource by name, because it is sensitive",
+    );
+  });
+
+  it("says that the search can miss a new resource", () => {
+    const code = (choice: object) =>
+      generate(activity, { ...spec, ...choice }).code.replace(
+        /\s+\*?\s*/g,
+        " ",
+      );
+    expect(code({ readLagsCreate: true, readLagSeconds: 30 })).toContain(
+      "The search can also miss a resource that was created in the last 30 seconds.",
+    );
   });
 });
 

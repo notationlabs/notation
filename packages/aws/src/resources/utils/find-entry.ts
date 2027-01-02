@@ -55,7 +55,7 @@ export async function findEntry<T>(
   }
   if (otherCase) {
     throw new Error(
-      `The service stores ${wanted.join(", ")} as ${keyOf(otherCase).join(", ")}. Use that form`,
+      `The service stores ${wanted.join(", ")} as ${keyOf(otherCase).join(", ")}. Use that form if it is the same resource, or else another value`,
     );
   }
   return undefined;
