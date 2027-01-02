@@ -102,10 +102,9 @@ export const Volume = volume.defineSchema(volumeItems).defineOperations({
       output = await volumes.getVolume(keyRequest(key));
     } catch (error) {
       const known =
-        matchError(error, volumes.getVolume) ??
-        (errorMetadata(error)?.status === 404
+        errorMetadata(error)?.status === 404
           ? { kind: "not found" as const }
-          : undefined);
+          : matchError(error, volumes.getVolume);
       if (known?.kind !== "not found") {
         throw mapToStandardError(error, { known });
       }
@@ -121,10 +120,9 @@ export const Volume = volume.defineSchema(volumeItems).defineOperations({
       await volumes.deleteVolume(keyRequest(key));
     } catch (error) {
       const known =
-        matchError(error, volumes.deleteVolume) ??
-        (errorMetadata(error)?.status === 404
+        errorMetadata(error)?.status === 404
           ? { kind: "not found" as const }
-          : undefined);
+          : matchError(error, volumes.deleteVolume);
       if (known?.kind === "not found") return;
       throw mapToStandardError(error, { known });
     }
