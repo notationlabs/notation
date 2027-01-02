@@ -724,6 +724,28 @@ it("uses a unique name as the key if the calls don't take the ID", () => {
   expect(code).toContain("Refusing to take over an existing");
   expect(code).not.toContain("GroupId");
 
+  // The blueprint says that the name is unique, but not what the create does.
+  const creation = b.operations.find((op) => op.name === "create")!;
+  const { onCreateIfExists, notes } = creation;
+  delete creation.onCreateIfExists;
+  // These notes say that a repeated create is disputed, so codegen would ask
+  // for acceptCreateRace.
+  creation.notes = [];
+  delete b.calls.find(({ name }) => name === "CreateScheduleGroup")!.notes;
+  expect(() => generate(b, { ...spec, key })).toThrow(
+    "might return or change an existing resource with the same Name. If it always fails, set newKeyEvidence",
+  );
+  const proven = { ...spec, key, newKeyEvidence: "The docs say so." };
+  expect(generate(b, proven).code).toBe(code);
+  const evidence = { createEvidence: "docs", readEvidence: "docs" };
+  const race = { ...spec, key, acceptCreateRace: evidence };
+  expect(generate(b, race).code).toContain("overwrites it or takes it over");
+  Object.assign(creation, { onCreateIfExists, notes });
+
+  expect(code).not.toContain("renames");
+  b.identity.lookups = [{ ...(name as object), mutable: true } as never];
+  expect(generate(b, { ...spec, key }).code).toContain("If someone renames it");
+
   // A read can take only the ID. The list then has to have the name.
   const call = (name: string) => b.calls.find((call) => call.name === name)!;
   call("GetScheduleGroup").sends = [{ path: "GroupId", field: "GroupId" }];

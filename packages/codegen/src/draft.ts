@@ -665,6 +665,18 @@ export function generate(
       `Cannot establish ownership with an upsert${upserts && create.call !== remove.call ? raceAdvice(chosenKey) : ""}`,
     );
   }
+  // The blueprint says that the name is unique, but not what a create with a
+  // taken name does.
+  if (
+    spec.key &&
+    outcomes.includes(undefined) &&
+    !spec.newKeyEvidence &&
+    !spec.acceptCreateRace
+  ) {
+    unsupported(
+      `${create.call.name} might return or change an existing resource with the same ${keys.join(" and ")}. If it always fails, set newKeyEvidence to the evidence${raceAdvice(chosenKey)}`,
+    );
+  }
   if (spec.acceptCreateRace) {
     if (!adopts && !outcomes.includes(undefined)) {
       unsupported(
@@ -1254,20 +1266,12 @@ function withKey(blueprint: Blueprint, key: string[] | undefined): Blueprint {
   const same = (fields: string[]) =>
     fields.length === key.length && fields.every((path) => key.includes(path));
   const lookup = identity.lookups?.find(({ fields }) => same(fields));
-  const others = identity.lookups?.filter((other) => other !== lookup);
   if (!lookup || !isUniqueName(blueprint, lookup)) {
     throw new Error(
       `${blueprint.id}: The blueprint doesn't say that the config can set a unique ${key.join(" and ")}.`,
     );
   }
-  return {
-    ...blueprint,
-    identity: {
-      ...identity,
-      fields: lookup.fields,
-      lookups: others as typeof identity.lookups,
-    },
-  };
+  return { ...blueprint, identity: { ...identity, fields: lookup.fields } };
 }
 
 /**
@@ -1894,6 +1898,16 @@ function createRace(context: Context, spec: Decisions): string {
   const lags = spec.readLagsCreate ?? Boolean(lag);
   const seconds = spec.readLagSeconds ?? lag;
   return ` Deploy reads the resource before it creates it, and refuses one that exists. If someone else creates it between the read and the create, deploy overwrites it or takes it over.${lags ? ` A read can also miss a resource that was created ${seconds ? `in the last ${seconds} seconds` : "a short time before"}.` : ""}`;
+}
+
+/** Returns the docs of a resource whose chosen key the service can change. */
+function renameRisk({ identity }: Blueprint): string {
+  const name = identity.lookups?.find(
+    ({ fields }) => fields === identity.fields,
+  );
+  return name?.mutable
+    ? ` Deploy finds the resource by its ${name.fields.join(" and ")}. If someone renames it outside deploy, deploy no longer finds it and creates a new one.`
+    : "";
 }
 
 function stepToMake(operation: BlueprintOperation): number {
@@ -3106,7 +3120,8 @@ function resourceModule(
       (spec?.applyImmediately === false
         ? " A change can wait for the maintenance window."
         : "") +
-      (spec?.acceptCreateRace ? createRace(context, spec) : ""),
+      (spec?.acceptCreateRace ? createRace(context, spec) : "") +
+      (spec?.key ? renameRisk(blueprint) : ""),
     77,
   )
     .map((line) => ` * ${line}`)
