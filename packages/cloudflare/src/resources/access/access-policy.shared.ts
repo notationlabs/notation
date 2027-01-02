@@ -17,6 +17,7 @@ import {
   refuseLostSettings,
   type Limits,
 } from "src/resources/utils/lost-limits";
+import { seconds } from "./duration";
 import {
   emailSchema,
   misplacedRule,
@@ -394,16 +395,47 @@ const limits: Limits<PolicyParams> = {
     "Require",
     "SessionDuration",
     "PurposeJustificationRequired",
+    "PurposeJustificationPrompt",
     "ApprovalRequired",
     "ApprovalGroups",
     "ConnectionRules",
   ],
   lists: ["Exclude", "Require", "ApprovalGroups"],
+  kindOf: (path, value) => {
+    // It replaces the session of the application, which isn't known here. The
+    // default of an application is 24 hours.
+    if (path === "SessionDuration") {
+      return seconds(value) <= seconds("24h") ? "limit" : "unclear";
+    }
+    // Without capabilities, Access allows all of them but port forwarding.
+    if (path === "ConnectionRules.ssh.capabilities") {
+      const { shell, exec, sftp, local_port_forwarding } = value as Record<
+        string,
+        boolean | undefined
+      >;
+      if (!local_port_forwarding) return "limit";
+      return shell && exec && sftp ? "looser" : "unclear";
+    }
+    const isUnclear =
+      path === "ConnectionRules.ssh.allow_email_alias" ||
+      path.startsWith("ConnectionRules.rdp");
+    return isUnclear ? "unclear" : "limit";
+  },
 };
 
 /** Returns the params of a policy, without the limits that `params` don't have. */
-export const readOwnParams = (policy: GetPolicyOutput, params?: PolicyParams) =>
-  ownSettings(readParams(policy), params, limits);
+export function readOwnParams(policy: GetPolicyOutput, params?: PolicyParams) {
+  const own = ownSettings(readParams(policy), params, limits);
+  // Each of these has a default, which plan compares with the read.
+  return {
+    ...own,
+    SessionDuration: own.SessionDuration ?? "",
+    PurposeJustificationRequired: own.PurposeJustificationRequired ?? false,
+    PurposeJustificationPrompt: own.PurposeJustificationPrompt ?? "",
+    ApprovalRequired: own.ApprovalRequired ?? false,
+    ConnectionRules: own.ConnectionRules ?? {},
+  };
+}
 
 /**
  * Throws if an update would remove a rule or a limit that the code never had,

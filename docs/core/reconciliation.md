@@ -99,7 +99,11 @@ An update can undo a change that someone made outside Notation. This matters mos
 
 To avoid this, change a resource that controls access in your code, and not in the console. If someone had to change it in the console, make the same change in your code before the next deploy. To see whether someone changed a setting that your code has, run `notation plan` before you edit your code.
 
-Cloudflare API tokens, Gateway policies and most Access resources are stricter. Deploy refuses an update that would remove a limit that your code never had, and the error names the limit. Add it to your code, or remove it in the dashboard. Plan doesn't show such a limit, and deploy keeps it while your code for the resource doesn't change. If someone also changed a setting that your code has, deploy can't restore that setting until you have added or removed the limit. A replacement creates a new resource without it.
+Cloudflare API tokens, Gateway policies and most Access resources are stricter. Deploy refuses an update that would remove a limit that your code never had, and the error names the limit. Add it to your code, or remove it in the dashboard. Plan doesn't show such a limit, and deploy keeps it while your code for the resource doesn't change. If someone also changed a setting that your code has, deploy can't restore that setting until you have added or removed the limit.
+
+For some settings, Notation doesn't know if they give more or less access, such as another email claim of a login method, or a rule in `Exclude` that someone replaced with another rule. Deploy then fails, also if your code hasn't changed, until you add the setting to your code or remove it in the dashboard. If a setting clearly gives more access, such as a linked policy that allows everyone, plan shows it and deploy removes it.
+
+A replacement creates a new resource without it.
 
 ## Replacement
 

@@ -19,30 +19,27 @@ export const isEmpty = (value: unknown): boolean =>
     ? value.length === 0
     : typeof value === "object" && Object.values(value).every(isEmpty));
 
-/**
- * Whether the code doesn't have the setting. An explicit `false` inside a param
- * is a setting of the code. The `false` of a whole param can be its default, so
- * it doesn't tell.
- */
-const isAbsent = (value: unknown, path: string) =>
-  value === false ? !path.includes(".") : isEmpty(value);
+const isAbsent = (value: unknown) => value === undefined || value === null;
+
+const caseInsensitive = ["email", "domain", "country_code"];
 
 /**
  * Returns the value without the empty members that Cloudflare adds to a rule,
- * and with each IP address as Cloudflare stores it.
+ * and with each IP address, email, domain and country in a single form.
  */
-function canonical(value: unknown, keepsCase = false): unknown {
-  if (typeof value === "string") {
-    return storedIpRange(value) ?? (keepsCase ? value : value.toLowerCase());
-  }
-  if (Array.isArray(value)) {
-    return value.map((entry) => canonical(entry, keepsCase));
-  }
+function canonical(value: unknown): unknown {
+  if (typeof value === "string") return storedIpRange(value) ?? value;
+  if (Array.isArray(value)) return value.map(canonical);
   if (!isSettings(value)) return value;
   return Object.fromEntries(
     Object.entries(value)
       .filter(([, member]) => member != null && member !== "")
-      .map(([name, member]) => [name, canonical(member, keepsCase)]),
+      .map(([name, member]) => [
+        name,
+        typeof member === "string" && caseInsensitive.includes(name)
+          ? member.toLowerCase()
+          : canonical(member),
+      ]),
   );
 }
 
@@ -53,16 +50,26 @@ const isSame = (a: unknown, b: unknown) =>
 const has = (list: unknown, entry: unknown) =>
   Array.isArray(list) && list.some((other) => isSame(other, entry));
 
-/** The limits of a resource. */
+/**
+ * What an outside value that isn't in config does.
+ *
+ * - `limit` gives less access. Plan doesn't show it, and an update refuses to
+ *   remove it.
+ * - `looser` gives more access. Plan shows it, and an update removes it.
+ * - `unclear` can do either. Plan shows it, and an update refuses to remove it.
+ */
+export type LimitKind = "limit" | "looser" | "unclear";
+
+/** The settings that can limit access. */
 export type Limits<P> = {
   names: (keyof P & string)[];
   /** The lists of which each entry is a limit, such as a rule to exclude. */
   lists?: string[];
   /**
-   * Whether a value gives more access than having no value. It isn't a limit,
-   * so plan shows it and an update removes it.
+   * Returns the kind of a value, or of an entry of `lists`. It receives an
+   * object before its members. Without this, each value is a `limit`.
    */
-  isLooser?: (path: string, value: unknown, params: Partial<P>) => boolean;
+  kindOf?: (path: string, value: unknown, params: Partial<P>) => LimitKind;
 };
 
 /**
@@ -74,16 +81,18 @@ export type Limits<P> = {
 export function ownSettings<O extends object, P extends object>(
   output: O,
   params: P | undefined,
-  { names, lists = [], isLooser }: Limits<P>,
+  { names, lists = [], kindOf = () => "limit" }: Limits<P>,
 ): O {
   if (!params) return output;
   const own = (path: string, from: unknown, to: unknown): unknown => {
     // Cloudflare fills in members, such as `false`, next to those of a limit.
     if (isEmpty(from))
       return to === undefined && path.includes(".") ? to : from;
-    if (isSame(from, to) || isLooser?.(path, from, params)) return from;
+    if (isSame(from, to) || kindOf(path, from, params) !== "limit") return from;
     if (Array.isArray(from) && lists.includes(path)) {
-      const known = from.filter((entry) => has(to, entry));
+      const known = from.filter(
+        (entry) => has(to, entry) || kindOf(path, entry, params) !== "limit",
+      );
       return known.length || to !== undefined || !path.includes(".")
         ? known
         : undefined;
@@ -99,7 +108,7 @@ export function ownSettings<O extends object, P extends object>(
         ? Object.fromEntries(members)
         : undefined;
     }
-    return isAbsent(to, path) ? to : from;
+    return isAbsent(to) ? to : from;
   };
   const found = output as Settings;
   return {
@@ -124,7 +133,7 @@ export function ownSettings<O extends object, P extends object>(
 export function lostSettings<P extends object>(
   live: Partial<Record<keyof P, unknown>>,
   { patch, params, state }: { patch: object; params: P; state: object },
-  { names, lists = [], isLooser }: Limits<P>,
+  { names, lists = [], kindOf = () => "limit" }: Limits<P>,
 ): string[] {
   const find = (
     path: string,
@@ -133,9 +142,14 @@ export function lostSettings<P extends object>(
     last: unknown,
   ): string[] => {
     if (isEmpty(from) || isSame(from, to)) return [];
-    if (isLooser?.(path, from, params)) return [];
+    if (kindOf(path, from, params) === "looser") return [];
     if (Array.isArray(from) && lists.includes(path)) {
-      const isKnown = from.every((entry) => has(to, entry) || has(last, entry));
+      const isKnown = from.every(
+        (entry) =>
+          has(to, entry) ||
+          has(last, entry) ||
+          kindOf(path, entry, params) === "looser",
+      );
       return isKnown ? [] : [path];
     }
     if (isSettings(from)) {
@@ -148,7 +162,7 @@ export function lostSettings<P extends object>(
         ),
       );
     }
-    return isAbsent(to, path) && !isSame(from, last) ? [path] : [];
+    return isAbsent(to) && !isSame(from, last) ? [path] : [];
   };
   return names.flatMap((name) =>
     find(
@@ -183,18 +197,26 @@ export function refuseLostSettings<P extends object>(
     ]),
   );
   // A setting that the code has just removed must not be left out of the read,
-  // because the update still has to remove it.
+  // because the update still has to remove it. A single value that isn't the
+  // recorded one comes from someone else.
   const last = Object.fromEntries(
     Object.keys(patch).map((name) => [name, (state as Settings)[name]]),
   );
-  const found = read({ ...params, ...last }) as Settings;
-  const isUpToDate = Object.keys(wanted).every(
-    (name) =>
-      (isEmpty(found[name]) && isEmpty(wanted[name])) ||
-      isDeepStrictEqual(
-        canonical(found[name], true),
-        canonical(wanted[name], true),
-      ),
+  const live = read({ ...params, ...last }) as Settings;
+  const removed = Object.entries(last).filter(
+    ([name, value]) =>
+      typeof live[name] === "object" || isSame(live[name], value),
+  );
+  const found = read({
+    ...params,
+    ...Object.fromEntries(removed),
+  }) as Settings;
+  const isUpToDate = Object.keys(wanted).every((name) =>
+    // No read returns this param, so only the patch tells if it has changed.
+    name in found
+      ? (isEmpty(found[name]) && isEmpty(wanted[name])) ||
+        isDeepStrictEqual(found[name], wanted[name])
+      : !(name in patch),
   );
   if (isUpToDate) return true;
   throw new Error(

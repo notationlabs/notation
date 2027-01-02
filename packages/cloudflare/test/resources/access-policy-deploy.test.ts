@@ -130,7 +130,7 @@ it("doesn't take over a policy with the same name", async () => {
 it("doesn't remove a session duration and connection rules that were set outside notation", async () => {
   await run("deploy");
   Object.assign(policies.get("policy-1")!, {
-    session_duration: "720h",
+    session_duration: "12h",
     connection_rules: { ssh: { usernames: ["root"] } },
   });
 

@@ -305,8 +305,23 @@ const changes = (
 /** The members that only Cloudflare sets, and the secrets. */
 const outputs = ["client_secret", "redirect_url", "scim_base_url", "secret"];
 
+const limitsInConfig = [
+  "Config.conditional_access_enabled",
+  "Config.enable_encryption",
+  "Config.force_authn",
+  "Config.pkce_enabled",
+  "Config.restrict_to_account_members",
+  "Config.sign_request",
+];
+
 const limits: Limits<AccessIdentityProviderUpdateParams> = {
   names: ["Config", "SamlCertificateSetId", "ScimConfig"],
+  // Another email claim or signing certificate, for example, can let someone log
+  // in as another user.
+  kindOf: (path) =>
+    path.startsWith("Config.") && !limitsInConfig.includes(path)
+      ? "unclear"
+      : "limit",
 };
 
 /** Returns the params, without the settings that `params` don't have. */

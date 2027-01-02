@@ -242,9 +242,9 @@ const cases: Record<string, Case> = {
     AccessIdentityProvider,
     provider,
     { IdentityProviderName: "b" },
-    () => ({ config: { ...live.config, email_claim_name: "verified" } }),
-    "Config.email_claim_name",
-    { Config: { client_id: "c", email_claim_name: "verified" } },
+    () => ({ config: { ...live.config, pkce_enabled: true } }),
+    "Config.pkce_enabled",
+    { Config: { client_id: "c", pkce_enabled: true } },
   ],
   "a setting of a login method that notation doesn't know": [
     AccessIdentityProvider,
@@ -537,6 +537,152 @@ it.each<[string, any, any, () => object]>([
     expect(live.include).toEqual(before.include);
   },
 );
+
+const linkedTo = (id: string, decision: string) => ({
+  id,
+  decision,
+  precedence: 2,
+  reusable: true,
+});
+
+it("removes a linked policy that gives access, and keeps one that denies", async () => {
+  await deploy(AccessApplication, app);
+  live.policies = [linkedTo("evil", "bypass")];
+  await deploy(AccessApplication, app);
+  expect(live.policies).toEqual([]);
+
+  live.policies = [linkedTo("no", "deny")];
+  await deploy(AccessApplication, app);
+  expect(live.policies).toEqual([linkedTo("no", "deny")]);
+  const renamed = deploy(AccessApplication, { ...app, AppName: "b" });
+  expect(await refused(renamed)).toContain("Policies");
+});
+
+it.each<[string, any, any, () => object, string]>([
+  [
+    "a longer session of a policy",
+    AccessPolicy,
+    policy,
+    () => ({ session_duration: "720h" }),
+    "SessionDuration",
+  ],
+  [
+    "another email claim",
+    AccessIdentityProvider,
+    provider,
+    () => ({ config: { ...live.config, email_claim_name: "other" } }),
+    "Config.email_claim_name",
+  ],
+  [
+    "a setting of a Gateway rule that matches less",
+    GatewayRule,
+    { ...rule, RuleSettings: { block_reason: "ours" } },
+    () => ({
+      rule_settings: {
+        block_reason: "ours",
+        ignore_cname_category_matches: true,
+      },
+    }),
+    "RuleSettings.ignore_cname_category_matches",
+  ],
+])(
+  "doesn't hide %s, and refuses to remove it",
+  async (_, R, config, theirs, name) => {
+    await deploy(R, config);
+    Object.assign(live, theirs());
+    const before = structuredClone(live);
+    // The plan shows it, so the deploy of unchanged code calls the update.
+    expect(await refused(deploy(R, config))).toContain(name);
+    expect(live).toEqual(before);
+  },
+);
+
+it.each<[string, any, any, () => object]>([
+  [
+    "a justification with a prompt",
+    AccessPolicy,
+    policy,
+    () => ({
+      purpose_justification_required: true,
+      purpose_justification_prompt: "Why?",
+    }),
+  ],
+  [
+    "a single login method without a choice",
+    AccessApplication,
+    app,
+    () => ({ allowed_idps: ["idp"], auto_redirect_to_identity: true }),
+  ],
+])("keeps %s when the code doesn't change", async (_, R, config, theirs) => {
+  await deploy(R, config);
+  Object.assign(live, theirs());
+  const before = structuredClone(live);
+  writes = 0;
+  await deploy(R, config);
+  expect(writes).toBe(0);
+  expect(live).toEqual(before);
+});
+
+it.each<[string, any, any, object]>([
+  [
+    "a session",
+    AccessApplication,
+    { ...app, SessionDuration: "24h" },
+    { session_duration: "1h" },
+  ],
+  [
+    "a cookie setting",
+    AccessApplication,
+    { ...app, EnableBindingCookie: false },
+    { enable_binding_cookie: true },
+  ],
+  [
+    "the secure web gateway",
+    AccessMcpPortal,
+    {
+      McpPortalId: "p",
+      McpPortalName: "a",
+      Hostname: "mcp.example.com",
+      SecureWebGateway: false,
+    },
+    { secure_web_gateway: true },
+  ],
+])(
+  "applies %s that the code sets to its default",
+  async (_, R, config, theirs) => {
+    await deploy(R, config);
+    const before = structuredClone(live);
+    Object.assign(live, theirs);
+    await deploy(R, config);
+    expect(live).toMatchObject(before);
+  },
+);
+
+it("doesn't lose a change of a param that no read returns", async () => {
+  await deploy(AccessGroup, { ...group, IsDefault: true });
+  live.exclude = [email];
+  const changed = deploy(AccessGroup, { ...group, IsDefault: false });
+  expect(await refused(changed)).toContain("Exclude");
+});
+
+it("refuses to remove a claim that differs only in its case", async () => {
+  const claim = (claim_value: string) => ({
+    oidc: { claim_name: "role", claim_value, identity_provider_id: "idp" },
+  });
+  const config = { ...policy, Exclude: [claim("admin")] };
+  await deploy(AccessPolicy, config);
+  live.exclude = [...live.exclude, claim("Admin")];
+  const renamed = deploy(AccessPolicy, { ...config, PolicyName: "b" });
+  expect(await refused(renamed)).toContain("Exclude");
+});
+
+it("removes an expiry of a Gateway rule that Cloudflare writes in another form", async () => {
+  const Expiration = { expires_at: "2031-01-01T00:00:00Z" };
+  await deploy(GatewayRule, { ...rule, Expiration });
+  live.expiration = { expires_at: "2031-01-01T00:00:00.000Z", expired: false };
+  await deploy(GatewayRule, rule);
+  expect(live.expiration).toBeUndefined();
+});
 
 it("updates and removes a rule of a group that Cloudflare stores in another form", async () => {
   const stores = () => {

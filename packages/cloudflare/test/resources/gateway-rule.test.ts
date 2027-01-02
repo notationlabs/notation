@@ -50,8 +50,11 @@ const sent = () =>
 it("reads neither the headers nor the precedence that Cloudflare chose", async () => {
   mockFetch(() => ok(live));
   const output = await rule().read(key, undefined, params);
-  // The reason isn't in config, so an update would refuse to remove it.
-  expect(JSON.parse(JSON.stringify(output))).toEqual({ ...key, ...params });
+  expect(JSON.parse(JSON.stringify(output))).toEqual({
+    ...key,
+    ...params,
+    RuleSettings: { block_reason: "Old reason" },
+  });
 });
 
 it("sends back what it doesn't manage, and clears what config left out", async () => {

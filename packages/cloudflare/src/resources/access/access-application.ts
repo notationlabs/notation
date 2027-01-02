@@ -23,6 +23,7 @@ import {
   refuseLostSettings,
   type Limits,
 } from "src/resources/utils/lost-limits";
+import { seconds } from "./duration";
 import { storedIpRange } from "./ip-range";
 
 /** The types of an application that protects hostnames or addresses. */
@@ -839,47 +840,42 @@ function readSamlApp(saas: GetApplicationOutput["saas_app"]) {
   };
 }
 
-const limits: Limits<AccessApplicationUpdateParams> = {
+const DEFAULT_SESSION = "24h";
+
+const limitsOf = (
+  application: GetApplicationOutput,
+): Limits<AccessApplicationUpdateParams> => ({
   names: [
     "Destinations",
     "TargetCriteria",
     "Policies",
     "AllowedIdps",
+    // Cloudflare takes it only together with a single one of `AllowedIdps`.
+    "AutoRedirectToIdentity",
     "SessionDuration",
     "EnableBindingCookie",
     "SameSiteCookieAttribute",
     "PathCookieAttribute",
   ],
   lists: ["Destinations", "TargetCriteria", "Policies"],
-  // A session that is longer than in config isn't a limit.
-  isLooser: (path, value, params) =>
-    path === "SessionDuration"
-      ? seconds(value) >= seconds(params.SessionDuration ?? DEFAULT_SESSION)
-      : path === "SameSiteCookieAttribute" && value === "none",
-};
-
-const DEFAULT_SESSION = "24h";
-
-const units = { ns: 1e-9, us: 1e-6, ms: 1e-3, s: 1, m: 60, h: 3600 };
-
-/** Returns the seconds of a duration, such as `2h45m`. */
-const seconds = (duration: unknown) =>
-  [...String(duration).matchAll(/([\d.]+)(ns|us|ms|s|m|h)/g)].reduce(
-    (sum, [, count, unit]) =>
-      sum + Number(count) * units[unit as keyof typeof units],
-    0,
-  );
-
-/**
- * Leaves out the default session. It can come from the schema, so it doesn't
- * tell that the code has one.
- */
-const withoutDefault = <P extends { SessionDuration?: string }>(params: P) => ({
-  ...params,
-  SessionDuration:
-    params.SessionDuration === DEFAULT_SESSION
-      ? undefined
-      : params.SessionDuration,
+  kindOf: (path, value, params) => {
+    if (path === "SessionDuration") {
+      const own = params.SessionDuration ?? DEFAULT_SESSION;
+      return seconds(value) < seconds(own) ? "limit" : "looser";
+    }
+    if (path === "SameSiteCookieAttribute") {
+      return value === "none" ? "looser" : "limit";
+    }
+    if (path === "TargetCriteria") return "unclear";
+    if (path === "Policies" && typeof value === "string") {
+      const decision = application.policies?.find(
+        ({ id }) => id === value,
+      )?.decision;
+      if (!decision) return "unclear";
+      return decision === "deny" ? "limit" : "looser";
+    }
+    return "limit";
+  },
 });
 
 /** Returns the params, without the limits that `params` don't have. */
@@ -889,10 +885,14 @@ function readOwnParams(
 ) {
   const own = ownSettings(
     readParams(application),
-    params && withoutDefault(params),
-    limits,
+    params,
+    limitsOf(application),
   );
-  return { ...own, SessionDuration: own.SessionDuration ?? DEFAULT_SESSION };
+  return {
+    ...own,
+    AutoRedirectToIdentity: own.AutoRedirectToIdentity ?? false,
+    SessionDuration: own.SessionDuration ?? DEFAULT_SESSION,
+  };
 }
 
 /**
@@ -912,11 +912,7 @@ function refuseLostLimits(
   const live = readParams(application);
   return refuseLostSettings(
     `The Access application ${live.AppName}`,
-    lostSettings(
-      live,
-      { ...change, params: withoutDefault(change.params) },
-      limits,
-    ),
+    lostSettings(live, change, limitsOf(application)),
     (params) => ({ ...key, ...readOwnParams(application, params) }),
     change,
   );

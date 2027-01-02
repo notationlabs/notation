@@ -130,6 +130,8 @@ An update replaces the whole policy. Deploy removes the settings that you remove
 
 **Deploy refuses an update that would remove a limit that your code never had**, such as an `Identity`, a `DevicePosture` or a member of `RuleSettings` that someone added in the dashboard. Without its `Identity`, a policy that allows traffic applies to everyone. The error names the limit. Add it to your code, or remove it in the dashboard.
 
+Some settings can let more or less through, such as `ignore_cname_category_matches`. If your code has `RuleSettings` without such a setting, and someone added it, deploy also fails when your code hasn't changed.
+
 An update still sends all the settings in your code, so it [can undo](../../core/reconciliation.md#changes-that-an-update-can-undo) a stricter expression that someone set. If you also changed the code of the resource, plan doesn't show this.
 
 Remove the headers in the dashboard before you change the policy to an action that can't have them.

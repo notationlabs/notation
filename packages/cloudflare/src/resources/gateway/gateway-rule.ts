@@ -395,13 +395,29 @@ const limits: Limits<GatewayRuleUpdateParams> = {
     "Schedule",
     "Expiration",
   ],
-  isLooser: (path, value) =>
-    [
-      "RuleSettings.allow_child_bypass",
-      "RuleSettings.bypass_parent_rule",
-      "RuleSettings.insecure_disable_dnssec_validation",
-    ].includes(path) ||
-    (path === "RuleSettings.untrusted_cert.action" && value === "pass_through"),
+  kindOf: (path, value) => {
+    if (!path.startsWith("RuleSettings.")) return "limit";
+    const name = path.slice("RuleSettings.".length);
+    if (
+      [
+        "allow_child_bypass",
+        "bypass_parent_rule",
+        "insecure_disable_dnssec_validation",
+      ].includes(name) ||
+      (name === "untrusted_cert.action" && value === "pass_through")
+    ) {
+      return "looser";
+    }
+    const isLimit =
+      typeof value === "object" ||
+      ["check_session.", "untrusted_cert."].some((part) =>
+        name.startsWith(part),
+      ) ||
+      /^biso_admin_controls\.(dcp|dd|dk|dp|du|wm_id)$/.test(name) ||
+      (name.startsWith("biso_admin_controls.") &&
+        String(value).includes("disabled"));
+    return isLimit ? "limit" : "unclear";
+  },
 };
 
 const ruleRequest = (
@@ -535,8 +551,14 @@ export const GatewayRule = gatewayRuleSchema.defineOperations({
       );
       // Without an expression, for example, an allow rule matches everyone.
       const change = { patch, params, state };
+      // The code can have removed a time that it wrote in another form.
+      const written = {
+        Schedule: params.Schedule ?? state.Schedule,
+        Expiration: params.Expiration ?? state.Expiration,
+        RuleSettings: params.RuleSettings,
+      };
       const names = [
-        ...lostSettings(readLimits(rule), change, limits),
+        ...lostSettings(readLimits(rule, written), change, limits),
         ...lostUnmanaged(kept, settings, "RuleSettings"),
       ];
       const readFor = (params: GatewayRuleUpdateParams) =>
