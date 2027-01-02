@@ -190,6 +190,7 @@ aws/ecr/repository read: DescribeRepositories leaves out repositoryNames, which 
 aws/ecr/repository read: DescribeRepositories leaves out nextToken, which no field maps. The nextToken value returned from a previous paginated DescribeRepositories request where maxResults was used and the results exceeded the value of that parameter.
 aws/ecr/repository read: DescribeRepositories leaves out maxResults, which no field maps. The maximum number of repository results returned by DescribeRepositories in paginated output.
 aws/ecr/repository delete: DeleteRepository leaves out force, which no field maps. If true, deleting the repository force deletes the contents of the repository.
+aws/ecs/gateway create: CreateGateway leaves out clientToken, which no field maps. A unique, case-sensitive identifier that you provide to ensure that the operation completes no more than one time. If this token matches a previous request, the service ignores the request, but does not return an error.
 aws/eventbridge/rule delete: DeleteRule leaves out Force, which no field maps. Lets the call delete a rule that an AWS service manages. A rule that no service manages is deleted with or without it.
 aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutable, and PutRule doesn't change it
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps

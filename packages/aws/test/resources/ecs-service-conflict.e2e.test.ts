@@ -2,7 +2,7 @@ import { it } from "vitest";
 import { ECSService } from "src/resources/ecs";
 import { describeE2e, runPrefix } from "../e2e";
 import { expectConflict } from "./conflict";
-import { example } from "./ecs-service.example";
+import { example, writeOnly } from "./ecs-service.example";
 
 const refusal = /Creation of service was not idempotent/;
 
@@ -12,6 +12,7 @@ describeE2e("ECSService with a name that is taken in the cluster", () => {
     await expectConflict({
       prefix,
       refusal,
+      writeOnly,
       first: () => new ECSService("first", example(prefix)),
       second: (params) =>
         new ECSService("second", {
@@ -28,6 +29,7 @@ describeE2e("ECSService with a name that is taken in the cluster", () => {
     await expectConflict({
       prefix,
       refusal,
+      writeOnly,
       first: () => new ECSService("first", example(prefix)),
       second: (params) =>
         new ECSService("second", {

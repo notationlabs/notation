@@ -1,0 +1,398 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateGatewayInput,
+  UpdateGatewayInput,
+  DescribeGatewayOutput,
+} from "@notation/blueprints-aws-ecs";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ecsClient } from "src/resources/ecs/client";
+import type { EC2SubnetInstance } from "src/resources/ec2/ec2-subnet";
+import type { EC2SecurityGroupInstance } from "src/resources/ec2/ec2-security-group";
+
+const values = (
+  await optionalPackage(
+    "ecs",
+    () => import("@notation/blueprints-aws-ecs/gateway"),
+  )
+).values;
+
+export type ECSGatewayKey = {
+  GatewayArn: string;
+};
+
+export type ECSGatewayCreateParams = {
+  GatewayName: string;
+  InfrastructureRoleArn: string;
+  DeletionProtection?: boolean;
+  Configuration: v.InferOutput<
+    (typeof ecsGatewayItems)["Configuration"]["value"]
+  >;
+  Tags?: v.InferOutput<(typeof ecsGatewayItems)["Tags"]["value"]>;
+  PropagateTags?: (typeof values)["propagateTags"][number];
+};
+
+export type ECSGatewayUpdateParams = {
+  InfrastructureRoleArn: string;
+  DeletionProtection?: boolean;
+  Configuration: v.InferOutput<
+    (typeof ecsGatewayItems)["Configuration"]["value"]
+  >;
+  PropagateTags?: (typeof values)["propagateTags"][number];
+};
+
+export type ECSGatewayReadResult = {
+  Status?: (typeof values)["status"][number];
+  StatusReason?: string;
+  Failures?: v.InferOutput<(typeof ecsGatewayItems)["Failures"]["value"]>;
+  AccessType?: (typeof values)["accessType"][number];
+  CreatedAt?: Date;
+  UpdatedAt?: Date;
+};
+
+export type ECSGatewaySchema = {
+  Key: ECSGatewayKey;
+  CreateParams: ECSGatewayCreateParams;
+  UpdateParams: ECSGatewayUpdateParams;
+  ReadResult: ECSGatewayReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type ECSGatewayDependencies = {
+  subnet: EC2SubnetInstance;
+  securityGroup: EC2SecurityGroupInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns GatewayArn.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+// TODO: depend on aws/wafv2/web-acl, which has no resource in the package yet.
+const ecsGateway = resource<ECSGatewaySchema>({
+  type: "aws/ecs/ECSGateway",
+  provider: "@notation/aws/resources/ecs",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ecsGatewayItems = {
+  /** The Amazon Resource Name (ARN) of the gateway. */
+  GatewayArn: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  /** The name for the gateway. */
+  GatewayName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the IAM role that the gateway assumes to create and manage infrastructure on your behalf. */
+  InfrastructureRoleArn: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+  /**
+   * Specifies whether to enable deletion protection for the gateway.
+   *
+   * Default: `true`.
+   */
+  DeletionProtection: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  // TODO: configuration.hostSharedAlb.maxAlbCount: On update, omission resets
+  //   this field to 10.
+  // TODO: configuration.hostSharedAlb.httpDesync: On update, omission resets
+  //   this field to defensive.
+  // TODO: configuration.hostSharedAlb.currentAlbCount: an output inside an
+  //   input value, left out.
+  /** The type-specific configuration for the gateway. */
+  Configuration: {
+    propertyType: "param",
+    presence: "required",
+    value: v.strictObject({
+      /** The configuration for a host-based, shared Application Load Balancer gateway. */
+      hostSharedAlb: v.object({
+        /** The network configuration for the load balancers that the gateway manages. */
+        networkConfiguration: v.optional(
+          v.object({
+            /** The ID of a security group that you provide to control inbound traffic to the load balancers that the gateway manages. */
+            inboundSecurityGroup: v.optional(v.string()),
+            /** The subnets for the load balancers that the gateway manages. */
+            subnets: v.optional(v.array(v.string())),
+            /** The IP address type for the load balancers that the gateway manages. */
+            ipAddressType: v.optional(
+              v.picklist(
+                values[
+                  "configuration.hostSharedAlb.networkConfiguration.ipAddressType"
+                ],
+              ),
+            ),
+          }),
+        ),
+        /** Specifies whether the load balancers the gateway manages are internet-facing or internal. */
+        scheme: v.optional(
+          v.picklist(values["configuration.hostSharedAlb.scheme"]),
+        ),
+        /** The Amazon Resource Name (ARN) of the WAF web ACL to associate with the load balancers that the gateway manages. */
+        webACLArn: v.optional(v.string()),
+        /** The access log configuration for the load balancers that the gateway manages. */
+        accessLogs: v.optional(
+          v.object({
+            /** The destination where access logs are delivered. */
+            destination: v.optional(
+              v.strictObject({
+                /** The Amazon S3 destination for access logs. */
+                s3: v.object({
+                  /** The name of the Amazon S3 bucket where access logs are delivered. */
+                  bucket: v.string(),
+                  /** The object key prefix for the access logs in the Amazon S3 bucket. */
+                  prefix: v.optional(v.string()),
+                }),
+              }),
+            ),
+          }),
+        ),
+        /** The port that the load balancer listener uses is 443. */
+        port: v.optional(v.pipe(v.number(), v.integer())),
+        /** The protocol for the load balancer listener is HTTPS. */
+        protocol: v.optional(
+          v.picklist(values["configuration.hostSharedAlb.protocol"]),
+        ),
+        /** The maximum number of Application Load Balancers that the gateway manages. */
+        maxAlbCount: v.optional(v.pipe(v.number(), v.integer())),
+        /** The desync mitigation mode for the load balancers that the gateway manages, which determines how the load balancers handle requests that might pose a security risk. */
+        httpDesync: v.optional(
+          v.picklist(values["configuration.hostSharedAlb.httpDesync"]),
+        ),
+        /** The rules that route test traffic for progressive deployments. */
+        testTrafficRules: v.optional(
+          v.object({
+            /** The header-based rule that identifies test traffic. */
+            header: v.optional(
+              v.object({
+                /** The name of the header to match for test traffic routing. */
+                name: v.string(),
+                /** The header values to match for test traffic routing. */
+                values: v.array(v.string()),
+              }),
+            ),
+          }),
+        ),
+      }),
+    }),
+  },
+  // TODO: immutable, since it is changed by TagResource of aws/ecs/tags,
+  //   UntagResource of aws/ecs/tags, which the update doesn't make.
+  // TODO: check: 0 to 50 entries.
+  // TODO: tags[].key: check: 1 to 128 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  // TODO: tags[].value: check: 0 to 256 characters, matching
+  //   ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$.
+  /**
+   * The metadata that you apply to the gateway to help you categorize and organize it.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * One part of a key-value pair that make up a tag.
+         *
+         * Constraint: 1 to 128 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        key: v.optional(v.string()),
+        /**
+         * The optional part of a key-value pair that make up a tag.
+         *
+         * Constraint: 0 to 256 characters, matching ^([\p{L}\p{Z}\p{N}_.:/=+\-@]*)$
+         */
+        value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /**
+   * Specifies whether to propagate the tags from the gateway to the infrastructure that the gateway manages.
+   *
+   * Default: `"GATEWAY"`.
+   */
+  PropagateTags: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.picklist(values.propagateTags),
+  },
+  /** The status of the gateway. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.status),
+  },
+  /** A human-readable explanation of the current status. */
+  StatusReason: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The per-resource failure details for asynchronous gateway processes, such as an UpdateGateway operation that couldn't update every load balancer. */
+  Failures: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The Amazon Resource Name (ARN) of the resource that failed to update, such as a load balancer ARN. */
+        arn: v.optional(v.string()),
+        /** The errors that were encountered while operating on the resource. */
+        errors: v.optional(
+          v.array(
+            v.object({
+              /** The IAM-style action identifier of the operation that failed, such as elasticloadbalancing:ModifyLoadBalancerAttributes. */
+              operation: v.optional(v.string()),
+              /** The error code returned by the failed operation, passed through from the downstream service, such as AccessDenied. */
+              code: v.optional(v.string()),
+              /** The detailed error message. */
+              message: v.optional(v.string()),
+            }),
+          ),
+        ),
+      }),
+    ),
+  },
+  /** Specifies whether the gateway is publicly accessible (PUBLIC) or private (PRIVATE). */
+  AccessType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.picklist(values.accessType),
+  },
+  /** The Unix timestamp for the time when the gateway was created. */
+  CreatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Unix timestamp for the time when the gateway was last updated. */
+  UpdatedAt: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (params: ECSGatewayCreateParams): CreateGatewayInput => ({
+  name: params.GatewayName,
+  infrastructureRoleArn: params.InfrastructureRoleArn,
+  deletionProtection: params.DeletionProtection,
+  configuration: params.Configuration,
+  tags: params.Tags,
+  propagateTags: params.PropagateTags,
+});
+
+const updateRequest = (
+  key: ECSGatewayKey,
+  params: ECSGatewayUpdateParams,
+): UpdateGatewayInput => ({
+  gateway: key.GatewayArn,
+  infrastructureRoleArn: params.InfrastructureRoleArn,
+  deletionProtection: params.DeletionProtection,
+  configuration: params.Configuration,
+  propagateTags: params.PropagateTags,
+});
+
+const keyRequest = (key: ECSGatewayKey) => ({ gateway: key.GatewayArn });
+
+const readParams = (output: DescribeGatewayOutput) => ({
+  GatewayName: output.gateway?.name,
+  InfrastructureRoleArn: output.gateway?.infrastructureRoleArn,
+  DeletionProtection: output.gateway?.deletionProtection,
+  Configuration: output.gateway?.configuration,
+  Tags: output.gateway?.tags,
+  PropagateTags: output.gateway?.propagateTags,
+  Status: output.gateway?.status,
+  StatusReason: output.gateway?.statusReason,
+  Failures: output.gateway?.failures,
+  AccessType: output.gateway?.accessType,
+  CreatedAt: output.gateway?.createdAt,
+  UpdatedAt: output.gateway?.updatedAt,
+});
+
+/**
+ * Manages shared load balancers and ingress routes for ECS services.
+ *
+ * Follows the blueprint `aws/ecs/gateway` at version 1.0.0.
+ */
+export const ECSGateway = ecsGateway
+  .defineSchema(ecsGatewayItems)
+  .defineOperations({
+    // TODO: the request of CreateGateway leaves out clientToken, which no field
+    //   maps. A unique, case-sensitive identifier that you provide to ensure that
+    //   the operation completes no more than one time. If this token matches a
+    //   previous request, the service ignores the request, but does not return an
+    //   error.
+    create: async (params) => {
+      const ecs = ecsClient();
+      try {
+        const output = await ecs.createGateway(createRequest(params));
+        return { GatewayArn: output.gatewayArn };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeGatewayOutput | undefined;
+      const ecs = ecsClient();
+      try {
+        output = await ecs.describeGateway(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, ecs.describeGateway);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("ECSGateway was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: Use statusReason and failures in DescribeGateway to identify the
+    //   failed resource ARN, operation, and error.
+    update: async (key, _patch, params) => {
+      const ecs = ecsClient();
+      try {
+        await ecs.updateGateway(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const ecs = ecsClient();
+      try {
+        await ecs.deleteGateway(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, ecs.deleteGateway);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<ECSGatewayDependencies>()
+  .deriveParams(async () => ({}));
+
+export type ECSGatewayInstance = InstanceType<typeof ECSGateway>;
