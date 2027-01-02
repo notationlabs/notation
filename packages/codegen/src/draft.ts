@@ -2364,8 +2364,9 @@ function sendsMembers(index: FieldIndex, call: Call, path: string): boolean {
 /**
  * Returns the members of a field that an update might keep when the config no
  * longer has them: an optional member that the update sends one by one, and a
- * member that it sends as a list of values, such as `SubnetIds[]`. `kept` has
- * those that the blueprint says it keeps.
+ * member that it sends as a list of values, such as `SubnetIds[]`. Also a list
+ * or a map that a POST might add to. `kept` has those that the blueprint says it
+ * keeps.
  */
 function keepableMembers(
   index: FieldIndex,
@@ -2378,9 +2379,24 @@ function keepableMembers(
   const sends = withoutRepeatedSends(index, call)
     .sends.filter(isMapped)
     .filter((entry) => topField(index, entry.field) === path);
+  const mightGrow =
+    isSharedProvider(index.blueprint) &&
+    name !== create.name &&
+    name.startsWith("POST ")
+      ? [path, ...inputsInside(index, path)].filter(
+          (member) =>
+            // `changesPart` refuses a field that is a list or a map itself.
+            (member === path
+              ? index.get(member).type === "json"
+              : /^((list|map|set)<|json$)/.test(index.get(member).type)) &&
+            index.get(member).onOmittedEntries?.entries !== "removed",
+        )
+      : [];
   if (sends.some((entry) => entry.field === path)) {
+    const unseen = unseenMembers(index, path, [create.name, name], isWriteOnly);
     return {
-      members: unseenMembers(index, path, [create.name, name], isWriteOnly),
+      members: [...new Set([...unseen, ...mightGrow])],
+      mightGrow,
       kept: [],
     };
   }
@@ -2396,7 +2412,10 @@ function keepableMembers(
         );
   const replacesList = index.get(path).onOmittedEntries?.entries === "removed";
   return {
-    members: [...optional, ...(replacesList ? [] : listed)],
+    members: [
+      ...new Set([...optional, ...(replacesList ? [] : listed), ...mightGrow]),
+    ],
+    mightGrow,
     // `onOmittedFields` is only about the fields of the request itself.
     kept:
       call.onOmittedFields === "kept"
@@ -2673,7 +2692,7 @@ function withoutFields(blueprint: Blueprint, omitted: string[]): Blueprint {
 function checkOmittedFields(
   /** Of the blueprint with these fields. */
   index: FieldIndex,
-  { documents, omitFields: omitted }: Decisions,
+  { documents, omitEvidence, omitFields: omitted }: Decisions,
   create: Call,
   updates: Call[],
   unsupported: (reason: string) => never,
@@ -2688,6 +2707,7 @@ function checkOmittedFields(
     const resets = updates.find(
       (call) =>
         call.onOmittedFields !== "kept" &&
+        !omitEvidence[path] &&
         sentFields(index, index.call(call.name)).includes(path),
     );
     // Another resource can manage a whole field, such as a network policy.
@@ -2706,7 +2726,7 @@ function checkOmittedFields(
     );
     if (shared && resets) {
       unsupported(
-        `${resets.name} might reset ${path}, so omitFields can't have it`,
+        `${resets.name} might reset ${path}, so omitFields can't have it. If nothing can get lost, set omitEvidence.${path} to the evidence`,
       );
     }
     if (!refused && !managedElsewhere) {
@@ -2991,8 +3011,10 @@ function checkOmittedValues(
         continue;
       }
       if (
-        call.onOmittedFields === "removed" ||
-        (field.clearRequest?.omit && namesCall(field.clearedBy, name))
+        // Some fields only belong to one request, so an update loses nothing.
+        !(isSharedProvider(index.blueprint) && omitEvidence[path]) &&
+        (call.onOmittedFields === "removed" ||
+          (field.clearRequest?.omit && namesCall(field.clearedBy, name)))
       ) {
         unsupported(
           `${name} removes ${path} when a request leaves it out, so omitFields can't have it alone${advice.replace(", or", ". Set")}`,
@@ -3145,7 +3167,16 @@ function changesPart(
   if (kept) {
     return `${update.name} keeps the entries of ${kept} that the request leaves out`;
   }
-  if (update !== create && /^(POST|DELETE) /.test(update.name)) {
+  if (
+    update !== create &&
+    /^(POST|DELETE) /.test(update.name) &&
+    // Other providers often change a single value with POST, or replace a list.
+    !(
+      isSharedProvider(index.blueprint) &&
+      update.name.startsWith("POST ") &&
+      (!isCollection || index.get(path).onOmittedEntries?.entries === "removed")
+    )
+  ) {
     return `${update.name} might add to ${path} or remove from it, and not replace it`;
   }
   return /^(Batch)?(Remove|Unassign|Disassociate|Revoke|Detach|Deregister|Delete|Increase|Decrease)[A-Z]/.test(
@@ -3274,7 +3305,7 @@ function applyFieldChoices(
             !(
               isSharedLayout(
                 layoutOf(index.blueprint.provider.toLowerCase()),
-              ) && field.type === "map<string, string>"
+              ) && /^map<string, (string|json)>$/.test(field.type)
             )) ||
           choice?.default !== undefined ||
           choice?.clear !== undefined))
@@ -3338,7 +3369,7 @@ function applyFieldChoices(
         }
       }
     }
-    const { members, kept } = update
+    const { members, mightGrow, kept } = update
       ? keepableMembers(
           index,
           path,
@@ -3346,10 +3377,15 @@ function applyFieldChoices(
           update.call,
           Boolean(choice?.writeOnly),
         )
-      : { members: [], kept: [] };
+      : { members: [], mightGrow: [], kept: [] };
     if (kept.length) {
       unsupported(
         `${update!.call.name} keeps ${kept.join(", ")} when a request leaves it out`,
+      );
+    }
+    if (mightGrow.length && !choice?.membersEvidence) {
+      unsupported(
+        `${update!.call.name} might add to ${mightGrow.join(", ")} and keep the old entries. Set membersEvidence in fields.${path} to the evidence that it replaces ${members.join(", ")} with what the request has, and removes or resets what the request leaves out`,
       );
     }
     if (members.length && !choice?.membersEvidence) {
@@ -6173,7 +6209,14 @@ function resourceImports(
       ? [{ from: "src/resources/utils/wait", names: names.waits }]
       : []),
     ...(names.checksFailures
-      ? [{ from: "src/resources/utils/failures", names: ["checkFailures"] }]
+      ? [
+          {
+            from: sharedLayout
+              ? "@notation/resource"
+              : "src/resources/utils/failures",
+            names: ["checkFailures"],
+          },
+        ]
       : []),
     ...(names.findsEntry.length && !sharedLayout
       ? [{ from: "src/resources/utils/find-entry", names: names.findsEntry }]
@@ -6215,7 +6258,14 @@ function resourceImports(
       ? [{ from: "src/resources/utils/resource-arn", names: names.arnHelpers }]
       : []),
     ...(names.sendsBack
-      ? [{ from: "src/resources/utils/sent-back", names: ["hideSentBack"] }]
+      ? [
+          {
+            from: sharedLayout
+              ? "@notation/resource"
+              : "src/resources/utils/sent-back",
+            names: ["hideSentBack"],
+          },
+        ]
       : []),
     ...(names.dropsEmpty
       ? [{ from: "src/resources/utils/without-empty", names: ["withoutEmpty"] }]
@@ -6223,7 +6273,9 @@ function resourceImports(
     ...(names.keepsUnset
       ? [
           {
-            from: "src/resources/utils/unset-settings",
+            from: sharedLayout
+              ? "@notation/resource"
+              : "src/resources/utils/unset-settings",
             names: ["explainUnsetSettings", "unsetSettings"],
           },
         ]
@@ -7708,8 +7760,24 @@ function operationBodies(
         `throw mapToStandardError(error, { known: matchError(error, ${client.method(operation.call)}) });`,
       ];
     }
+    const known = `matchError(error, ${client.method(operation.call)})`;
+    const missing = '{ kind: "not found" as const }';
+    // The blueprint can list a 404 without saying what it means. Then the
+    // evidence of the decisions counts, and not the kind of that error.
+    const hasVague404 =
+      isSharedLayout(context.layout) &&
+      context.blueprint.errors.some(
+        ({ kind, status, calls }) =>
+          status === 404 &&
+          kind !== "not found" &&
+          (!calls || namesCall(calls, operation.call.name)),
+      );
     return [
-      `const known = matchError(error, ${client.method(operation.call)})${isStrict || handlesNotFound(context, operation) ? "" : ' ?? (errorMetadata(error)?.status === 404 ? { kind: "not found" as const } : undefined)'};`,
+      isStrict || handlesNotFound(context, operation)
+        ? `const known = ${known};`
+        : hasVague404
+          ? `const known = errorMetadata(error)?.status === 404 ? ${missing} : ${known};`
+          : `const known = ${known} ?? (errorMetadata(error)?.status === 404 ? ${missing} : undefined);`,
       ...notFound,
     ];
   };
