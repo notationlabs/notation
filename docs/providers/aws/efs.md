@@ -1,6 +1,6 @@
 # AWS EFS
 
-Amazon EFS stores files that many servers, containers and Lambda functions can use at the same time over NFS. Notation manages the file system, the ways to reach it, and its copy in another place.
+Amazon EFS stores files that many servers, containers and Lambda functions can use at the same time over NFS. Notation manages the file system, the ways to reach it, its access rules, storage and backups, and its copy in another place.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
@@ -8,6 +8,9 @@ Amazon EFS stores files that many servers, containers and Lambda functions can u
 | [`EFSAccessPoint`](#access-point) | An entry to a directory, with a fixed user | |
 | [`EFSMountTarget`](#mount-target) | The network address of the file system in a subnet | **Untested** |
 | [`EFSReplicationConfiguration`](#replication) | A continuous copy to another file system | **Untested** |
+| [`EFSFileSystemPolicy`](#file-system-policy) | Who can use the file system | **Untested** |
+| [`EFSLifecycleConfiguration`](#lifecycle) | When files move to cheaper storage | **Untested** |
+| [`EFSBackupPolicy`](#automatic-backups) | Automatic backups of a file system that exists | **Untested** |
 
 > **Untested resources only follow AWS's documentation.** Try them on a stage without production data first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) them, even with `--override-loss-protection`. You can still destroy them.
 
@@ -53,9 +56,9 @@ The outputs are `FileSystemId` and `FileSystemArn`.
 
 Only the throughput and the tags can change. After you switch to `"provisioned"` or raise its throughput, EFS refuses to lower it or to change the mode for 24 hours.
 
-**A replacement of the file system would delete all its files.** Deploy refuses a change of `Encrypted`, `KmsKeyId`, `PerformanceMode` or `AvailabilityZoneName`, unless you [approve the loss](../../core/reconciliation.md#loss-protection). It always refuses a change of `CreationToken` or `Backup`. To change the backups later, change the backup policy in AWS.
+**A replacement of the file system would delete all its files.** Deploy refuses a change of `Encrypted`, `KmsKeyId`, `PerformanceMode` or `AvailabilityZoneName`, unless you [approve the loss](../../core/reconciliation.md#loss-protection). It always refuses a change of `CreationToken` or `Backup`. To change the backups later, leave `Backup` as it is and change the backup policy in AWS, or start with [`EFSBackupPolicy`](#automatic-backups) instead of `Backup`.
 
-Deploy doesn't manage the replication overwrite protection, the lifecycle policy or the file system policy.
+Deploy doesn't manage the replication overwrite protection.
 
 ### Delete a file system
 
@@ -144,6 +147,87 @@ Deploy doesn't wait for the first copy, and doesn't notice if a replication fail
 
 To switch to the copy after a failure of the source, remove the replication from your code. If you only delete it in AWS, the next deploy creates it again.
 
+## File system policy
+
+`EFSFileSystemPolicy` is **Untested**, and deploy never replaces it. Without a policy, every client that reaches a mount target can use the files. This policy lets only one role read and write, and only over an encrypted connection:
+
+```ts [infra/files.ts]
+import { EFSFileSystemPolicy } from "@notation/aws/resources/efs";
+
+export const policy = new EFSFileSystemPolicy("files:policy", {
+  config: {
+    FileSystemId: files.outputRef("FileSystemId"),
+    Policy: {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: "arn:aws:iam::123456789012:role/shop-web" },
+          Action: [
+            "elasticfilesystem:ClientMount",
+            "elasticfilesystem:ClientWrite",
+          ],
+          Resource: files.outputRef("FileSystemArn"),
+          Condition: { Bool: { "aws:SecureTransport": "true" } },
+        },
+      ],
+    },
+  },
+});
+```
+
+`Policy` is the whole policy as an object, of at most 20,000 characters. Each statement needs a `Resource`. EFS refuses a policy that would stop the identity that deploys from changing it again, and deploy doesn't turn this check off.
+
+**When you remove the policy, the default applies again, and every client that reaches a mount target can use the files.**
+
+## Lifecycle
+
+`EFSLifecycleConfiguration` is **Untested**, and deploy never replaces it. It moves files that nobody uses to cheaper storage, where each read costs extra:
+
+```ts [infra/files.ts]
+import { EFSLifecycleConfiguration } from "@notation/aws/resources/efs";
+
+export const lifecycle = new EFSLifecycleConfiguration("files:lifecycle", {
+  config: {
+    FileSystemId: files.outputRef("FileSystemId"),
+    LifecyclePolicies: [
+      { TransitionToIA: "AFTER_30_DAYS" },
+      { TransitionToArchive: "AFTER_90_DAYS" },
+      { TransitionToPrimaryStorageClass: "AFTER_1_ACCESS" },
+    ],
+  },
+});
+```
+
+`LifecyclePolicies` is the complete list, with each transition in its own object. `TransitionToIA` moves files to Infrequent Access, `TransitionToArchive` to Archive, and `TransitionToPrimaryStorageClass` moves them back when someone reads them. Archive must come later than Infrequent Access, and needs the throughput mode `"elastic"` and the performance mode `"generalPurpose"`.
+
+When you remove the resource, EFS stops moving files. No file is lost, but files that it moved may stay in the cheaper storage.
+
+## Automatic backups
+
+`EFSBackupPolicy` is **Untested**, and deploy never replaces it. It turns the daily backups by AWS Backup on or off for a file system that exists:
+
+```ts [infra/files.ts]
+import { EFSBackupPolicy } from "@notation/aws/resources/efs";
+
+export const backups = new EFSBackupPolicy("files:backups", {
+  config: {
+    FileSystemId: files.outputRef("FileSystemId"),
+    Status: "ENABLED", // <- or "DISABLED"
+  },
+});
+```
+
+**Use either this resource or the `Backup` parameter of the file system.** If the backups are already on, deploy refuses to create this resource, because a later destroy would turn them off. AWS turns them on by itself for a One Zone file system without `Backup: false`.
+
+**When you remove the resource, deploy turns off the backups**, unless its `Status` is `"DISABLED"`. Notation doesn't know whether AWS keeps the backups that exist, so check them in AWS Backup.
+
+## Settings that already exist
+
+A file system has one policy, one lifecycle configuration and one backup policy. Deploy refuses to create a resource for one that is already set. EFS has no protected write, though, so **deploy overwrites a setting that someone else makes at the same moment**.
+
+To move a setting to another file system, declare a new resource for it.
+
 ## Unfinished creates
 
 Deploy never takes over an EFS resource that exists. If a deploy stops while it creates one, check in AWS whether it was created, and delete it only if that deploy created it. Then run the command again (see [Recovery](../../core/recovery.md#unfinished-creates)).
@@ -159,3 +243,6 @@ The identity that deploys needs these actions. All names without a prefix are of
 | `Tags` of these two | `TagResource`, `UntagResource` |
 | `EFSMountTarget` | `CreateMountTarget`, `DescribeMountTargets`, `ModifyMountTargetSecurityGroups`, `DeleteMountTarget`, and of `ec2`: `DescribeSubnets`, `DescribeNetworkInterfaces`, `CreateNetworkInterface`, `ModifyNetworkInterfaceAttribute`, `DeleteNetworkInterface` |
 | `EFSReplicationConfiguration` | `CreateReplicationConfiguration`, `DescribeReplicationConfigurations`, `DeleteReplicationConfiguration`, and `iam:PassRole` for a `RoleArn` |
+| `EFSFileSystemPolicy` | `PutFileSystemPolicy`, `DescribeFileSystemPolicy`, `DeleteFileSystemPolicy` |
+| `EFSLifecycleConfiguration` | `PutLifecycleConfiguration`, `DescribeLifecycleConfiguration` |
+| `EFSBackupPolicy` | `PutBackupPolicy`, `DescribeBackupPolicy` |

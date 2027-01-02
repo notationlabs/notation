@@ -1,0 +1,174 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutFileSystemPolicyInput,
+  DescribeFileSystemPolicyOutput,
+} from "@notation/blueprints-aws-efs";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { efsClient } from "src/resources/efs/client";
+import type { EFSFileSystemInstance } from "src/resources/efs/efs-file-system";
+
+export type EFSFileSystemPolicyKey = {
+  FileSystemId: string;
+};
+
+export type EFSFileSystemPolicyCreateParams = {
+  FileSystemId: string;
+  Policy: string;
+};
+
+export type EFSFileSystemPolicyUpdateParams = {
+  Policy: string;
+};
+
+export type EFSFileSystemPolicyReadResult = {};
+
+export type EFSFileSystemPolicySchema = {
+  Key: EFSFileSystemPolicyKey;
+  CreateParams: EFSFileSystemPolicyCreateParams;
+  UpdateParams: EFSFileSystemPolicyUpdateParams;
+  ReadResult: EFSFileSystemPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EFSFileSystemPolicyDependencies = {
+  eFSFileSystem: EFSFileSystemInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const efsFileSystemPolicy = resource<EFSFileSystemPolicySchema>({
+  type: "aws/efs/EFSFileSystemPolicy",
+  provider: "@notation/aws/resources/efs",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const efsFileSystemPolicyItems = {
+  // TODO: check: 0 to 128 characters, matching
+  //   ^(arn:aws[-a-z]*:elasticfilesystem:[0-9a-z-:]+:file-system/fs-[0-9a-f]{8,40}|fs-[0-9a-f]{8,40})$.
+  /**
+   * The ID of the EFS file system that you want to create or update the FileSystemPolicy for.
+   *
+   * Constraint: 0 to 128 characters, matching ^(arn:aws[-a-z]*:elasticfilesystem:[0-9a-z-:]+:file-system/fs-[0-9a-f]{8,40}|fs-[0-9a-f]{8,40})$
+   */
+  FileSystemId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 20000 characters, matching ^[\s\S]+$.
+  /**
+   * The FileSystemPolicy that you're creating.
+   *
+   * Constraint: 1 to 20000 characters, matching ^[\s\S]+$
+   */
+  Policy: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: EFSFileSystemPolicyCreateParams,
+): PutFileSystemPolicyInput => ({
+  FileSystemId: params.FileSystemId,
+  Policy: params.Policy,
+});
+
+const updateRequest = (
+  key: EFSFileSystemPolicyKey,
+  params: EFSFileSystemPolicyUpdateParams,
+): PutFileSystemPolicyInput => ({
+  FileSystemId: key.FileSystemId,
+  Policy: params.Policy,
+});
+
+const keyRequest = (key: EFSFileSystemPolicyKey) => ({
+  FileSystemId: key.FileSystemId,
+});
+
+const readParams = (output: DescribeFileSystemPolicyOutput) => ({
+  Policy: output.Policy,
+});
+
+/**
+ * An explicit IAM resource policy for client access to an EFS file system.
+ *
+ * Follows the blueprint `aws/efs/file-system-policy` at version 1.0.0.
+ */
+export const EFSFileSystemPolicy = efsFileSystemPolicy
+  .defineSchema(efsFileSystemPolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "kept" and one with other input with "changed".
+    // TODO: the request of PutFileSystemPolicy leaves out
+    //   BypassPolicyLockoutSafetyCheck, which no field maps. Skip the lockout
+    //   check for this request. The default is false.
+    create: async (params) => {
+      const efs = efsClient();
+      try {
+        await efs.putFileSystemPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: DescribeFileSystemPolicyOutput | undefined;
+      const efs = efsClient();
+      try {
+        output = await efs.describeFileSystemPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, efs.describeFileSystemPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("EFSFileSystemPolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: By default, EFS checks that the caller would still be able to put a
+    //   policy after applying the request. BypassPolicyLockoutSafetyCheck skips
+    //   that check. A failed check produces InvalidPolicyException.
+    // TODO: the request of PutFileSystemPolicy leaves out
+    //   BypassPolicyLockoutSafetyCheck, which no field maps. Skip the lockout
+    //   check for this request. The default is false.
+    update: async (key, _patch, params) => {
+      const efs = efsClient();
+      try {
+        await efs.putFileSystemPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const efs = efsClient();
+      try {
+        await efs.deleteFileSystemPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, efs.deleteFileSystemPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EFSFileSystemPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    FileSystemId: deps.eFSFileSystem.output.FileSystemId,
+  }));
+
+export type EFSFileSystemPolicyInstance = InstanceType<
+  typeof EFSFileSystemPolicy
+>;

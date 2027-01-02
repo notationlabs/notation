@@ -6,3 +6,5 @@ export * from "./elasti-cache-replication-group";
 export * from "./elasti-cache-serverless-cache-snapshot";
 export * from "./elasti-cache-serverless-cache";
 export * from "./elasti-cache-snapshot";
+export * from "./elasti-cache-user-group";
+export * from "./elasti-cache-user";

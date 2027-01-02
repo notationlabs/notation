@@ -62,6 +62,12 @@ const refused: Record<string, string> = {
     "UpdateService sends clusterArn, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateService leaves clusterArn unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateService would",
   "aws/ecs/task-definition":
     "DeleteTaskDefinitions sends taskDefinitions[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/efs/backup-policy":
+    "PutBackupPolicy sends Status, which the request can't set",
+  "aws/efs/lifecycle-configuration":
+    "PutLifecycleConfiguration sends LifecyclePolicies, which the request can't set",
+  "aws/eks/identity-provider-config":
+    "AssociateIdentityProviderConfig doesn't return type, a key that AWS assigns",
   "aws/elastic-load-balancing-v2/listener":
     "DescribeListeners sends ListenerArns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/elastic-load-balancing-v2/listener-certificate":
@@ -152,6 +158,16 @@ const typeErrors: Record<string, string[]> = {
   "aws/elasticache/replication-group": [
     "TS2741 Property 'ApplyImmediately' is missing",
     "TS2322 Type 'Promise<{ PrimaryClusterId: string; ",
+  ],
+  // `EKSCluster` names the output `Name`, and the draft takes one subnet where
+  // EKS takes a list.
+  "aws/eks/node-group": [
+    "TS2322 Type 'Promise<{ ClusterName: any; NodeRole: ",
+    "TS2339 Property 'ClusterName' does not exist",
+  ],
+  // The draft takes one user where ElastiCache takes a list.
+  "aws/elasticache/user-group": [
+    "TS2322 Type 'Promise<{ UserIds: string; }>' is not assignable",
   ],
   // The draft returns the output of RequestCertificate, where the client types
   // `CertificateArn` as optional.

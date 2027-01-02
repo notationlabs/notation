@@ -224,8 +224,17 @@ aws/ecr/repository read: DescribeRepositories leaves out nextToken, which no fie
 aws/ecr/repository read: DescribeRepositories leaves out maxResults, which no field maps. The maximum number of repository results returned by DescribeRepositories in paginated output.
 aws/ecr/repository delete: DeleteRepository leaves out force, which no field maps. If true, deleting the repository force deletes the contents of the repository.
 aws/ecs/gateway create: CreateGateway leaves out clientToken, which no field maps. A unique, case-sensitive identifier that you provide to ensure that the operation completes no more than one time. If this token matches a previous request, the service ignores the request, but does not return an error.
+aws/efs/file-system-policy create: PutFileSystemPolicy leaves out BypassPolicyLockoutSafetyCheck, which no field maps. Skip the lockout check for this request. The default is false.
+aws/efs/file-system-policy update: PutFileSystemPolicy leaves out BypassPolicyLockoutSafetyCheck, which no field maps. Skip the lockout check for this request. The default is false.
 aws/eks/cluster create: CreateCluster leaves out clientRequestToken, which no field maps. A unique, case-sensitive identifier that you provide to ensure the idempotency of the request.
 aws/eks/cluster update: UpdateClusterConfig leaves out clientRequestToken, which no field maps. A unique, case-sensitive identifier that you provide to ensure the idempotency of the request.
+aws/eks/node-group create: CreateNodegroup leaves out clientRequestToken, which no field maps. A unique, case-sensitive identifier that you provide to ensure the idempotency of the request.
+aws/eks/node-group update: UpdateNodegroupConfig leaves out clientRequestToken, which no field maps. A unique, case-sensitive identifier that you provide to ensure the idempotency of the request.
+aws/eks/node-group update: UpdateNodegroupConfig leaves out labels.removeLabels, which no field maps
+aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints, which no field maps
+aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints[].key, which no field maps
+aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints[].value, which no field maps
+aws/eks/node-group update: UpdateNodegroupConfig leaves out taints.removeTaints[].effect, which no field maps
 aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
 aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out Marker, which no field maps. An optional marker returned from a prior request.
 aws/elasticache/cache-cluster read: DescribeCacheClusters leaves out ShowCacheNodeInfo, which no field maps. An optional flag that can be included in the DescribeCacheCluster request to retrieve information about the individual cache nodes.
@@ -241,6 +250,15 @@ aws/elasticache/replication-group update: IncreaseReplicaCount leaves out Replic
 aws/elasticache/replication-group update: IncreaseReplicaCount leaves out ReplicaConfiguration[].PreferredAvailabilityZones, which no field maps. A list of PreferredAvailabilityZone strings that specify which availability zones the replication group's nodes are to be in.
 aws/elasticache/replication-group update: IncreaseReplicaCount leaves out ReplicaConfiguration[].PreferredOutpostArns, which no field maps. The outpost ARNs in which the cache cluster is created.
 aws/elasticache/replication-group update: IncreaseReplicaCount leaves out ApplyImmediately, which no field maps, though IncreaseReplicaCount requires it. If True, the number of replica nodes is increased immediately.
+aws/elasticache/user-group read: DescribeUserGroups leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
+aws/elasticache/user-group read: DescribeUserGroups leaves out Marker, which no field maps. An optional marker returned from a prior request.
+aws/elasticache/user read: DescribeUsers leaves out Engine, which no field maps. The engine.
+aws/elasticache/user read: DescribeUsers leaves out Filters, which no field maps. Filter to determine the list of User IDs to return.
+aws/elasticache/user read: DescribeUsers leaves out Filters[].Name, which no field maps, though DescribeUsers requires it. The property being filtered.
+aws/elasticache/user read: DescribeUsers leaves out Filters[].Values, which no field maps, though DescribeUsers requires it. The property values to filter on.
+aws/elasticache/user read: DescribeUsers leaves out MaxRecords, which no field maps. The maximum number of records to include in the response.
+aws/elasticache/user read: DescribeUsers leaves out Marker, which no field maps. An optional marker returned from a prior request.
+aws/elasticache/user update: ModifyUser leaves out AppendAccessString, which no field maps. Adds additional user permissions to the access string.
 aws/eventbridge/rule delete: DeleteRule leaves out Force, which no field maps. Lets the call delete a rule that an AWS service manages. A rule that no service manages is deleted with or without it.
 aws/eventbridge/rule update: PutRule leaves out Tags, since the param is immutable, and PutRule doesn't change it
 aws/eventbridge/target read: ListTargetsByRule leaves out NextToken, which no field maps
