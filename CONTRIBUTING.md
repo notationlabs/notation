@@ -155,6 +155,12 @@ with slow end-to-end tests also needs a `test:e2e:slow` script, as
 | `pok test slow`     | The slow tests that deploy to no provider account |
 | `pok test slow e2e` | Build, then the slow end-to-end tests             |
 
+To run them on GitHub, in parallel, start the workflow on a pushed branch. It takes up to an hour:
+
+```sh
+gh workflow run slow-tests.yaml --ref <branch>
+```
+
 `pok test slow` runs the tests with the tag, and then goes beyond it.
 `apply-graph.property.test.ts` and `apply-graph.oracle.test.ts` in
 `packages/reconciler/test/apply-graph` build and deploy random states.
