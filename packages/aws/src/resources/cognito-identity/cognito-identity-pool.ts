@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { isUnknownAfterApply, resource } from "@notation/resource";
 import { awsPartition } from "@notation/utils";
@@ -57,7 +57,6 @@ const cognitoIdentityPool = resource<CognitoIdentityPoolSchema>({
   type: "aws/cognito-identity/CognitoIdentityPool",
   provider: "@notation/aws/resources/cognito-identity",
   deletes: "app users' identities and their stored data",
-  untested: true,
 });
 
 const cognitoIdentityPoolSchema = cognitoIdentityPool.defineSchema({
@@ -151,10 +150,9 @@ const fixedDeveloperName = (name: string) =>
   `Cognito can't change or remove the DeveloperProviderName of an identity pool. Set it back to ${name}, or declare another identity pool with its own ID.`;
 
 /**
- * Untested. Replacement is disabled. An identity pool, which gives the users of
- * an app temporary AWS credentials. Cognito assigns the ID, and deploy never
- * takes over a pool that it didn't create. Delete succeeds when the pool is
- * already gone.
+ * An identity pool, which gives the users of an app temporary AWS credentials.
+ * Cognito assigns the ID, and deploy never takes over a pool that it didn't
+ * create. Delete succeeds when the pool is already gone.
  *
  * Follows the blueprint `aws/cognito-identity/identity-pool` at version 1.0.0.
  */
@@ -196,8 +194,9 @@ export const CognitoIdentityPool = cognitoIdentityPoolSchema.defineOperations({
     };
   },
 
-  // AWS documents that an update resets what it leaves out, so each setting that
-  // has a value is sent, and the tags too. An update doesn't remove a tag.
+  // An update resets most settings that it leaves out, so each one that has a
+  // value is sent, and the tags too, because AWS documents the same for them. In a
+  // test account an update ignored the tags, so they also have their own calls.
   update: async ({ IdentityPoolId }, patch, params) => {
     const cognito = cognitoIdentityClient();
     const live = await describe(IdentityPoolId);

@@ -47,7 +47,6 @@ const bucketReplicationConfiguration =
     provider: "@notation/aws/resources",
     deletes: false,
     requireCreateResult: true,
-    untested: true,
   });
 
 const bucketReplicationConfigurationItems = {
@@ -320,10 +319,10 @@ const readParams = (output: NonNullable<GetBucketReplicationOutput>) => ({
 });
 
 /**
- * Untested. Replacement is disabled. The rules by which S3 copies new objects
- * of a versioned bucket to other buckets. Deploy reads the resource before it
- * creates it, and refuses one that exists. If someone else creates it between
- * the read and the create, deploy overwrites it or takes it over.
+ * The rules by which S3 copies new objects of a versioned bucket to other
+ * buckets. Deploy reads the resource before it creates it, and refuses one that
+ * exists. If someone else creates it between the read and the create, deploy
+ * overwrites it or takes it over.
  *
  * Follows the blueprint `aws/s3/replication-configuration` at version 1.3.0.
  */
@@ -390,6 +389,11 @@ export const BucketReplicationConfiguration = bucketReplicationConfiguration
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this BucketReplicationConfiguration would stop the replication, and S3 doesn't copy the objects that are written before it starts again. For another bucket, declare another one with its own ID."
+        : undefined,
   });
 
 export type BucketReplicationConfigurationInstance = InstanceType<

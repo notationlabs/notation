@@ -57,7 +57,6 @@ const bucketAnalyticsConfiguration =
     provider: "@notation/aws/resources",
     deletes: false,
     requireCreateResult: true,
-    untested: true,
   });
 
 const bucketAnalyticsConfigurationItems = {
@@ -222,11 +221,11 @@ const readOutput = async (key: BucketAnalyticsConfigurationKey) => {
 };
 
 /**
- * Untested. Replacement is disabled. A storage class analysis of the objects of
- * a general purpose bucket, or of a filtered set of them, with an optional
- * daily CSV export to a bucket. Deploy reads the resource before it creates it,
- * and refuses one that exists. If someone else creates it between the read and
- * the create, deploy overwrites it or takes it over.
+ * A storage class analysis of the objects of a general purpose bucket, or of a
+ * filtered set of them, with an optional daily CSV export to a bucket. Deploy
+ * reads the resource before it creates it, and refuses one that exists. If
+ * someone else creates it between the read and the create, deploy overwrites it
+ * or takes it over.
  *
  * Follows the blueprint `aws/s3/analytics-configuration` at version 1.3.0.
  */
@@ -283,6 +282,11 @@ export const BucketAnalyticsConfiguration = bucketAnalyticsConfiguration
         throw mapToStandardError(error, { known });
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this BucketAnalyticsConfiguration could lose what S3 has observed, and S3 needs at least 30 days to give a result. Declare another one with its own ID, then remove this one."
+        : undefined,
   });
 
 export type BucketAnalyticsConfigurationInstance = InstanceType<

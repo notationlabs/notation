@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { iamClient } from "src/resources/utils/aws-clients";
@@ -34,7 +34,6 @@ const iamSSHPublicKey = resource<IAMSSHPublicKeySchema>({
   type: "aws/iam/IAMSSHPublicKey",
   provider: "@notation/aws/resources",
   deletes: "key ID, which Git clients use to sign in to CodeCommit",
-  untested: true,
   readLagsCreate: true,
   // IAM refuses to delete a user that has an SSH public key.
   blocksDeleteOf: [IAMUser.type],
@@ -73,9 +72,8 @@ const iamSSHPublicKeySchema = iamSSHPublicKey.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. An SSH public key with which an IAM user
- * signs in to CodeCommit. IAM refuses a key that the user already has, and
- * deploy doesn't take that one over.
+ * An SSH public key with which an IAM user signs in to CodeCommit. IAM refuses
+ * a key that the user already has, and deploy doesn't take that one over.
  *
  * Follows the blueprint `aws/iam/ssh-public-key` at version 1.0.0.
  */

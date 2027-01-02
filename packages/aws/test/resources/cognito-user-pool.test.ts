@@ -7,8 +7,10 @@ import {
 } from "@notation/resource";
 import {
   CognitoGroup,
+  CognitoIdentityProvider,
   CognitoUserPool,
   CognitoUserPoolClient,
+  CognitoUserPoolDomain,
 } from "src/resources/cognito-identity-provider";
 import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
 
@@ -274,5 +276,58 @@ describe("CognitoGroup", () => {
       CognitoGroup.rejectChange!(previous, config, { replace: false });
     expect(reject({ ...config, RoleArn: "role" })).toContain("RoleArn");
     expect(reject(config)).toBeUndefined();
+  });
+});
+
+describe("CognitoIdentityProvider", () => {
+  const key = { UserPoolId: Id, ProviderName: "Google" };
+  const params = {
+    ...key,
+    ProviderType: "Google" as const,
+    ProviderDetails: { client_id: "1" },
+  };
+  const google = new CognitoIdentityProvider("google", { config: params });
+
+  // An empty mapping would also remove the one that Cognito added.
+  it.each([
+    [undefined, { username: "sub" }],
+    [{ name: "name" }, { username: "sub", name: "name" }],
+  ])("keeps the username in the mapping %o", async (AttributeMapping, sent) => {
+    answer("describeIdentityProvider", () => ({
+      IdentityProvider: {
+        ...params,
+        AttributeMapping: { email: "email", username: "sub" },
+      },
+    }));
+    const put = answer("updateIdentityProvider");
+    await google.update!(
+      key,
+      { AttributeMapping } as never,
+      { ...params, AttributeMapping } as never,
+      {} as never,
+    );
+    expect(put).toHaveBeenCalledWith(
+      expect.objectContaining({ AttributeMapping: sent }),
+    );
+  });
+
+  it("refuses to be replaced", () => {
+    expect(
+      CognitoIdentityProvider.rejectChange!(params, params, { replace: true }),
+    ).toContain("users can't sign in through it");
+  });
+});
+
+describe("CognitoUserPoolDomain", () => {
+  const config = { UserPoolId: Id, Domain: "shop" };
+  const reject = (previous: object, replace: boolean) =>
+    CognitoUserPoolDomain.rejectChange!(previous, config, { replace });
+
+  it("refuses to be replaced, and to lose a setting", () => {
+    expect(reject(config, true)).toContain("sign-in pages");
+    expect(reject({ ...config, ManagedLoginVersion: 2 }, false)).toContain(
+      "ManagedLoginVersion",
+    );
+    expect(reject(config, false)).toBeUndefined();
   });
 });

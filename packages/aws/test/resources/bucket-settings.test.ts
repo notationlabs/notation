@@ -292,9 +292,10 @@ describe.each(settings)("$call", (setting) => {
     await deploy();
     takeWrites();
     await expect(deploy(config, "other")).rejects.toThrow(
-      "Cannot replace an untested resource",
+      /Replacing this .* would|Cannot replace an untested resource/,
     );
     expect(takeWrites()).toEqual([]);
+    expect(value()).toEqual(setting.on);
   });
 });
 
