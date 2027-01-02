@@ -70,7 +70,7 @@ Destroy, and a deploy without the account in your code, refuse to delete the acc
 
 - AWS removes an account only if it's at least four days old, has its own billing and contact information, and is no delegated administrator.
 - AWS limits how many accounts you can close, and only closes accounts of an organization that has all features turned on.
-- If someone else closes the account, deploy stops with an error. It never creates another account in its place.
+- If someone else closes the account, deploy stops with an error, and never creates another account in its place. With `OnDelete: "CLOSE"`, deploy accepts the closed account and **doesn't tell you that it's closed**.
 
 ### Limits of an account
 

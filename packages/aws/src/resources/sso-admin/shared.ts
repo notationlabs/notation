@@ -4,12 +4,19 @@ import { callsByCode } from "src/resources/utils/calls-by-code";
 
 // AWS's API model gives these errors the status 404, 409 or 429, but its API
 // reference gives them 400.
-export const { change, create, createStatus, read, remove } = callsByCode({
+const calls = callsByCode({
   // AWS recommends to try again, because an earlier change can still spread.
   ConflictException: "retry",
   ResourceNotFoundException: "not found",
   ThrottlingException: "retry",
 });
+
+// One by one, because bundling the types can fail on a destructured export.
+export const change = calls.change;
+export const create = calls.create;
+export const createStatus = calls.createStatus;
+export const read = calls.read;
+export const remove = calls.remove;
 
 const INSTANCE = "(sso)?ins-[a-zA-Z0-9-.]{16}";
 const ARN = "arn:aws(-[a-z]{1,5}){0,3}:sso:::";

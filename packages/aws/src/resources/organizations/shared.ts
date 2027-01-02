@@ -11,7 +11,7 @@ import { organizationsClient } from "./client";
 
 // AWS's API model gives these errors the status 404, 409 or 429, but its API
 // reference gives them 400.
-export const { change, create, createStatus, read, remove } = callsByCode({
+const calls = callsByCode({
   // A closed account is what the close was for.
   AccountAlreadyClosedException: "not found",
   AccountAlreadyRegisteredException: "already exists",
@@ -29,6 +29,13 @@ export const { change, create, createStatus, read, remove } = callsByCode({
   // credentials. Deploy must not take every resource for missing then.
   AWSOrganizationsNotInUseException: "refused",
 });
+
+// One by one, because bundling the types can fail on a destructured export.
+export const change = calls.change;
+export const create = calls.create;
+export const createStatus = calls.createStatus;
+export const read = calls.read;
+export const remove = calls.remove;
 
 export const accountIdValue = v.pipe(
   v.string(),
