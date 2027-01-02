@@ -8,9 +8,13 @@ Cloudflare Magic Transit sends the traffic for your own IP addresses through Clo
 | :--- | :--- | :--- |
 | [`MagicTransitSite`](#site) | An office or data center with a Cloudflare connector | **Untested** |
 | [`MagicTransitSiteAcl`](#site-acl) | Which local networks of a site can reach each other | **Untested** |
+| [`MagicTransitSiteWan`](#site-wan) | An internet connection of a site | **Untested** |
+| [`MagicTransitSiteLan`](#site-lan) | A local network of a site | **Untested** |
 | [`MagicTransitSiteNetflowConfig`](#netflow) | Where a site sends its flow records | **Untested** |
 | [`MagicTransitCf1Site`](#cloudflare-one-site) | A location that groups its network connections | **Untested** |
 | [`MagicTransitCf1SiteRamp`](#ramp) | The link between a Cloudflare One site and a tunnel | **Untested** |
+| [`MagicTransitGreTunnel`](#gre-tunnel) | A GRE tunnel between your network and Cloudflare | **Untested** |
+| [`MagicTransitRoute`](#route) | Where Cloudflare sends the traffic for a prefix | **Untested** |
 | [`MagicTransitRedundancyGroup`](#redundancy-group) | Tunnels that back each other up | **Untested** |
 | [`MagicTransitEndpointHealthCheck`](#endpoint-health-check) | A probe of an address in your network | **Untested** |
 | [`MagicTransitBgpFilterProfile`](#bgp-filter-profile) | Which routes Cloudflare accepts or advertises over BGP | **Untested** |
@@ -22,13 +26,13 @@ Cloudflare Magic Transit sends the traffic for your own IP addresses through Clo
 | [`MagicTransitTcpProtectionPrefix`](#protected-prefix) | Which of your prefixes have Advanced DDoS Protection | **Untested** |
 | [`MagicTransitTcpProtectionAllowlistPrefix`](#allowlist-prefix) | A source that skips TCP protection | **Untested** |
 
-Notation doesn't manage connectors, LANs, WANs, GRE and IPsec tunnels, or static routes. Create them in the Cloudflare dashboard and copy their IDs into your code. Turning on Advanced TCP Protection is also up to you.
+Notation doesn't manage connectors, IPsec tunnels, or the custom apps of Cloudflare WAN. Create them in the Cloudflare dashboard and copy their IDs into your code. Turning on Advanced TCP Protection is also up to you.
 
 Deploying these resources requires `CLOUDFLARE_ACCOUNT_ID` and a `CLOUDFLARE_API_TOKEN` (see [Cloudflare Overview](./overview.md)) with these permissions on the account:
 
 | Permission | Needed for |
 | :--- | :--- |
-| **Magic WAN Write** or **Magic Transit Write** | Sites, ACLs, NetFlow, Cloudflare One sites, ramps and BGP filter profiles |
+| **Magic WAN Write** or **Magic Transit Write** | Sites, WANs, LANs, ACLs, NetFlow, GRE tunnels, routes, Cloudflare One sites, ramps and BGP filter profiles |
 | **Magic Transit Write** | Endpoint health checks |
 | **DDoS Protection Write** | Protection rules, filters, protected prefixes and the allowlist |
 
@@ -59,6 +63,58 @@ For a site with two connectors, set `HaMode: true` and `SecondaryConnectorId` to
 
 > **Deleting a site can delete its LANs, WANs, ACLs and other settings**, including the ones that you made in the dashboard. Cloudflare doesn't document what happens to them. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the delete.
 
+## Site WAN
+
+A WAN is a port of the connector that leads to the internet:
+
+```ts [infra/network.ts]
+export const leedsFibre = new magicTransit.MagicTransitSiteWan("wan:leeds", {
+  config: {
+    SiteId: leeds.outputRef("SiteId"),
+    WanName: "Fibre",
+    Physport: 1,
+    Priority: 1,
+    StaticAddressing: {
+      address: "198.51.100.2/30",
+      gateway_address: "198.51.100.1",
+    },
+  },
+});
+```
+
+Without `StaticAddressing`, the connector asks for its address with DHCP. Cloudflare uses `ProvisionedUploadKbps` to give some traffic priority.
+
+## Site LAN
+
+A LAN is a port of the connector that leads to a local network. This one also gives the devices their addresses:
+
+```ts [infra/network.ts]
+export const leedsTills = new magicTransit.MagicTransitSiteLan("lan:tills", {
+  config: {
+    SiteId: leeds.outputRef("SiteId"),
+    LanName: "Tills",
+    Physport: 2,
+    VlanTag: 42,
+    StaticAddressing: {
+      address: "10.0.42.1/24",
+      dhcp_server: {
+        dhcp_pool_start: "10.0.42.100",
+        dhcp_pool_end: "10.0.42.200",
+        dns_server: "10.0.0.53",
+      },
+    },
+  },
+});
+```
+
+On a site with two connectors, `StaticAddressing` is required, with `secondary_address` and `virtual_address`. Deploy saves the values of `dhcp_options` in state, so don't put a secret in them.
+
+**A mistake in a WAN or a LAN can cut the site off.** These rules apply to both:
+
+- An update sends every parameter in your code. Cloudflare doesn't say what happens to a setting that your code leaves out, so write each one that you care about. This also applies to the members of `StaticAddressing`.
+- Plan and deploy refuse to remove an optional parameter, because Cloudflare doesn't document how to clear one. To go back to DHCP, remove the WAN or LAN and deploy, then declare it again. The port doesn't work in between.
+- Removing one from your code disconnects that port at the next deploy, without asking for approval.
+
 ## Site ACL
 
 LANs of a site can't always reach each other. An ACL allows traffic between two of them. This ACL lets the tills reach the stock server on port 443:
@@ -70,7 +126,7 @@ export const tillsToStock = new magicTransit.MagicTransitSiteAcl(
     config: {
       SiteId: leeds.outputRef("SiteId"),
       SiteAclName: "Tills to stock server",
-      Lan1: { lan_id: "<LAN ID of the tills>" },
+      Lan1: { lan_id: leedsTills.outputRef("SiteLanId") },
       Lan2: { lan_id: "<LAN ID of the server>", ports: [443] },
       Protocols: ["tcp"],
       ForwardLocally: true, // ← keeps the traffic inside the site
@@ -132,7 +188,7 @@ export const leedsRamp = new magicTransit.MagicTransitCf1SiteRamp("ramp:leeds", 
   config: {
     Cf1SiteId: leedsOffice.outputRef("Cf1SiteId"),
     RampType: "gre",
-    SourceRampId: "<GRE tunnel ID>",
+    SourceRampId: "<GRE tunnel ID>", // or the GreTunnelId of a MagicTransitGreTunnel
   },
 });
 ```
@@ -140,6 +196,53 @@ export const leedsRamp = new magicTransit.MagicTransitCf1SiteRamp("ramp:leeds", 
 `Cf1SiteId` is the ID of a Cloudflare One site, and not the `SiteId` of a `MagicTransitSite`.
 
 Cloudflare can't change a ramp, so deploy refuses every change to one. Remove the ramp and deploy, then declare it again with the new values. Removing a ramp detaches the connection from the site.
+
+## GRE tunnel
+
+A GRE tunnel carries the traffic between Cloudflare and a router in your network:
+
+```ts [infra/network.ts]
+export const leedsGre = new magicTransit.MagicTransitGreTunnel("gre:leeds", {
+  config: {
+    TunnelName: "leeds-gre-1",
+    CloudflareGreEndpoint: "<Cloudflare's address>",
+    CustomerGreEndpoint: "203.0.113.1",
+    InterfaceAddress: "10.213.0.8/31",
+    HealthCheck: {
+      enabled: true,
+      type: "reply",
+      rate: "mid",
+      direction: "unidirectional",
+    },
+  },
+});
+```
+
+`TunnelName` must be unique among your GRE and IPsec tunnels, without spaces or special characters. In `HealthCheck`, write `target` as a string, because Cloudflare returns it in that form.
+
+> **Don't use this class for a tunnel with BGP.** Notation doesn't manage the `bgp` settings, which can contain a secret key. Cloudflare doesn't say whether an update keeps BGP settings that were made outside Notation. An update could remove them and stop the routes, and deploy wouldn't notice.
+
+The rules for [a WAN or a LAN](#site-lan) apply here too: write every setting that you care about, and don't expect to remove one again. Removing a tunnel from your code stops its traffic without asking for approval. Remove its routes first.
+
+## Route
+
+A route sends the traffic for a prefix to a next hop, such as your side of a tunnel:
+
+```ts [infra/network.ts]
+export const leedsRoute = new magicTransit.MagicTransitRoute("route:leeds", {
+  config: {
+    Prefix: "10.0.0.0/16",
+    Nexthop: "10.213.0.9", // ← the other address of the tunnel's /31
+    Priority: 100,
+    Description: "Leeds office",
+  },
+  dependencies: { leedsGre },
+});
+```
+
+The longest matching prefix wins, and then the lowest `Priority`. Between routes that are equal, `Weight` divides the traffic. `Scope` limits a route to some data centers or regions.
+
+**A change affects live traffic at once.** Deploy changes every parameter in place, and doesn't ask for approval when you remove a route. Plan and deploy refuse to remove `Description`, `Scope` or `Weight`. An update might also reset one that was set outside Notation.
 
 ## Redundancy group
 
@@ -374,6 +477,35 @@ Every class derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. None of these reso
 | `Unidirectional` | `true` allows the traffic in only one direction |
 | `Description` | Description |
 
+`magicTransit.MagicTransitSiteWan` outputs `SiteWanId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `SiteId` | Required, immutable ID of the site |
+| `Physport` | Required number of the port |
+| `WanName` | Name |
+| `Priority` | Priority of the WAN |
+| `StaticAddressing` | `{ address, gateway_address, secondary_address?, secondary_gateway_address? }` |
+| `VlanTag` | VLAN ID |
+| `HealthCheckRate` | `"low"`, `"mid"` or `"high"` |
+| `ProvisionedDownloadKbps`, `ProvisionedUploadKbps` | Speed of the connection, 1 to 1000000000 kilobits per second |
+| `LoadBalanceInnerFlows` | Sends Cloudflare's `load_balance_inner_flows` setting |
+
+`magicTransit.MagicTransitSiteLan` outputs `SiteLanId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `SiteId` | Required, immutable ID of the site |
+| `LanName` | Name |
+| `Physport`, `BondId` | Number of the port or of the bond |
+| `VlanTag` | VLAN ID |
+| `StaticAddressing` | `{ address, secondary_address?, virtual_address?, dhcp_relay?, dhcp_server? }` |
+| `Nat` | `{ static_prefix? }` |
+| `RoutedSubnets` | List of `{ prefix, next_hop, nat? }` |
+| `RemoteSubnets` | List of `{ local_alias_prefix, remote_prefix }` |
+| `HaLink` | Whether two connectors use this LAN to check each other. Only one LAN of a site can |
+| `IsBreakout`, `IsPrioritized` | Whether traffic from this LAN goes straight to the internet, or gets priority |
+
 `magicTransit.MagicTransitSiteNetflowConfig` has no output of its own. Every parameter is required:
 
 | Parameter | Description |
@@ -400,6 +532,30 @@ Every class derives `AccountId` from `CLOUDFLARE_ACCOUNT_ID`. None of these reso
 | `Cf1SiteId` | ID of the Cloudflare One site |
 | `RampType` | `"gre"`, `"ipsec"`, `"gre_interconnect"`, `"mpls_interconnect"` or `"mconn"` |
 | `SourceRampId` | ID of the tunnel, interconnect or connector link |
+
+`magicTransit.MagicTransitGreTunnel` outputs `GreTunnelId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `TunnelName` | Required name, unique among GRE and IPsec tunnels |
+| `CloudflareGreEndpoint`, `CustomerGreEndpoint` | Required public addresses of the two ends |
+| `InterfaceAddress` | Required `/31` range inside the tunnel |
+| `InterfaceAddress6` | `/127` IPv6 range inside the tunnel |
+| `HealthCheck` | `{ enabled?, rate?, type?, direction?, target? }` |
+| `AutomaticReturnRouting` | Whether replies go back through the tunnel that the request came from |
+| `Mtu`, `Ttl` | Largest packet in bytes, and number of hops |
+| `Description` | Description |
+
+`magicTransit.MagicTransitRoute` outputs `RouteId`:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Prefix` | Required range of destination addresses |
+| `Nexthop` | Required address that gets the traffic |
+| `Priority` | Required. The lowest number wins |
+| `Weight` | Share of the traffic between equal routes |
+| `Scope` | `{ colo_names?, colo_regions? }` |
+| `Description` | Description |
 
 `magicTransit.MagicTransitRedundancyGroup` outputs `RedundancyGroupId`. Every parameter is required:
 

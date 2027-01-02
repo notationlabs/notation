@@ -1,0 +1,233 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  PutGatewayResponseInput,
+  UpdateGatewayResponseInput,
+  GetGatewayResponseOutput,
+} from "@notation/blueprints-aws-api-gateway";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { apiGatewayClient } from "src/resources/api-gateway-rest/client";
+import type { APIGatewayRestApiInstance } from "src/resources/api-gateway-rest/api-gateway-rest-api";
+
+const values = (
+  await optionalPackage(
+    "api-gateway",
+    () => import("@notation/blueprints-aws-api-gateway/gateway-response"),
+    "api-gateway-rest",
+  )
+).values;
+
+export type APIGatewayGatewayResponseKey = {
+  RestApiId: string;
+  ResponseType: (typeof values)["responseType"][number];
+};
+
+export type APIGatewayGatewayResponseCreateParams = {
+  RestApiId: string;
+  ResponseType: (typeof values)["responseType"][number];
+  StatusCode?: string;
+  ResponseParameters?: Record<string, string>;
+  ResponseTemplates?: Record<string, string>;
+};
+
+export type APIGatewayGatewayResponseUpdateParams = {
+  StatusCode?: string;
+  ResponseParameters?: Record<string, string>;
+  ResponseTemplates?: Record<string, string>;
+};
+
+export type APIGatewayGatewayResponseReadResult = {
+  DefaultResponse?: boolean;
+};
+
+export type APIGatewayGatewayResponseSchema = {
+  Key: APIGatewayGatewayResponseKey;
+  CreateParams: APIGatewayGatewayResponseCreateParams;
+  UpdateParams: APIGatewayGatewayResponseUpdateParams;
+  ReadResult: APIGatewayGatewayResponseReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type APIGatewayGatewayResponseDependencies = {
+  restApi: APIGatewayRestApiInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const apiGatewayGatewayResponse = resource<APIGatewayGatewayResponseSchema>({
+  type: "aws/apiGatewayRest/APIGatewayGatewayResponse",
+  provider: "@notation/aws/resources/api-gateway-rest",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const apiGatewayGatewayResponseItems = {
+  /** The string identifier of the associated RestApi. */
+  RestApiId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  /** The response type of the associated GatewayResponse */
+  ResponseType: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.picklist(values.responseType),
+  },
+  // TODO: check: matching ^[1-5]\d\d$.
+  // TODO: Changing the DEFAULT_4XX or DEFAULT_5XX status code also changes
+  //   status codes in the corresponding family that use that default. Resetting
+  //   the default restores the original codes.
+  /**
+   * The HTTP status code of the GatewayResponse.
+   *
+   * Constraint: matching ^[1-5]\d\d$
+   */
+  StatusCode: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** Response parameters (paths, query strings and headers) of the GatewayResponse as a string-to-string map of key-value pairs. */
+  ResponseParameters: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** Response templates of the GatewayResponse as a string-to-string map of key-value pairs. */
+  ResponseTemplates: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.record(v.string(), v.string()),
+  },
+  /** A Boolean flag to indicate whether this GatewayResponse is the default gateway response (true) or not (false). */
+  DefaultResponse: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+} as const;
+
+const createRequest = (
+  params: APIGatewayGatewayResponseCreateParams,
+): PutGatewayResponseInput => ({
+  restApiId: params.RestApiId,
+  responseType: params.ResponseType,
+  statusCode: params.StatusCode,
+  responseParameters: params.ResponseParameters,
+  responseTemplates: params.ResponseTemplates,
+});
+
+const updateRequest = (
+  key: APIGatewayGatewayResponseKey,
+  params: APIGatewayGatewayResponseUpdateParams,
+): UpdateGatewayResponseInput => ({
+  restApiId: key.RestApiId,
+  responseType: key.ResponseType,
+});
+
+const keyRequest = (key: APIGatewayGatewayResponseKey) => ({
+  restApiId: key.RestApiId,
+  responseType: key.ResponseType,
+});
+
+const readParams = (output: GetGatewayResponseOutput) => ({
+  StatusCode: output.statusCode,
+  ResponseParameters: output.responseParameters,
+  ResponseTemplates: output.responseTemplates,
+  DefaultResponse: output.defaultResponse,
+});
+
+/**
+ * A customization of an API Gateway-generated response for a specific response
+ * type in a REST API.
+ *
+ * Follows the blueprint `aws/api-gateway/gateway-response` at version 1.0.0.
+ */
+export const APIGatewayGatewayResponse = apiGatewayGatewayResponse
+  .defineSchema(apiGatewayGatewayResponseItems)
+  .defineOperations({
+    create: async (params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.putGatewayResponse(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetGatewayResponseOutput | undefined;
+      const apiGateway = apiGatewayClient();
+      try {
+        output = await apiGateway.getGatewayResponse(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.getGatewayResponse);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "APIGatewayGatewayResponse was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of UpdateGatewayResponse leaves out patchOperations,
+    //   which no field maps. For more information about supported patch
+    //   operations, see Patch Operations.
+    // TODO: the request of UpdateGatewayResponse leaves out
+    //   patchOperations[].op, which no field maps. An update operation to be
+    //   performed with this PATCH request.
+    // TODO: the request of UpdateGatewayResponse leaves out
+    //   patchOperations[].path, which no field maps. The op operation's target,
+    //   as identified by a JSON Pointer value that references a location within
+    //   the targeted resource.
+    // TODO: the request of UpdateGatewayResponse leaves out
+    //   patchOperations[].value, which no field maps. The new target value of the
+    //   update operation.
+    // TODO: the request of UpdateGatewayResponse leaves out
+    //   patchOperations[].from, which no field maps. The copy update operation's
+    //   source as identified by a JSON-Pointer value referencing the location
+    //   within the targeted resource to copy the value from.
+    update: async (key, _patch, params) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.updateGatewayResponse(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Deleting a customized gateway response restores the default
+    //   response for that response type.
+    delete: async (key) => {
+      const apiGateway = apiGatewayClient();
+      try {
+        await apiGateway.deleteGatewayResponse(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, apiGateway.deleteGatewayResponse);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<APIGatewayGatewayResponseDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RestApiId: deps.restApi.output.RestApiId,
+  }));
+
+export type APIGatewayGatewayResponseInstance = InstanceType<
+  typeof APIGatewayGatewayResponse
+>;

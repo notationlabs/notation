@@ -1,0 +1,9 @@
+{
+  "blueprint": "aws/api-gateway/usage-plan-key",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "id": { "name": "ApiKeyId", "external": true },
+    "type": { "name": "KeyType" }
+  }
+}

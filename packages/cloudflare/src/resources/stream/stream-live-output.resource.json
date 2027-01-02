@@ -1,0 +1,18 @@
+{
+  "blueprint": "cloudflare/stream/live-output",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "account_id": {
+      "rejectReplace": "A live output can't move to another account. Restore CLOUDFLARE_ACCOUNT_ID or deploy to another stage."
+    },
+    "live_input_identifier": {
+      "external": true,
+      "name": "LiveInputId"
+    },
+    "uid": {
+      "name": "LiveOutputId"
+    }
+  },
+  "completeList": "Cloudflare's API reference says that the call \"retrieves all outputs associated with a specified live input\"."
+}
