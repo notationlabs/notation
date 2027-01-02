@@ -1,12 +1,14 @@
 # AWS WAF
 
-An API key of AWS WAF lets the JavaScript of your website show the CAPTCHA puzzles of AWS WAF.
-
-> **This resource is Untested.** It only follows AWS's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
+AWS WAF checks the requests to a CloudFront distribution, a load balancer or another AWS resource, and blocks the ones that match your rules. The rules are in a web ACL, and a resource uses at most one web ACL.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
+| [`WAFV2WebACL`](#web-acl) | The rules, and what to do with all other requests | **Untested** |
+| [`WAFV2WebACLAssociation`](#protect-a-resource) | The web ACL of a load balancer or another regional resource | **Untested** |
 | [`WAFV2APIKey`](#api-key) | A key for the CAPTCHA JavaScript API | **Untested** |
+
+> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them, and change a web ACL in place.
 
 AWS WAF is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -14,9 +16,162 @@ AWS WAF is an [optional service](./overview.md#optional-services), so install it
 @pm.add("@notation/blueprints-aws-wafv2")
 ```
 
+Import the classes from the path of the service, `@notation/aws/resources/wafv2`.
+
+## Web ACL
+
+This web ACL uses the common rules that AWS maintains, and blocks an IP address after 1,000 requests to `/login` within 5 minutes. It allows all other requests:
+
+```ts [infra/firewall.ts]
+import { WAFV2WebACL } from "@notation/aws/resources/wafv2";
+
+const metrics = (MetricName: string) => ({
+  MetricName,
+  CloudWatchMetricsEnabled: true,
+  SampledRequestsEnabled: true,
+});
+
+export const firewall = new WAFV2WebACL("firewall", {
+  config: {
+    Name: "shop",
+    Scope: "REGIONAL",
+    DefaultAction: { Allow: {} },
+    VisibilityConfig: metrics("shop"),
+    Rules: [
+      {
+        Name: "common",
+        Priority: 1, // <- AWS WAF starts with the lowest one
+        OverrideAction: { None: {} }, // <- keeps the actions of the group
+        Statement: {
+          ManagedRuleGroupStatement: {
+            VendorName: "AWS",
+            Name: "AWSManagedRulesCommonRuleSet",
+          },
+        },
+        VisibilityConfig: metrics("common"),
+      },
+      {
+        Name: "logins",
+        Priority: 2,
+        Action: { Block: {} },
+        Statement: {
+          RateBasedStatement: {
+            Limit: 1000,
+            EvaluationWindowSec: 300,
+            AggregateKeyType: "IP",
+            ScopeDownStatement: {
+              ByteMatchStatement: {
+                SearchString: "/login",
+                PositionalConstraint: "STARTS_WITH",
+                FieldToMatch: { UriPath: {} },
+                TextTransformations: [{ Priority: 0, Type: "NONE" }],
+              },
+            },
+          },
+        },
+        VisibilityConfig: metrics("logins"),
+      },
+    ],
+  },
+});
+```
+
+AWS charges a monthly price for each web ACL and each rule, and a price for the requests.
+
+To try a rule without blocking anyone, set its `Action` to `{ Count: {} }`, or the `OverrideAction` of a rule group to `{ Count: {} }`. AWS WAF then only counts the requests that match.
+
+**A web ACL for a CloudFront distribution needs the scope `"CLOUDFRONT"` and the region `us-east-1`.** Set `AWS_REGION` to `us-east-1` for the deploy. All AWS resources of a stage use the same region, so the web ACL might need its own stage. Set the output `ARN` as the `WebACLId` of the [distribution](./cloudfront.md#distribution).
+
+### What deploy manages
+
+Deploy sends the whole set of rules on each change, so **a rule that isn't in your code is removed**. Nothing else can add rules to the web ACL, except AWS Firewall Manager, which keeps its own rules apart.
+
+These settings have a default of AWS: `CaptchaConfig`, `ChallengeConfig`, `DataProtectionConfig`, `AssociationConfig`, `OnSourceDDoSProtectionConfig` and `AnalyticsConfig`. Deploy leaves them as they are if your code never sets them. If you remove one from your code, AWS WAF goes back to its default.
+
+Deploy treats a member of a rule that only AWS WAF has as a change, because it could weaken the rule. AWS doesn't document whether it adds members that you leave out. If each deploy shows the same member as a change, add it to your code.
+
+Create fails if a web ACL with the name exists in the scope, and deploy never takes it over. AWS WAF refuses to delete a web ACL while a resource uses it. Deploy waits for some minutes, in case the same deploy has just removed the last resource, and then stops with an error.
+
+### Secrets in rules
+
+**State keeps the rules as plain text, and everyone who can read the web ACL sees them.** A text in a rule can be a secret, such as the value of a header that only your CDN knows. Notation therefore refuses a `SearchString` or a `RegexString` for these parts of a request:
+
+- Cookies
+- Query arguments and the query string
+- The body, also as JSON
+- Headers other than the usual ones, such as `Host` and `User-Agent`
+
+Put such a text in a regex pattern set outside Notation, and refer to the set by its ARN:
+
+```ts
+Statement: {
+  RegexPatternSetReferenceStatement: {
+    ARN: "arn:aws:wafv2:eu-west-2:123456789012:regional/regexpatternset/cdn/...",
+    FieldToMatch: { SingleHeader: { Name: "x-origin-verify" } },
+    TextTransformations: [{ Priority: 0, Type: "NONE" }],
+  },
+},
+```
+
+If someone adds a text for one of these parts outside Notation, deploy shows it as `[undeclared]` and doesn't store it.
+
+**Don't use a secret for any other part of the request, such as the path.** Notation accepts a text for it and stores it in state as plain text, also if someone added it outside Notation.
+
+A web ACL takes no [credential](../../core/secrets.md) in any parameter, and deploy refuses one before it makes the web ACL.
+
+### Parameters
+
+| Parameter | Description |
+| :--- | :--- |
+| `Name` | Required. 1 to 128 letters, digits, `-` and `_`. Deploy refuses to change it |
+| `Scope` | Required. `"REGIONAL"` or `"CLOUDFRONT"`. Deploy refuses to change it |
+| `DefaultAction` | Required. `{ Allow: {} }` or `{ Block: {} }`. `Block` takes a `CustomResponse` |
+| `VisibilityConfig` | Required. The name of the metric, and whether AWS WAF keeps metrics and samples of requests |
+| `Rules` | Each with a different `Name` and `Priority`. Defaults to none |
+| `Description` | 3 to 256 characters |
+| `CustomResponseBodies` | Bodies for a `CustomResponse`, by key |
+| `TokenDomains` | Up to 10 other domains whose CAPTCHA and challenge tokens count here too |
+| `Tags` | Up to 50 tags, as an object. Deploy removes a tag that isn't in your code |
+
+A rule has one `Statement`, which has exactly one kind of statement. A rule group takes `OverrideAction`, and any other statement takes `Action`: `Block`, `Allow`, `Count`, `Captcha` or `Challenge`.
+
+The outputs are `Id` and `ARN`. These parts of AWS WAF are left out:
+
+- Headers that AWS WAF adds to the requests it lets through (`CustomRequestHandling`), because their values can be secrets
+- Payments (`MonetizationConfig` and the action `Monetize`). Deploy keeps a configuration that you made elsewhere
+- `ApplicationConfig`, and the older members `ExcludedRules`, `LoginPath`, `PayloadType`, `UsernameField` and `PasswordField` of a managed rule group
+
+IP sets, regex pattern sets and your own rule groups have no resource yet. Make them outside Notation, and refer to them by ARN.
+
+## Protect a resource
+
+This association puts a load balancer behind the web ACL from above:
+
+```ts [infra/firewall.ts]
+import { WAFV2WebACLAssociation } from "@notation/aws/resources/wafv2";
+
+new WAFV2WebACLAssociation("shop-firewall", {
+  config: {
+    ResourceArn:
+      "arn:aws:elasticloadbalancing:eu-west-2:123456789012:loadbalancer/app/shop/50dc6c495c0c9188",
+    WebACLArn: firewall.outputRef("ARN"),
+  },
+});
+```
+
+It also works for a stage of an API Gateway REST API, an AppSync API, a Cognito user pool, an App Runner service and a Verified Access instance, among others. The web ACL must have the scope `"REGIONAL"` and be in the same region. AWS gives conflicting advice about the scope for Amplify apps. **A CloudFront distribution doesn't use an association.** Set its `WebACLId` instead.
+
+AWS WAF can need several minutes until a new web ACL is ready to use. Deploy tries again for about 7 minutes.
+
+**Destroying the association removes the protection from the resource.** Deploy removes only the web ACL that the association names, and leaves one that someone else has set since then.
+
+Create fails if the resource already has a web ACL, even the same one. Otherwise a later destroy could remove the protection that another team set up. If a deploy stopped while it made the association, check the web ACL in AWS WAF, and remove the resource from it before you deploy again.
+
+Both parameters are required, and deploy refuses to change them. AWS documents only for Envoy proxies that it swaps the web ACL of a resource without a gap. Change the rules of the web ACL in place where you can. To move a resource to another web ACL, remove the association and deploy, then add one for the new web ACL. The resource has no protection in between.
+
 ## API key
 
-Import the class from the path of the service, `@notation/aws/resources/wafv2`:
+An API key lets the JavaScript of your website show the CAPTCHA puzzles of AWS WAF:
 
 ```ts [infra/captcha.ts]
 import { WAFV2APIKey } from "@notation/aws/resources/wafv2";
@@ -37,11 +192,19 @@ A `"REGIONAL"` key works only in its own region. For a `"CLOUDFRONT"` key, set `
 
 Deploy only checks that the key still exists. It can't see whether its domains differ from your code. If a deploy stops while it creates a key, look for an extra key in AWS WAF before you deploy again.
 
-## Reference
-
 | Parameter | Description |
 | :--- | :--- |
 | `Scope` | Required. `"REGIONAL"` or `"CLOUDFRONT"`. Can't change |
 | `TokenDomains` | Required. 1 to 5 domains, such as `"example.com"`. Can't change |
 
-Deploy needs the permissions `CreateAPIKey`, `ListAPIKeys` and `DeleteAPIKey` of `wafv2`.
+## AWS permissions
+
+Deploy needs these actions of `wafv2`:
+
+| Resource | Actions |
+| :--- | :--- |
+| Web ACL | `CreateWebACL`, `GetWebACL`, `UpdateWebACL`, `DeleteWebACL`, `ListTagsForResource`, `TagResource` and `UntagResource` |
+| Association | `AssociateWebACL`, `GetWebACLForResource`, `GetWebACL` and `DisassociateWebACL` |
+| API key | `CreateAPIKey`, `ListAPIKeys` and `DeleteAPIKey` |
+
+An association also needs an action of the service that it protects, such as `elasticloadbalancing:SetWebAcl`, `apigateway:SetWebACL` or `appsync:SetWebACL`. A web ACL with Bedrock guardrails needs `iam:PassRole` on the role.

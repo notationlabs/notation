@@ -22,7 +22,11 @@
   "omitRequests": ["ClientToken"],
   "deleteCall": "DeleteRouterOutput",
   "secrets": {
-    "Configuration.Standard.ProtocolConfiguration.RtmpPush.StreamName": true
+    "Configuration.Standard.ProtocolConfiguration.RtmpPush.StreamName": true,
+    "Configuration.Standard.ProtocolConfiguration.SrtCaller.StreamId": true
   },
-  "omitFields": ["Configuration.Standard.ProtocolConfiguration.RtmpPush"]
+  "omitFields": [
+    "Configuration.Standard.ProtocolConfiguration.RtmpPush",
+    "Configuration.Standard.ProtocolConfiguration.SrtCaller.StreamId"
+  ]
 }

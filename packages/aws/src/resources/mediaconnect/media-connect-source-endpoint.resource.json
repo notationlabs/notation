@@ -12,5 +12,11 @@
     }
   },
   "omitRequests": ["ClientToken"],
-  "tags": false
+  "tags": false,
+  "secrets": {
+    "Configuration.Standard.ProtocolConfiguration.SrtListener.StreamId": true
+  },
+  "omitFields": [
+    "Configuration.Standard.ProtocolConfiguration.SrtListener.StreamId"
+  ]
 }

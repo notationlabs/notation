@@ -24,10 +24,16 @@
   "deleteCall": "DeleteRouterInput",
   "secrets": {
     "Configuration.Standard.ProtocolConfiguration.RtmpPush.NamingConfiguration.Manual.StreamName": true,
-    "Configuration.Failover.ProtocolConfigurations[].RtmpPush.NamingConfiguration.Manual.StreamName": true
+    "Configuration.Failover.ProtocolConfigurations[].RtmpPush.NamingConfiguration.Manual.StreamName": true,
+    "Configuration.Standard.ProtocolConfiguration.SrtCaller.StreamId": true,
+    "Configuration.Failover.ProtocolConfigurations[].SrtCaller.StreamId": true,
+    "Configuration.Merge.ProtocolConfigurations[].SrtCaller.StreamId": true
   },
   "omitFields": [
     "Configuration.Standard.ProtocolConfiguration.RtmpPush.NamingConfiguration.Manual",
-    "Configuration.Failover.ProtocolConfigurations[].RtmpPush.NamingConfiguration.Manual"
+    "Configuration.Failover.ProtocolConfigurations[].RtmpPush.NamingConfiguration.Manual",
+    "Configuration.Standard.ProtocolConfiguration.SrtCaller.StreamId",
+    "Configuration.Failover.ProtocolConfigurations[].SrtCaller.StreamId",
+    "Configuration.Merge.ProtocolConfigurations[].SrtCaller.StreamId"
   ]
 }

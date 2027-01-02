@@ -18,6 +18,7 @@ import {
 } from "src/resources/utils/errors";
 import { mediaConnectClient } from "src/resources/mediaconnect/client";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
+import { withoutOutputs } from "src/resources/utils/without-outputs";
 
 const values = (
   await optionalPackage(
@@ -147,34 +148,39 @@ const mediaConnectDestinationEndpointItems = {
             }),
             v.strictObject({
               /** The configuration settings for a destination endpoint that uses SRT in listener mode. */
-              SrtListener: v.object({
-                /** The IP address on which the destination endpoint listens for incoming connections. */
-                DestinationAddress: v.string(),
-                /**
-                 * The port on which the destination endpoint listens for incoming connections.
-                 *
-                 * Constraint: 0 to 65531
-                 */
-                DestinationIngestPort: v.pipe(v.number(), v.integer()),
-                /**
-                 * The minimum latency, in milliseconds, for the SRT connection.
-                 *
-                 * Constraint: 10 to 10000
-                 */
-                MinimumLatencyMilliseconds: v.pipe(v.number(), v.integer()),
-                /** The stream ID that identifies the content for the SRT connection. */
-                StreamId: v.optional(v.string()),
-                EncryptionPassphrase: v.optional(
-                  v.object({
-                    /**
-                     * The ARN of the Secrets Manager secret that holds the key or passphrase.
-                     *
-                     * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
-                     */
-                    SecretArn: v.string(),
-                  }),
+              SrtListener: v.pipe(
+                v.any(),
+                v.check(
+                  (value) => value?.["StreamId"] === undefined,
+                  "This resource doesn't support StreamId",
                 ),
-              }),
+                v.object({
+                  /** The IP address on which the destination endpoint listens for incoming connections. */
+                  DestinationAddress: v.string(),
+                  /**
+                   * The port on which the destination endpoint listens for incoming connections.
+                   *
+                   * Constraint: 0 to 65531
+                   */
+                  DestinationIngestPort: v.pipe(v.number(), v.integer()),
+                  /**
+                   * The minimum latency, in milliseconds, for the SRT connection.
+                   *
+                   * Constraint: 10 to 10000
+                   */
+                  MinimumLatencyMilliseconds: v.pipe(v.number(), v.integer()),
+                  EncryptionPassphrase: v.optional(
+                    v.object({
+                      /**
+                       * The ARN of the Secrets Manager secret that holds the key or passphrase.
+                       *
+                       * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
+                       */
+                      SecretArn: v.string(),
+                    }),
+                  ),
+                }),
+              ),
             }),
             v.strictObject({
               /** The configuration settings for a destination endpoint that uses SRT in caller mode. */
@@ -280,7 +286,9 @@ const keyRequest = (key: MediaConnectDestinationEndpointKey) => ({
 
 const readParams = (output: NonNullable<GetDestinationEndpointOutput>) => ({
   Description: output.DestinationEndpoint?.Description,
-  Configuration: output.DestinationEndpoint?.Configuration,
+  Configuration: withoutOutputs(output.DestinationEndpoint?.Configuration, [
+    "Standard.ProtocolConfiguration.SrtListener.StreamId",
+  ]),
 });
 
 const readOutput = async (key: MediaConnectDestinationEndpointKey) => {

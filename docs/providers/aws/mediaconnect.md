@@ -193,12 +193,14 @@ Deleting an endpoint disconnects it and stops sharing it with other accounts. No
 
 Encryption takes the ARN of a secret in Secrets Manager, so the state doesn't contain the key.
 
-**Notation doesn't support stream names for RTMP.** Whoever knows the name can often send video to the stream, and deploy would write it to the state as plain text. So these parts are left out:
+**Notation doesn't support RTMP stream names or `StreamId`.** Both can work like a password, and deploy would write them to the state as plain text. So deploy refuses a config with these parts:
 
 - `RtmpPushSettings` of a flow output, and `RtmpPush` of a router output
 - `NamingConfiguration.Manual` of a flow source or a router input. Use `Automatic`, and AWS chooses the names
+- `StreamId` of a source or an output of a flow
+- `StreamId` in `SrtCaller` of a router input or output, and in `SrtListener` of an endpoint
 
-The state contains `StreamId`. Some receivers use it as a password. Don't put a secret in it.
+If a stream needs one of these parts, create its flow, router resource or endpoint outside Notation. Don't add a `StreamId` in AWS to a router resource or endpoint that Notation manages, because the next update might remove it. Deploy doesn't notice such a change.
 
 ## Limits
 

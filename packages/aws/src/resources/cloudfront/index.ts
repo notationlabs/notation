@@ -1,6 +1,7 @@
 export * from "./cloud-front-cache-policy";
 export * from "./cloud-front-connection-group";
 export * from "./cloud-front-continuous-deployment-policy";
+export * from "./cloud-front-distribution";
 export * from "./cloud-front-field-level-encryption-profile";
 export * from "./cloud-front-key-group";
 export * from "./cloud-front-monitoring-subscription";

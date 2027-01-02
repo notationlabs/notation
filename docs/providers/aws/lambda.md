@@ -339,22 +339,26 @@ export const handler: ApiGatewayHandler = async (event) => {
 
 Pass `LambdaGroup` values returned by `lambda()` directly to trigger builders (`router()`, `eventSourceMapping()`, `rule()`, `schedule()`) without wrapping them in a thunk.
 
-## Aliases, function URLs and other resources
+## Versions, layers and other resources
 
 Import these low-level classes from `lambda` in `@notation/aws/resources`.
 
-> **These resources are Untested.** They only follow AWS's documentation. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
+> **Untested resources only follow AWS's documentation.** Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) one of them, even with `--override-loss-protection`. You can still destroy them.
 
 | Class | Manages | Status |
 | :--- | :--- | :--- |
+| [`LambdaVersion`](#version) | A published copy of a function | |
+| [`LambdaLayerVersion`](#layer-version) | An archive of files that functions share | |
 | [`LambdaAlias`](#alias) | A name for a version of a function | **Untested** |
 | [`LambdaFunctionUrl`](#function-url) | An HTTPS endpoint of an alias | **Untested** |
 | [`LambdaCodeSigningConfig`](#code-signing-configuration) | Which signatures a function's code must have | **Untested** |
 | [`LambdaCapacityProvider`](#capacity-provider) | The EC2 capacity of Lambda Managed Instances | **Untested** |
 
-Names are fixed. Deploy refuses a name that already exists, so it never takes over someone else's resource.
+Names are fixed. Deploy never takes over a resource that it didn't create.
 
-### Alias
+### Version
+
+A version is a copy of a function's code and configuration that never changes:
 
 ```ts [infra/release.ts]
 import { lambda } from "@notation/aws/lambda";
@@ -362,16 +366,94 @@ import { lambda as resources } from "@notation/aws/resources";
 
 const shop = lambda({ id: "shop", code: { type: "file", path: "dist/shop.js" } });
 
-export const live = new resources.LambdaAlias("shop:live", {
+export const v1 = new resources.LambdaVersion("shop:v1", {
   config: {
     FunctionName: shop.fn.outputRef("FunctionName"),
-    Name: "live",
-    FunctionVersion: "$LATEST",
+    Description: "First release",
   },
 });
 ```
 
-`FunctionVersion` is `"$LATEST"` or the number of a published version. Notation doesn't publish versions, so publish them outside Notation.
+Deploy publishes the version once, after it has updated the function. **Later changes of the function don't change the version or publish another one.** To publish the next release, change the function and add a `LambdaVersion` with a new ID, such as `shop:v2`.
+
+Deploy fails if Lambda already has a version of the same code and configuration, because Lambda would return that version instead of a new one. If a deploy was interrupted while it published, delete the version that it left before you deploy again.
+
+Deploy refuses a change of `FunctionName` or `Description`, because it would delete the published copy. To delete a version, remove it from your code. Deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss. Lambda refuses to delete a version that an alias uses.
+
+**A version keeps the environment variables that the function had**, including secrets. After you rotate a secret, publish a new version and delete the old ones.
+
+| Parameter | Description |
+| :--- | :--- |
+| `FunctionName` | Required. The name of the function, not its ARN |
+| `Description` | Up to 256 characters. Defaults to the function's description |
+
+The outputs are `Version`, `FunctionArn`, which ends with the version, and `CodeSha256`. Notation doesn't manage the version's runtime updates or its provisioned concurrency.
+
+Deploy needs the permissions `PublishVersion`, `GetFunctionConfiguration`, `ListVersionsByFunction` and `DeleteFunction` of `lambda`.
+
+### Layer version
+
+A layer is an archive of files that Lambda adds to a function under `/opt`. This one contains fonts:
+
+```ts [infra/invoices.ts]
+import { lambda } from "@notation/aws/resources";
+import { fs } from "@notation/std/resources";
+
+const fonts = new lambda.LambdaLayerVersion("fonts", {
+  config: { LayerName: "shop-fonts", Description: "Fonts for invoices" },
+  dependencies: {
+    zipFile: new fs.File("fonts:archive", { config: { filePath: "dist/fonts.zip" } }),
+  },
+});
+
+export const invoices = new lambda.LambdaFunction("invoices", {
+  config: {
+    Runtime: "nodejs22.x",
+    Handler: "invoices.handler",
+    Layers: [fonts.outputRef("LayerVersionArn")],
+  },
+  dependencies: {
+    role: new lambda.LambdaIamRole("invoices:role"),
+    zipFile: new fs.File("invoices:archive", { config: { filePath: "dist/invoices.zip" } }),
+  },
+});
+```
+
+`lambda()` and `$lambda()` have no option for layers, so the function here is a low-level `LambdaFunction`.
+
+Lambda can't change a version of a layer. So when the archive or a parameter changes, deploy publishes a new version, moves the functions that use its output, and then deletes the old version.
+
+**Functions that this deployment doesn't manage stay on the deleted version.** They keep running, but Lambda refuses any later request that names that version. Give them the new ARN.
+
+To publish an archive from S3, leave out `zipFile` and set `Content`. **Set `S3ObjectVersion` too**, because deploy can't see that the object has changed without it.
+
+| Parameter | Description |
+| :--- | :--- |
+| `LayerName` | Required. The name of the layer, not its ARN. 1 to 140 letters, digits, `-` and `_` |
+| `Content` | The `S3Bucket`, `S3Key` and `S3ObjectVersion` of an archive. With `S3ObjectStorageMode: "REFERENCE"`, Lambda reads the object from your bucket instead of a copy, and the bucket's policy must allow it |
+| `Description` | Up to 256 characters |
+| `CompatibleRuntimes`, `CompatibleArchitectures` | Labels to filter lists by. Functions with another runtime can still use the layer |
+| `LicenseInfo` | An SPDX identifier, a URL or the text of the license, up to 512 characters |
+
+The outputs are `Version`, `LayerArn` and `LayerVersionArn`. Notation doesn't manage who else can use the layer.
+
+If a deploy was interrupted while it published, check the layer for a version that nothing uses. The next deploy publishes another one.
+
+Deploy needs the permissions `PublishLayerVersion`, `GetLayerVersion` and `DeleteLayerVersion` of `lambda`. An archive in S3 also needs `s3:GetObject`, and `s3:GetObjectVersion` with `S3ObjectVersion`.
+
+### Alias
+
+```ts [infra/release.ts]
+export const live = new resources.LambdaAlias("shop:live", {
+  config: {
+    FunctionName: shop.fn.outputRef("FunctionName"),
+    Name: "live",
+    FunctionVersion: v1.outputRef("Version"),
+  },
+});
+```
+
+`FunctionVersion` is the number of a published [version](#version), or `"$LATEST"`.
 
 To send part of the traffic to a second version, set `RoutingConfig: { AdditionalVersionWeights: { "2": 0.1 } }`. Both versions must be published. To stop, remove `RoutingConfig`. Don't set it to an empty object, because every deploy would then update the alias.
 

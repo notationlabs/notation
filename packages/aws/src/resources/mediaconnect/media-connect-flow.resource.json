@@ -52,12 +52,18 @@
   "secrets": {
     "Outputs[].RtmpPushSettings.StreamName": true,
     "Source.RtmpPushSettings.NamingConfiguration.Manual.StreamName": true,
-    "Sources[].RtmpPushSettings.NamingConfiguration.Manual.StreamName": true
+    "Sources[].RtmpPushSettings.NamingConfiguration.Manual.StreamName": true,
+    "Outputs[].StreamId": true,
+    "Source.StreamId": true,
+    "Sources[].StreamId": true
   },
   "omitFields": [
     "Outputs[].RtmpPushSettings",
     "Source.RtmpPushSettings.NamingConfiguration.Manual",
     "Sources[].RtmpPushSettings.NamingConfiguration.Manual",
-    "Maintenance.MaintenanceScheduledDate"
+    "Maintenance.MaintenanceScheduledDate",
+    "Outputs[].StreamId",
+    "Source.StreamId",
+    "Sources[].StreamId"
   ]
 }

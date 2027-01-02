@@ -255,6 +255,10 @@ const mediaConnectFlowItems = {
           (value) => value?.["RtmpPushSettings"] === undefined,
           "This resource doesn't support RtmpPushSettings",
         ),
+        v.check(
+          (value) => value?.["StreamId"] === undefined,
+          "This resource doesn't support StreamId",
+        ),
         v.object({
           /** The range of IP addresses that should be allowed to initiate output requests to this flow. */
           CidrAllowList: v.optional(v.array(v.string())),
@@ -349,8 +353,6 @@ const mediaConnectFlowItems = {
           SenderControlPort: v.optional(v.pipe(v.number(), v.integer())),
           /** The smoothing latency in milliseconds for RIST, RTP, and RTP-FEC streams. */
           SmoothingLatency: v.optional(v.pipe(v.number(), v.integer())),
-          /** The stream ID that you want to use for this transport. */
-          StreamId: v.optional(v.string()),
           /** The name of the VPC interface attachment to use for this output. */
           VpcInterfaceAttachment: v.optional(
             v.object({
@@ -428,223 +430,19 @@ const mediaConnectFlowItems = {
     immutable: true,
     rejectReplace: () =>
       "Deploy can set Source only on create. Keep the old value, and make the change in AWS.",
-    value: v.object({
-      /** The type of encryption that is used on the content ingested from this source. */
-      Decryption: v.optional(
-        v.object({
-          /** The type of algorithm that is used for the encryption (such as aes128, aes192, or aes256). */
-          Algorithm: v.optional(
-            v.picklist(values["Source.Decryption.Algorithm"]),
-          ),
-          /** A 128-bit, 16-byte hex value represented by a 32-character string, to be used with the key for encrypting content. */
-          ConstantInitializationVector: v.optional(v.string()),
-          /** The value of one of the devices that you configured with your digital rights management (DRM) platform key provider. */
-          DeviceId: v.optional(v.string()),
-          /** The type of key that is used for the encryption. */
-          KeyType: v.optional(v.picklist(values["Source.Decryption.KeyType"])),
-          /** The Amazon Web Services Region that the API Gateway proxy endpoint was created in. */
-          Region: v.optional(v.string()),
-          /** An identifier for the content. */
-          ResourceId: v.optional(v.string()),
-          /** The ARN of the role that you created during setup (when you set up MediaConnect as a trusted entity). */
-          RoleArn: v.string(),
-          /** The ARN of the secret that you created in Secrets Manager to store the encryption key. */
-          SecretArn: v.optional(v.string()),
-          /** The URL from the API Gateway proxy that you set up to talk to your key server. */
-          Url: v.optional(v.string()),
-        }),
+    value: v.pipe(
+      v.any(),
+      v.check(
+        (value) => value?.["StreamId"] === undefined,
+        "This resource doesn't support StreamId",
       ),
-      /** A description for the source. */
-      Description: v.optional(v.string()),
-      /**
-       * The ARN of the entitlement that allows you to subscribe to this flow.
-       *
-       * Constraint: matching ^arn:.+:mediaconnect.+:entitlement:.+$
-       */
-      EntitlementArn: v.optional(v.string()),
-      /** The port that the flow will be listening on for incoming content. */
-      IngestPort: v.optional(v.pipe(v.number(), v.integer())),
-      /** The smoothing max bitrate (in bps) for RIST, RTP, and RTP-FEC streams. */
-      MaxBitrate: v.optional(v.pipe(v.number(), v.integer())),
-      /** The maximum latency in milliseconds. */
-      MaxLatency: v.optional(v.pipe(v.number(), v.integer())),
-      /** The size of the buffer (in milliseconds) to use to sync incoming source data. */
-      MaxSyncBuffer: v.optional(v.pipe(v.number(), v.integer())),
-      /** The media streams that are associated with the source, and the parameters for those associations. */
-      MediaStreamSourceConfigurations: v.optional(
-        v.array(
-          v.object({
-            /** The format that was used to encode the data. */
-            EncodingName: v.picklist(
-              values["Source.MediaStreamSourceConfigurations[].EncodingName"],
-            ),
-            /** The media streams that you want to associate with the source. */
-            InputConfigurations: v.optional(
-              v.array(
-                v.object({
-                  /** The port that you want the flow to listen on for an incoming media stream. */
-                  InputPort: v.pipe(v.number(), v.integer()),
-                  /** The VPC interface that you want to use for the incoming media stream. */
-                  Interface: v.object({
-                    /** The name of the VPC interface. */
-                    Name: v.string(),
-                  }),
-                }),
-              ),
-            ),
-            /** The name of the media stream. */
-            MediaStreamName: v.string(),
-          }),
-        ),
-      ),
-      /** The minimum latency in milliseconds for SRT-based streams. */
-      MinLatency: v.optional(v.pipe(v.number(), v.integer())),
-      /** The name of the source. */
-      Name: v.optional(v.string()),
-      /** The protocol that is used by the source. */
-      Protocol: v.optional(v.picklist(values["Source.Protocol"])),
-      /** The port that the flow uses to send outbound requests to initiate connection with the sender. */
-      SenderControlPort: v.optional(v.pipe(v.number(), v.integer())),
-      /** The IP address that the flow communicates with to initiate connection with the sender. */
-      SenderIpAddress: v.optional(v.string()),
-      /** Source IP or domain name for SRT-caller protocol. */
-      SourceListenerAddress: v.optional(v.string()),
-      /** Source port for SRT-caller protocol. */
-      SourceListenerPort: v.optional(v.pipe(v.number(), v.integer())),
-      /** The stream ID that you want to use for this transport. */
-      StreamId: v.optional(v.string()),
-      /** The name of the VPC interface to use for this source. */
-      VpcInterfaceName: v.optional(v.string()),
-      /** The range of IP addresses that should be allowed to contribute content to your source. */
-      WhitelistCidr: v.optional(v.string()),
-      /** The source configuration for cloud flows receiving a stream from a bridge. */
-      GatewayBridgeSource: v.optional(
-        v.object({
-          /**
-           * The ARN of the bridge feeding this flow.
-           *
-           * Constraint: matching ^arn:.+:mediaconnect.+:bridge:.+$
-           */
-          BridgeArn: v.string(),
-          /** The name of the VPC interface attachment to use for this bridge source. */
-          VpcInterfaceAttachment: v.optional(
-            v.object({
-              /** The name of the VPC interface to use for this resource. */
-              VpcInterfaceName: v.optional(v.string()),
-            }),
-          ),
-        }),
-      ),
-      /** The settings for the NDI® source. */
-      NdiSourceSettings: v.optional(
-        v.object({
-          /** The exact name of an existing NDI sender that's registered with your discovery server. */
-          SourceName: v.optional(v.string()),
-          /**
-           * The audio reference level of the NDI sender, in decibels relative to full scale (dBFS).
-           *
-           * Constraint: -40 to 0
-           */
-          AudioReferenceLevel: v.optional(v.pipe(v.number(), v.integer())),
-        }),
-      ),
-      /** The key-value pairs that can be used to tag and organize the source. */
-      SourceTags: v.optional(v.record(v.string(), v.string())),
-      /** Indicates whether to enable or disable router integration when setting a flow source. */
-      RouterIntegrationState: v.optional(
-        v.picklist(values["Source.RouterIntegrationState"]),
-      ),
-      /** The decryption configuration for the flow source when router integration is enabled. */
-      RouterIntegrationTransitDecryption: v.optional(
-        v.object({
-          /** The type of encryption key to use for flow transit encryption. */
-          EncryptionKeyType: v.optional(
-            v.picklist(
-              values[
-                "Source.RouterIntegrationTransitDecryption.EncryptionKeyType"
-              ],
-            ),
-          ),
-          /** The configuration details for the encryption key. */
-          EncryptionKeyConfiguration: v.union([
-            v.strictObject({
-              SecretsManager: v.object({
-                /**
-                 * The ARN of the Secrets Manager secret used for transit encryption.
-                 *
-                 * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
-                 */
-                SecretArn: v.string(),
-                /**
-                 * The ARN of the IAM role assumed by MediaConnect to access the Secrets Manager secret.
-                 *
-                 * Constraint: matching ^arn:(aws[a-zA-Z-]*):iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@-]+$
-                 */
-                RoleArn: v.string(),
-              }),
-            }),
-            v.strictObject({
-              Automatic: v.object({}),
-            }),
-          ]),
-        }),
-      ),
-      /** The settings for the RTMP (Real-Time Messaging Protocol) source. */
-      RtmpPushSettings: v.optional(
-        v.object({
-          /** The configuration settings for the application and stream names. */
-          NamingConfiguration: v.pipe(
-            v.any(),
-            v.check(
-              (value) => value?.["Manual"] === undefined,
-              "This resource doesn't support Manual",
-            ),
-            v.strictObject({
-              /** The naming configuration where MediaConnect generates the application and stream names. */
-              Automatic: v.object({}),
-            }),
-          ),
-        }),
-      ),
-    }),
-  },
-  /** The settings for source failover. */
-  SourceFailoverConfig: {
-    propertyType: "param",
-    presence: "optional",
-    value: v.object({
-      /** The type of failover you choose for this flow. */
-      FailoverMode: v.optional(
-        v.picklist(values["SourceFailoverConfig.FailoverMode"]),
-      ),
-      /** Search window time to look for dash-7 packets. */
-      RecoveryWindow: v.optional(v.pipe(v.number(), v.integer())),
-      /** The priority you want to assign to a source. */
-      SourcePriority: v.optional(
-        v.object({
-          /** The name of the source you choose as the primary source for this flow. */
-          PrimarySource: v.optional(v.string()),
-        }),
-      ),
-      /** The state of source failover on the flow. */
-      State: v.optional(v.picklist(values["SourceFailoverConfig.State"])),
-    }),
-  },
-  /** The sources that are assigned to the flow. */
-  Sources: {
-    propertyType: "param",
-    presence: "optional",
-    immutable: true,
-    rejectReplace: () =>
-      "Deploy can set Sources only on create. Keep the old value, and make the change in AWS.",
-    value: v.array(
       v.object({
         /** The type of encryption that is used on the content ingested from this source. */
         Decryption: v.optional(
           v.object({
             /** The type of algorithm that is used for the encryption (such as aes128, aes192, or aes256). */
             Algorithm: v.optional(
-              v.picklist(values["Sources[].Decryption.Algorithm"]),
+              v.picklist(values["Source.Decryption.Algorithm"]),
             ),
             /** A 128-bit, 16-byte hex value represented by a 32-character string, to be used with the key for encrypting content. */
             ConstantInitializationVector: v.optional(v.string()),
@@ -652,7 +450,7 @@ const mediaConnectFlowItems = {
             DeviceId: v.optional(v.string()),
             /** The type of key that is used for the encryption. */
             KeyType: v.optional(
-              v.picklist(values["Sources[].Decryption.KeyType"]),
+              v.picklist(values["Source.Decryption.KeyType"]),
             ),
             /** The Amazon Web Services Region that the API Gateway proxy endpoint was created in. */
             Region: v.optional(v.string()),
@@ -688,9 +486,7 @@ const mediaConnectFlowItems = {
             v.object({
               /** The format that was used to encode the data. */
               EncodingName: v.picklist(
-                values[
-                  "Sources[].MediaStreamSourceConfigurations[].EncodingName"
-                ],
+                values["Source.MediaStreamSourceConfigurations[].EncodingName"],
               ),
               /** The media streams that you want to associate with the source. */
               InputConfigurations: v.optional(
@@ -716,7 +512,7 @@ const mediaConnectFlowItems = {
         /** The name of the source. */
         Name: v.optional(v.string()),
         /** The protocol that is used by the source. */
-        Protocol: v.optional(v.picklist(values["Sources[].Protocol"])),
+        Protocol: v.optional(v.picklist(values["Source.Protocol"])),
         /** The port that the flow uses to send outbound requests to initiate connection with the sender. */
         SenderControlPort: v.optional(v.pipe(v.number(), v.integer())),
         /** The IP address that the flow communicates with to initiate connection with the sender. */
@@ -725,8 +521,6 @@ const mediaConnectFlowItems = {
         SourceListenerAddress: v.optional(v.string()),
         /** Source port for SRT-caller protocol. */
         SourceListenerPort: v.optional(v.pipe(v.number(), v.integer())),
-        /** The stream ID that you want to use for this transport. */
-        StreamId: v.optional(v.string()),
         /** The name of the VPC interface to use for this source. */
         VpcInterfaceName: v.optional(v.string()),
         /** The range of IP addresses that should be allowed to contribute content to your source. */
@@ -766,7 +560,7 @@ const mediaConnectFlowItems = {
         SourceTags: v.optional(v.record(v.string(), v.string())),
         /** Indicates whether to enable or disable router integration when setting a flow source. */
         RouterIntegrationState: v.optional(
-          v.picklist(values["Sources[].RouterIntegrationState"]),
+          v.picklist(values["Source.RouterIntegrationState"]),
         ),
         /** The decryption configuration for the flow source when router integration is enabled. */
         RouterIntegrationTransitDecryption: v.optional(
@@ -775,7 +569,7 @@ const mediaConnectFlowItems = {
             EncryptionKeyType: v.optional(
               v.picklist(
                 values[
-                  "Sources[].RouterIntegrationTransitDecryption.EncryptionKeyType"
+                  "Source.RouterIntegrationTransitDecryption.EncryptionKeyType"
                 ],
               ),
             ),
@@ -821,6 +615,226 @@ const mediaConnectFlowItems = {
           }),
         ),
       }),
+    ),
+  },
+  /** The settings for source failover. */
+  SourceFailoverConfig: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.object({
+      /** The type of failover you choose for this flow. */
+      FailoverMode: v.optional(
+        v.picklist(values["SourceFailoverConfig.FailoverMode"]),
+      ),
+      /** Search window time to look for dash-7 packets. */
+      RecoveryWindow: v.optional(v.pipe(v.number(), v.integer())),
+      /** The priority you want to assign to a source. */
+      SourcePriority: v.optional(
+        v.object({
+          /** The name of the source you choose as the primary source for this flow. */
+          PrimarySource: v.optional(v.string()),
+        }),
+      ),
+      /** The state of source failover on the flow. */
+      State: v.optional(v.picklist(values["SourceFailoverConfig.State"])),
+    }),
+  },
+  /** The sources that are assigned to the flow. */
+  Sources: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    rejectReplace: () =>
+      "Deploy can set Sources only on create. Keep the old value, and make the change in AWS.",
+    value: v.array(
+      v.pipe(
+        v.any(),
+        v.check(
+          (value) => value?.["StreamId"] === undefined,
+          "This resource doesn't support StreamId",
+        ),
+        v.object({
+          /** The type of encryption that is used on the content ingested from this source. */
+          Decryption: v.optional(
+            v.object({
+              /** The type of algorithm that is used for the encryption (such as aes128, aes192, or aes256). */
+              Algorithm: v.optional(
+                v.picklist(values["Sources[].Decryption.Algorithm"]),
+              ),
+              /** A 128-bit, 16-byte hex value represented by a 32-character string, to be used with the key for encrypting content. */
+              ConstantInitializationVector: v.optional(v.string()),
+              /** The value of one of the devices that you configured with your digital rights management (DRM) platform key provider. */
+              DeviceId: v.optional(v.string()),
+              /** The type of key that is used for the encryption. */
+              KeyType: v.optional(
+                v.picklist(values["Sources[].Decryption.KeyType"]),
+              ),
+              /** The Amazon Web Services Region that the API Gateway proxy endpoint was created in. */
+              Region: v.optional(v.string()),
+              /** An identifier for the content. */
+              ResourceId: v.optional(v.string()),
+              /** The ARN of the role that you created during setup (when you set up MediaConnect as a trusted entity). */
+              RoleArn: v.string(),
+              /** The ARN of the secret that you created in Secrets Manager to store the encryption key. */
+              SecretArn: v.optional(v.string()),
+              /** The URL from the API Gateway proxy that you set up to talk to your key server. */
+              Url: v.optional(v.string()),
+            }),
+          ),
+          /** A description for the source. */
+          Description: v.optional(v.string()),
+          /**
+           * The ARN of the entitlement that allows you to subscribe to this flow.
+           *
+           * Constraint: matching ^arn:.+:mediaconnect.+:entitlement:.+$
+           */
+          EntitlementArn: v.optional(v.string()),
+          /** The port that the flow will be listening on for incoming content. */
+          IngestPort: v.optional(v.pipe(v.number(), v.integer())),
+          /** The smoothing max bitrate (in bps) for RIST, RTP, and RTP-FEC streams. */
+          MaxBitrate: v.optional(v.pipe(v.number(), v.integer())),
+          /** The maximum latency in milliseconds. */
+          MaxLatency: v.optional(v.pipe(v.number(), v.integer())),
+          /** The size of the buffer (in milliseconds) to use to sync incoming source data. */
+          MaxSyncBuffer: v.optional(v.pipe(v.number(), v.integer())),
+          /** The media streams that are associated with the source, and the parameters for those associations. */
+          MediaStreamSourceConfigurations: v.optional(
+            v.array(
+              v.object({
+                /** The format that was used to encode the data. */
+                EncodingName: v.picklist(
+                  values[
+                    "Sources[].MediaStreamSourceConfigurations[].EncodingName"
+                  ],
+                ),
+                /** The media streams that you want to associate with the source. */
+                InputConfigurations: v.optional(
+                  v.array(
+                    v.object({
+                      /** The port that you want the flow to listen on for an incoming media stream. */
+                      InputPort: v.pipe(v.number(), v.integer()),
+                      /** The VPC interface that you want to use for the incoming media stream. */
+                      Interface: v.object({
+                        /** The name of the VPC interface. */
+                        Name: v.string(),
+                      }),
+                    }),
+                  ),
+                ),
+                /** The name of the media stream. */
+                MediaStreamName: v.string(),
+              }),
+            ),
+          ),
+          /** The minimum latency in milliseconds for SRT-based streams. */
+          MinLatency: v.optional(v.pipe(v.number(), v.integer())),
+          /** The name of the source. */
+          Name: v.optional(v.string()),
+          /** The protocol that is used by the source. */
+          Protocol: v.optional(v.picklist(values["Sources[].Protocol"])),
+          /** The port that the flow uses to send outbound requests to initiate connection with the sender. */
+          SenderControlPort: v.optional(v.pipe(v.number(), v.integer())),
+          /** The IP address that the flow communicates with to initiate connection with the sender. */
+          SenderIpAddress: v.optional(v.string()),
+          /** Source IP or domain name for SRT-caller protocol. */
+          SourceListenerAddress: v.optional(v.string()),
+          /** Source port for SRT-caller protocol. */
+          SourceListenerPort: v.optional(v.pipe(v.number(), v.integer())),
+          /** The name of the VPC interface to use for this source. */
+          VpcInterfaceName: v.optional(v.string()),
+          /** The range of IP addresses that should be allowed to contribute content to your source. */
+          WhitelistCidr: v.optional(v.string()),
+          /** The source configuration for cloud flows receiving a stream from a bridge. */
+          GatewayBridgeSource: v.optional(
+            v.object({
+              /**
+               * The ARN of the bridge feeding this flow.
+               *
+               * Constraint: matching ^arn:.+:mediaconnect.+:bridge:.+$
+               */
+              BridgeArn: v.string(),
+              /** The name of the VPC interface attachment to use for this bridge source. */
+              VpcInterfaceAttachment: v.optional(
+                v.object({
+                  /** The name of the VPC interface to use for this resource. */
+                  VpcInterfaceName: v.optional(v.string()),
+                }),
+              ),
+            }),
+          ),
+          /** The settings for the NDI® source. */
+          NdiSourceSettings: v.optional(
+            v.object({
+              /** The exact name of an existing NDI sender that's registered with your discovery server. */
+              SourceName: v.optional(v.string()),
+              /**
+               * The audio reference level of the NDI sender, in decibels relative to full scale (dBFS).
+               *
+               * Constraint: -40 to 0
+               */
+              AudioReferenceLevel: v.optional(v.pipe(v.number(), v.integer())),
+            }),
+          ),
+          /** The key-value pairs that can be used to tag and organize the source. */
+          SourceTags: v.optional(v.record(v.string(), v.string())),
+          /** Indicates whether to enable or disable router integration when setting a flow source. */
+          RouterIntegrationState: v.optional(
+            v.picklist(values["Sources[].RouterIntegrationState"]),
+          ),
+          /** The decryption configuration for the flow source when router integration is enabled. */
+          RouterIntegrationTransitDecryption: v.optional(
+            v.object({
+              /** The type of encryption key to use for flow transit encryption. */
+              EncryptionKeyType: v.optional(
+                v.picklist(
+                  values[
+                    "Sources[].RouterIntegrationTransitDecryption.EncryptionKeyType"
+                  ],
+                ),
+              ),
+              /** The configuration details for the encryption key. */
+              EncryptionKeyConfiguration: v.union([
+                v.strictObject({
+                  SecretsManager: v.object({
+                    /**
+                     * The ARN of the Secrets Manager secret used for transit encryption.
+                     *
+                     * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
+                     */
+                    SecretArn: v.string(),
+                    /**
+                     * The ARN of the IAM role assumed by MediaConnect to access the Secrets Manager secret.
+                     *
+                     * Constraint: matching ^arn:(aws[a-zA-Z-]*):iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@-]+$
+                     */
+                    RoleArn: v.string(),
+                  }),
+                }),
+                v.strictObject({
+                  Automatic: v.object({}),
+                }),
+              ]),
+            }),
+          ),
+          /** The settings for the RTMP (Real-Time Messaging Protocol) source. */
+          RtmpPushSettings: v.optional(
+            v.object({
+              /** The configuration settings for the application and stream names. */
+              NamingConfiguration: v.pipe(
+                v.any(),
+                v.check(
+                  (value) => value?.["Manual"] === undefined,
+                  "This resource doesn't support Manual",
+                ),
+                v.strictObject({
+                  /** The naming configuration where MediaConnect generates the application and stream names. */
+                  Automatic: v.object({}),
+                }),
+              ),
+            }),
+          ),
+        }),
+      ),
     ),
   },
   /** The VPC interfaces you want on the flow. */

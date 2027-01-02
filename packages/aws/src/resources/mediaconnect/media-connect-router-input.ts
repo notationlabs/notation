@@ -254,44 +254,49 @@ const mediaConnectRouterInputItems = {
               }),
             }),
             v.strictObject({
-              SrtCaller: v.object({
-                /** The source IP address for the SRT protocol in caller mode. */
-                SourceAddress: v.string(),
-                /**
-                 * The source port number for the SRT protocol in caller mode.
-                 *
-                 * Constraint: 1024 to 65535
-                 */
-                SourcePort: v.pipe(v.number(), v.integer()),
-                /**
-                 * The minimum latency in milliseconds for the SRT protocol in caller mode.
-                 *
-                 * Constraint: 10 to 10000
-                 */
-                MinimumLatencyMilliseconds: v.pipe(v.number(), v.integer()),
-                /** The stream ID for the SRT protocol in caller mode. */
-                StreamId: v.optional(v.string()),
-                /** Specifies the decryption settings for an SRT caller input, including the encryption key configuration and associated parameters. */
-                DecryptionConfiguration: v.optional(
-                  v.object({
-                    /** Specifies the encryption key configuration used for decrypting SRT streams, including the key source and associated credentials. */
-                    EncryptionKey: v.object({
-                      /**
-                       * The ARN of the Secrets Manager secret used for transit encryption.
-                       *
-                       * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
-                       */
-                      SecretArn: v.string(),
-                      /**
-                       * The ARN of the IAM role assumed by MediaConnect to access the Secrets Manager secret.
-                       *
-                       * Constraint: matching ^arn:(aws[a-zA-Z-]*):iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@-]+$
-                       */
-                      RoleArn: v.string(),
-                    }),
-                  }),
+              SrtCaller: v.pipe(
+                v.any(),
+                v.check(
+                  (value) => value?.["StreamId"] === undefined,
+                  "This resource doesn't support StreamId",
                 ),
-              }),
+                v.object({
+                  /** The source IP address for the SRT protocol in caller mode. */
+                  SourceAddress: v.string(),
+                  /**
+                   * The source port number for the SRT protocol in caller mode.
+                   *
+                   * Constraint: 1024 to 65535
+                   */
+                  SourcePort: v.pipe(v.number(), v.integer()),
+                  /**
+                   * The minimum latency in milliseconds for the SRT protocol in caller mode.
+                   *
+                   * Constraint: 10 to 10000
+                   */
+                  MinimumLatencyMilliseconds: v.pipe(v.number(), v.integer()),
+                  /** Specifies the decryption settings for an SRT caller input, including the encryption key configuration and associated parameters. */
+                  DecryptionConfiguration: v.optional(
+                    v.object({
+                      /** Specifies the encryption key configuration used for decrypting SRT streams, including the key source and associated credentials. */
+                      EncryptionKey: v.object({
+                        /**
+                         * The ARN of the Secrets Manager secret used for transit encryption.
+                         *
+                         * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
+                         */
+                        SecretArn: v.string(),
+                        /**
+                         * The ARN of the IAM role assumed by MediaConnect to access the Secrets Manager secret.
+                         *
+                         * Constraint: matching ^arn:(aws[a-zA-Z-]*):iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@-]+$
+                         */
+                        RoleArn: v.string(),
+                      }),
+                    }),
+                  ),
+                }),
+              ),
             }),
             v.strictObject({
               Rtp: v.object({
@@ -463,44 +468,49 @@ const mediaConnectRouterInputItems = {
                 }),
               }),
               v.strictObject({
-                SrtCaller: v.object({
-                  /** The source IP address for the SRT protocol in caller mode. */
-                  SourceAddress: v.string(),
-                  /**
-                   * The source port number for the SRT protocol in caller mode.
-                   *
-                   * Constraint: 1024 to 65535
-                   */
-                  SourcePort: v.pipe(v.number(), v.integer()),
-                  /**
-                   * The minimum latency in milliseconds for the SRT protocol in caller mode.
-                   *
-                   * Constraint: 10 to 10000
-                   */
-                  MinimumLatencyMilliseconds: v.pipe(v.number(), v.integer()),
-                  /** The stream ID for the SRT protocol in caller mode. */
-                  StreamId: v.optional(v.string()),
-                  /** Specifies the decryption settings for an SRT caller input, including the encryption key configuration and associated parameters. */
-                  DecryptionConfiguration: v.optional(
-                    v.object({
-                      /** Specifies the encryption key configuration used for decrypting SRT streams, including the key source and associated credentials. */
-                      EncryptionKey: v.object({
-                        /**
-                         * The ARN of the Secrets Manager secret used for transit encryption.
-                         *
-                         * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
-                         */
-                        SecretArn: v.string(),
-                        /**
-                         * The ARN of the IAM role assumed by MediaConnect to access the Secrets Manager secret.
-                         *
-                         * Constraint: matching ^arn:(aws[a-zA-Z-]*):iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@-]+$
-                         */
-                        RoleArn: v.string(),
-                      }),
-                    }),
+                SrtCaller: v.pipe(
+                  v.any(),
+                  v.check(
+                    (value) => value?.["StreamId"] === undefined,
+                    "This resource doesn't support StreamId",
                   ),
-                }),
+                  v.object({
+                    /** The source IP address for the SRT protocol in caller mode. */
+                    SourceAddress: v.string(),
+                    /**
+                     * The source port number for the SRT protocol in caller mode.
+                     *
+                     * Constraint: 1024 to 65535
+                     */
+                    SourcePort: v.pipe(v.number(), v.integer()),
+                    /**
+                     * The minimum latency in milliseconds for the SRT protocol in caller mode.
+                     *
+                     * Constraint: 10 to 10000
+                     */
+                    MinimumLatencyMilliseconds: v.pipe(v.number(), v.integer()),
+                    /** Specifies the decryption settings for an SRT caller input, including the encryption key configuration and associated parameters. */
+                    DecryptionConfiguration: v.optional(
+                      v.object({
+                        /** Specifies the encryption key configuration used for decrypting SRT streams, including the key source and associated credentials. */
+                        EncryptionKey: v.object({
+                          /**
+                           * The ARN of the Secrets Manager secret used for transit encryption.
+                           *
+                           * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
+                           */
+                          SecretArn: v.string(),
+                          /**
+                           * The ARN of the IAM role assumed by MediaConnect to access the Secrets Manager secret.
+                           *
+                           * Constraint: matching ^arn:(aws[a-zA-Z-]*):iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@-]+$
+                           */
+                          RoleArn: v.string(),
+                        }),
+                      }),
+                    ),
+                  }),
+                ),
               }),
               v.strictObject({
                 Rtp: v.object({
@@ -665,44 +675,49 @@ const mediaConnectRouterInputItems = {
                 }),
               }),
               v.strictObject({
-                SrtCaller: v.object({
-                  /** The source IP address for the SRT protocol in caller mode. */
-                  SourceAddress: v.string(),
-                  /**
-                   * The source port number for the SRT protocol in caller mode.
-                   *
-                   * Constraint: 1024 to 65535
-                   */
-                  SourcePort: v.pipe(v.number(), v.integer()),
-                  /**
-                   * The minimum latency in milliseconds for the SRT protocol in caller mode.
-                   *
-                   * Constraint: 10 to 10000
-                   */
-                  MinimumLatencyMilliseconds: v.pipe(v.number(), v.integer()),
-                  /** The stream ID for the SRT protocol in caller mode. */
-                  StreamId: v.optional(v.string()),
-                  /** Specifies the decryption settings for an SRT caller input, including the encryption key configuration and associated parameters. */
-                  DecryptionConfiguration: v.optional(
-                    v.object({
-                      /** Specifies the encryption key configuration used for decrypting SRT streams, including the key source and associated credentials. */
-                      EncryptionKey: v.object({
-                        /**
-                         * The ARN of the Secrets Manager secret used for transit encryption.
-                         *
-                         * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
-                         */
-                        SecretArn: v.string(),
-                        /**
-                         * The ARN of the IAM role assumed by MediaConnect to access the Secrets Manager secret.
-                         *
-                         * Constraint: matching ^arn:(aws[a-zA-Z-]*):iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@-]+$
-                         */
-                        RoleArn: v.string(),
-                      }),
-                    }),
+                SrtCaller: v.pipe(
+                  v.any(),
+                  v.check(
+                    (value) => value?.["StreamId"] === undefined,
+                    "This resource doesn't support StreamId",
                   ),
-                }),
+                  v.object({
+                    /** The source IP address for the SRT protocol in caller mode. */
+                    SourceAddress: v.string(),
+                    /**
+                     * The source port number for the SRT protocol in caller mode.
+                     *
+                     * Constraint: 1024 to 65535
+                     */
+                    SourcePort: v.pipe(v.number(), v.integer()),
+                    /**
+                     * The minimum latency in milliseconds for the SRT protocol in caller mode.
+                     *
+                     * Constraint: 10 to 10000
+                     */
+                    MinimumLatencyMilliseconds: v.pipe(v.number(), v.integer()),
+                    /** Specifies the decryption settings for an SRT caller input, including the encryption key configuration and associated parameters. */
+                    DecryptionConfiguration: v.optional(
+                      v.object({
+                        /** Specifies the encryption key configuration used for decrypting SRT streams, including the key source and associated credentials. */
+                        EncryptionKey: v.object({
+                          /**
+                           * The ARN of the Secrets Manager secret used for transit encryption.
+                           *
+                           * Constraint: matching ^arn:(aws[a-zA-Z-]*):secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[a-zA-Z0-9/_+=.@-]+$
+                           */
+                          SecretArn: v.string(),
+                          /**
+                           * The ARN of the IAM role assumed by MediaConnect to access the Secrets Manager secret.
+                           *
+                           * Constraint: matching ^arn:(aws[a-zA-Z-]*):iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@-]+$
+                           */
+                          RoleArn: v.string(),
+                        }),
+                      }),
+                    ),
+                  }),
+                ),
               }),
             ]),
           ),
@@ -912,7 +927,10 @@ const readParams = (output: NonNullable<GetRouterInputOutput>) => ({
   Name: output.RouterInput?.Name,
   Configuration: withoutOutputs(output.RouterInput?.Configuration, [
     "Standard.ProtocolConfiguration.RtmpPush.NamingConfiguration.Manual",
+    "Standard.ProtocolConfiguration.SrtCaller.StreamId",
     "Failover.ProtocolConfigurations[].RtmpPush.NamingConfiguration.Manual",
+    "Failover.ProtocolConfigurations[].SrtCaller.StreamId",
+    "Merge.ProtocolConfigurations[].SrtCaller.StreamId",
   ]),
   MaximumBitrate: output.RouterInput?.MaximumBitrate,
   RoutingScope: output.RouterInput?.RoutingScope,

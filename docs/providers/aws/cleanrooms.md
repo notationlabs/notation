@@ -73,7 +73,14 @@ export const membership = new CleanRoomsMembership("research", {
 });
 ```
 
-**A membership that you delete can't be created again.** Your account leaves the collaboration and can't rejoin. If your account pays for the queries, nobody can run queries in the collaboration any more. The creator of a collaboration can't delete its own membership without deleting the collaboration. Delete everything else in the membership first.
+**A membership that you delete can't be created again.** Your account leaves the collaboration and can't rejoin. If your account pays for the queries, nobody can run queries in the collaboration any more. Delete everything else in the membership first.
+
+**Destroy can't remove a collaboration together with your own membership in it**, as in this example. AWS lets the creator leave only by deleting the collaboration, but destroy deletes the membership first, because it depends on the collaboration. AWS refuses that, so destroy fails and keeps both. To remove them:
+
+1. Delete the collaboration in AWS. After that, no member can run queries or receive results in it.
+2. Run `notation destroy` again.
+
+AWS doesn't document how it answers requests for a collaboration that was deleted, so the second destroy might still fail with an access error.
 
 | Parameter                       | Description                                                   |
 | :------------------------------ | :------------------------------------------------------------ |
