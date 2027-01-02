@@ -988,6 +988,102 @@ describe("what an AWS service does without a word", () => {
     );
   });
 
+  it("reads the key before a create that overwrites or returns an existing resource", () => {
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    const race = {
+      acceptCreateRace: {
+        createEvidence: "The name is the whole key.",
+        readEvidence: "Both calls accept only a name.",
+      },
+    };
+    create.onCreateIfExists = {
+      sameInput: "refused",
+      differentInput: "refused",
+    };
+    expect(() => choose(b, race)).toThrow("Leave out acceptCreateRace");
+
+    create.onCreateIfExists = { sameInput: "kept", differentInput: "changed" };
+    expect(() => choose(b)).toThrow(
+      /can adopt or change an existing resource. If .+ set acceptCreateRace/,
+    );
+    const code = choose(b, race);
+    expect(code).toMatch(
+      /const existing = await readOutput\(params\)[^]+Refusing to take over an existing[^]+createScheduleGroup\(createRequest/,
+    );
+    expect(code).toContain("requireCreateResult: true");
+    expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
+      "If someone else creates it between the read and the create, deploy overwrites it or takes it over.",
+    );
+    create.readLag = { seconds: 45 } as never;
+    expect(choose(b, race).replace(/\s+\*?\s*/g, " ")).toContain(
+      "created in the last 45 seconds",
+    );
+
+    const lagging = { ...race, readLagsCreate: true };
+    create.readLag = undefined;
+    expect(choose(b, lagging).replace(/\s+\*?\s*/g, " ")).toContain(
+      "created a short time before.",
+    );
+    create.readLag = { seconds: 45 } as never;
+    expect(
+      choose(b, { ...race, readLagSeconds: 60 }).replace(/\s+\*?\s*/g, " "),
+    ).toContain("created in the last 60 seconds");
+
+    // The read can't find a resource with another key.
+    const lookup = { fields: ["State"], unique: true };
+    b.identity.lookups = [lookup as never];
+    expect(() => choose(b, race)).toThrow("another key and the same State");
+    delete b.identity.lookups;
+    create.onCreateIfExists.conflicts = ["The sources disagree."] as never;
+    expect(() => choose(b, race)).toThrow(/change an existing resource\.$/);
+
+    // The blueprint doesn't say what a repeated create does.
+    create.onCreateIfExists = { differentInput: "refused" };
+    create.notes = [];
+    called(b, "CreateScheduleGroup").notes = [];
+    expect(choose(b)).not.toContain("takes it over");
+    expect(choose(b, race)).toContain("requireCreateResult: true");
+    create.notes = [
+      { behaviour: "It may be idempotent.", conflicts: ["S1, S2"] } as never,
+    ];
+    expect(() => choose(b)).toThrow("set acceptCreateRace.createEvidence");
+    create.notes = [];
+
+    delete create.onCreateIfExists;
+    called(b, "CreateScheduleGroup").name = "PutScheduleGroup";
+    create.steps[0]!.oneOfCalls = ["PutScheduleGroup"];
+    expect(() => choose(b)).toThrow(
+      /with an upsert. If .+ set acceptCreateRace/,
+    );
+    expect(choose(b, race)).toContain("Refusing to take over an existing");
+
+    b.identity.fields = ["Arn"];
+    for (const name of ["GetScheduleGroup", "DeleteScheduleGroup"]) {
+      called(b, name).sends = [{ path: "Name", field: "Arn" }];
+    }
+    expect(() => choose(b, race)).toThrow(
+      "needs a key that the config contains",
+    );
+  });
+
+  it("refuses to overwrite a setting of a whole account, or to delete by creating", () => {
+    const acceptCreateRace = { createEvidence: "One.", readEvidence: "Two." };
+    const b = structuredClone(scheduleGroup);
+    const create = b.operations.find((op) => op.name === "create")!;
+    create.onCreateIfExists = { sameInput: "kept", differentInput: "changed" };
+    const account: typeof b = JSON.parse(
+      JSON.stringify(b).replaceAll('"Name"', '"AccountId"'),
+    );
+    expect(() => choose(account, { acceptCreateRace })).toThrow(
+      "Cannot establish ownership of a shared setting",
+    );
+    b.operations.find((op) => op.name === "delete")!.steps = create.steps;
+    expect(() => choose(b, { acceptCreateRace })).toThrow(
+      "Cannot establish ownership with an upsert.",
+    );
+  });
+
   it("sends a new token if a create returns a resource only for a repeated token", () => {
     const b = structuredClone(scheduleGroup);
     const create = b.operations.find((op) => op.name === "create")!;
