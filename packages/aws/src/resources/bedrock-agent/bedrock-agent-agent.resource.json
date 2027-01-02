@@ -1,0 +1,26 @@
+{
+  "blueprint": "aws/bedrock-agent/agent",
+  "level": "untested",
+  "deletes": "agent, with its versions and aliases",
+  "createCall": "CreateAgent",
+  "updateCalls": ["UpdateAgent"],
+  "newKeyEvidence": "The blueprint says that AWS assigns agentId, and that the client token identifies retries of the same request. The resource never repeats a token, and the blueprint lists ConflictException with status 409 for CreateAgent as a refusal.",
+  "omitRequests": ["clientToken", "skipResourceInUseCheck"],
+  "tags": {
+    "resource": "agentArn"
+  },
+  "fields": {
+    "agentResourceRoleArn": {
+      "external": true
+    },
+    "customerEncryptionKeyArn": {
+      "external": true
+    },
+    "guardrailConfiguration": {
+      "external": true
+    }
+  },
+  "omitFields": [
+    "promptOverrideConfiguration.promptConfigurations[].additionalModelRequestFields"
+  ]
+}

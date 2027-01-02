@@ -18,6 +18,7 @@ export {
   recordSecretValue,
   scrubError,
   scrubSecretValues,
+  valueScrubber,
 } from "./secret-values";
 export {
   assertId,

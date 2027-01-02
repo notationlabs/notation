@@ -1,0 +1,45 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/gateway-target",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records targetId as the unique identifier that CreateGatewayTarget returns for the created resource. Its only documented link to an earlier request is clientToken, which the resource never repeats, and the blueprint lists ConflictException with status 409 for a conflict.",
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "gatewayIdentifier": {
+      "external": true
+    },
+    "targetConfiguration": {
+      "external": true
+    },
+    "credentialProviderConfigurations": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes CredentialProviderConfigurations. Set the value that you want instead."
+    },
+    "privateEndpoint": {
+      "external": true,
+      "rejectClear": "AWS doesn't document how an update removes PrivateEndpoint. Set the value that you want instead."
+    },
+    "certificateConfigurations": {
+      "external": true
+    },
+    "name": {
+      "rejectClear": "AWS doesn't document how an update removes Name. Set the value that you want instead."
+    },
+    "description": {
+      "rejectClear": "AWS doesn't document how an update removes Description. Set the value that you want instead."
+    },
+    "metadataConfiguration": {
+      "rejectClear": "AWS doesn't document how an update removes MetadataConfiguration. Set the value that you want instead."
+    }
+  },
+  "omitFields": [
+    "targetConfiguration.mcp.connector.configurations[].parameterValues",
+    "targetConfiguration.http.passthrough.staticQueryParameters",
+    "credentialProviderConfigurations[].credentialProvider.oauthCredentialProvider.customParameters"
+  ],
+  "secrets": {
+    "targetConfiguration.http.passthrough.staticQueryParameters": true,
+    "credentialProviderConfigurations[].credentialProvider.oauthCredentialProvider.customParameters": true
+  },
+  "waitForDelete": true
+}

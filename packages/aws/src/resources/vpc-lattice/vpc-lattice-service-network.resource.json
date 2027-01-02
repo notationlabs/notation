@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/vpc-lattice/service-network",
+  "level": "untested",
+  "deletes": "policies and access log subscriptions",
+  "omitRequests": ["clientToken"],
+  "newKeyEvidence": "The blueprint says that a retry needs the same clientToken to avoid repeating the action. The resource never reuses a token, so each successful CreateServiceNetwork makes a new service network with an ID from AWS. The documented answer for a conflict is ConflictException.",
+  "outputs": ["arn"]
+}
