@@ -39,6 +39,8 @@ export function createRuntime(
   options: {
     maxOperationAttempts?: number;
     crashAfterStep?: string;
+    /** The run in which it crashes. Without it, the first one that reaches the step. */
+    crashInRun?: string;
     /**
      * Fails the effect settle with this number, from 1, as if the process
      * died after perform.
@@ -84,6 +86,7 @@ export function createRuntime(
             sqliteRuntime.heap,
             options.crashAfterStep,
             processes,
+            options.crashInRun,
           )
         : sqliteRuntime.heap,
     ),
@@ -244,6 +247,7 @@ class CrashAfterWriteHeap implements HeapClient {
     private readonly inner: HeapClient,
     private readonly crashAfterStep: string,
     private readonly crash: ProcessCrash,
+    private readonly run?: string,
   ) {}
 
   readStep(params: { executionId: string; stepKey: string }) {
@@ -267,6 +271,7 @@ class CrashAfterWriteHeap implements HeapClient {
     if (
       !this.#crashed &&
       params.stepKey === this.crashAfterStep &&
+      (this.run === undefined || params.lease.executionId === this.run) &&
       params.done
     ) {
       this.#crashed = true;

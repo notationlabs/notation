@@ -73,13 +73,14 @@ it("sends the values to the provider, and keeps only hashes", async () => {
     "Secret",
   ]);
   await runtime.nextProcess("update", [pinned("private-pin", change)]);
-  // State no longer has the old Secret, and the code still has the keys.
+  // State has only a hash of the old Secret, which the code no longer has. The
+  // read before the update gets the value from the provider.
   expect(cloud.takeCalls()).toEqual([
     [
       "update",
       "app",
       change,
-      expect.not.objectContaining({ Secret: expect.anything() }),
+      expect.objectContaining({ Secret: "private-secret" }),
     ],
   ]);
 

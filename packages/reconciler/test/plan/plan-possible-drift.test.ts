@@ -261,7 +261,7 @@ it("shows it when the other resource is replaced and gets the same revision", as
   runtime.close();
 });
 
-it("plans an update, without a read, when a known change makes the update certain", async () => {
+it("leaves drift that needs a replace to the next deploy when a known change makes the update certain", async () => {
   const { world, runtime } = await start({});
   world.live.get("b")!.from = "changed";
   const { nodes, planReads, calls } = await planAndDeploy(world, runtime, () =>
@@ -270,7 +270,7 @@ it("plans an update, without a read, when a known change makes the update certai
 
   expect(nodes.b).toMatchObject({ decision: "update" });
   expect(nodes.c).toMatchObject({ decision: "noop" });
-  expect(planReads).toEqual(["c"]);
+  expect(planReads).toEqual(["a", "b", "c"]);
   expect(calls).toEqual(["update a", "update b"]);
   runtime.close();
 });

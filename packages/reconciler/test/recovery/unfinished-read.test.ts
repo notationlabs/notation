@@ -37,6 +37,8 @@ function createWorld(appId = "app", { protect = false } = {}) {
   const calls: string[] = [];
   /** The names whose read fails. */
   const unreadable = new Set<string>();
+  /** Deploy reads a resource before an update too, and that read works. */
+  const unreadableOnceUpdated = new Set<string>();
   /** Values that the read of a name returns in place of the real ones. */
   const replies = new Map<string, Record<string, unknown>>();
   /** How often each name was created. */
@@ -124,6 +126,7 @@ function createWorld(appId = "app", { protect = false } = {}) {
         { label, from = "", sources = [] }: any,
       ) => {
         calls.push(`update ${name}`);
+        if (unreadableOnceUpdated.has(name)) unreadable.add(name);
         Object.assign(live.get(name)!, {
           label,
           from,
@@ -159,6 +162,7 @@ function createWorld(appId = "app", { protect = false } = {}) {
     live,
     calls,
     unreadable,
+    unreadableOnceUpdated,
     replies,
     declare,
     registry: createResourceRegistry([Item]),
@@ -189,7 +193,7 @@ async function withUnreadUpdate(options: { driftDetection?: boolean } = {}) {
   await runtime.deploy("first", world.declare("1"));
   await runtime.deploy("second", world.declare("1"));
   expect(world.live.get("p")!.sources).toEqual(["arn:app:1"]);
-  world.unreadable.add("app");
+  world.unreadableOnceUpdated.add("app");
   await expect(runtime.deploy("third", world.declare("2"))).rejects.toThrow(
     "cannot read app",
   );
