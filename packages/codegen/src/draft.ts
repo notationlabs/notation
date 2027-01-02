@@ -504,13 +504,16 @@ export function generate(
   const otherPaths = new Set<string>();
   function operation(lifecycle: Lifecycle, selected?: string): DraftOperation {
     // A read can find the resource in a list. The decisions can choose the
-    // list if the read doesn't take the key that they choose.
+    // list if the read doesn't take the key that they choose, or if the read
+    // can't tell that the resource is missing and the list needs its parent.
     const lists =
       lifecycle === "read"
         ? context.operations.get("list" as Lifecycle)
         : undefined;
     const declared =
-      selected && spec.key && lists?.steps[0]?.oneOfCalls.includes(selected)
+      selected &&
+      (spec.key || (isSharedProvider(blueprint) && spec.keyFields.length)) &&
+      lists?.steps[0]?.oneOfCalls.includes(selected)
         ? lists
         : (context.operations.get(lifecycle) ?? lists);
     const op = declared && {
@@ -1041,8 +1044,13 @@ export function generate(
   ) {
     unsupported("Cannot establish ownership of a shared setting");
   }
+  const isReturned = (path: string) =>
+    create.call.returns.some(
+      (entry) => isMapped(entry) && entry.field === path,
+    );
   if (
-    assigned.length > 1 ||
+    (assigned.length > 1 &&
+      !(isSharedProvider(blueprint) && assigned.every(isReturned))) ||
     keys.some(
       (path) => inputs.includes(path) && index.get(path).role === "output",
     )
@@ -1640,7 +1648,9 @@ function keyFieldsProblem(
     index.get(path).role === "input" &&
     !index.get(path).updatedBy?.length;
   for (const path of spec.keyFields) {
-    if (blueprint.provider !== "AWS") return "keyFields is only for AWS";
+    if (blueprint.provider !== "AWS" && !isSharedProvider(blueprint)) {
+      return "keyFields isn't for Cloudflare";
+    }
     if (!index.has(path) || index.ancestors(path).length) {
       return `Unknown top-level field ${path} in keyFields`;
     }
@@ -1724,9 +1734,15 @@ function generatedParams(
     steps.some((step) => namesCall(step.oneOfCalls, call.name)),
   );
   const params = keyParams(context, inputs);
+  // The provider can generate a value that only an update could set, such as
+  // the domain of a service. It is an output if the resource has no such update.
+  const isGenerated = (path: string) =>
+    isSharedProvider(blueprint) &&
+    !inputs.includes(path) &&
+    !updates.some((op) => sentFields(index, op.call).includes(path));
   for (const path of spec.outputs) {
     if (
-      index.get(path).role !== "output" ||
+      (index.get(path).role !== "output" && !isGenerated(path)) ||
       keys.includes(path) ||
       path.includes(".")
     ) {
@@ -1747,7 +1763,7 @@ function generatedParams(
   for (const path of index.children("")) {
     if (keys.includes(path)) continue;
     const field = index.get(path);
-    if (field.role === "output") {
+    if (field.role === "output" || spec.outputs.includes(path)) {
       if (spec.outputs.includes(path)) {
         params.push({
           path,
@@ -4175,16 +4191,17 @@ function draftUpdate(
   return { value: draftOperation(context, operation, step), todos: [] };
 }
 
-// A key that the provider assigns is computed, and the create returns it.
-// Only the primary key can be, as the create returns only that part of the
-// key.
+// A key that the provider assigns is computed, and the create returns it. The
+// create of some providers also returns a parent that it doesn't take, such as
+// the project of a service. Each such part is then a primary key, as the
+// create returns only primary keys.
 function keyParams(context: Context, inputs?: string[]): Param[] {
   const { blueprint, index, keys } = context;
   return keys.map((path, i) => {
     const field = index.get(path);
     const primary = i === keys.length - 1;
     const assigned = inputs ? !inputs.includes(path) : field.role === "output";
-    if (assigned && !primary) {
+    if (assigned && !primary && !(inputs && isSharedProvider(blueprint))) {
       throw new Error(
         `${blueprint.provider} assigns ${path} and ${keys.at(-1)}, but it can assign only one field of the key`,
       );
@@ -4194,7 +4211,7 @@ function keyParams(context: Context, inputs?: string[]): Param[] {
       path,
       field,
       propertyType: assigned ? "computed" : "param",
-      role: primary ? "primaryKey" : "secondaryKey",
+      role: primary || assigned ? "primaryKey" : "secondaryKey",
       required: true,
       immutable: true,
       todos: [],
@@ -5744,9 +5761,10 @@ function listPage(
   // list only with evidence. Otherwise it could hide the resource.
   if (spec?.completeList) return page;
   // Such as `includeDeleted`, which hides entries if it's left out.
+  // So can one for a field of the resource, such as `isEphemeral`.
   const hides = call.sends.some(
     (entry) =>
-      !isMapped(entry) &&
+      (!isMapped(entry) || spec?.omitRequests.includes(entry.path)) &&
       entry.path !== sent &&
       !/^(after|before|first|last|limit|per_?page|page_?size)$/i.test(
         entry.path,
@@ -7585,7 +7603,14 @@ function readParams(
       const whole = secrets.length
         ? `withSecrets(${input}, config?.${param.name}, ${JSON.stringify(secrets)})`
         : input;
-      return `  ${param.name}: ${whole}${unset === undefined ? "" : ` ?? ${JSON.stringify(unset)}`},`;
+      // A provider can return null for a value that the resource doesn't have.
+      const isGenerated =
+        context.spec &&
+        param.propertyType === "computed" &&
+        !param.role &&
+        (param.field.role === "input" || isSharedProvider(context.blueprint));
+      const otherwise = isGenerated ? "undefined" : JSON.stringify(unset);
+      return `  ${param.name}: ${whole}${otherwise === undefined ? "" : ` ?? ${otherwise}`},`;
     });
   const config = entries.some((entry) => entry.includes("config?."))
     ? `, config?: ${context.name}CreateParams`
@@ -7769,9 +7794,12 @@ function operationBodies(
       return ["throw mapToStandardError(error);"];
     }
     matchError = true;
+    // A GraphQL API answers 200 for a missing resource too. So a 404 comes from
+    // something in front of it, and says nothing about the resource.
     const isStrict =
-      spec?.notFoundEvidence === false && !handlesNotFound(context, operation);
-    if (isStrict && operation !== remove && spec.parentCall) {
+      (spec?.notFoundEvidence === false || isGraphql(operation.call)) &&
+      !handlesNotFound(context, operation);
+    if (isStrict && operation !== remove && spec?.parentCall) {
       const parent = context.blueprint.calls.find(
         ({ name }) => name === spec.parentCall,
       )!;
@@ -8432,7 +8460,8 @@ function listSearch(
     ? `{ ${request ? `...${request}, ` : ""}${page.sent}: token }`
     : (request ?? "{}");
   const answer = [
-    `entries: ${listed}`,
+    // Without a list, a GraphQL answer can't show that the resource is missing.
+    `entries: ${isGraphql(call) ? `${listed.includes("&&") ? `(${listed})` : listed} ?? undefined` : listed}`,
     ...(next ? [`next: ${next}`] : []),
     ...(page?.more ? [`more: ${inPage(page.more)}`] : []),
     ...(taken ? [`others: [${taken.join(", ")}]`] : []),
@@ -8682,8 +8711,23 @@ function createdKey(
     }
     if (context.spec && shared && !inList) {
       const optional = `output${path && memberAccess(path, true)}`;
+      // The resource can exist, so the error has the parts that did arrive.
+      const parts = assigned.flatMap((part) => {
+        const at = create.call.returns
+          .filter(isMapped)
+          .find((entry) => entry.field === part.path)?.path;
+        if (!at) return [];
+        const from = toOutput(at);
+        return [`${part.name} \${output${from && memberAccess(from, true)}}`];
+      });
+      const quoted =
+        parts.length > 1
+          ? `\`Create returned an incomplete key: ${parts.join(", ")}. Check the provider before retrying.\``
+          : JSON.stringify(
+              `Create did not return ${param.name}. Check the provider before retrying.`,
+            );
       guards.push(
-        `if (${optional} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw mapToCreatedError(new Error("Create did not return ${param.name}. Check the provider before retrying.")); }`,
+        `if (${optional} == null${param.field.type === "string" ? ` || ${source} === ""` : ""}) { throw mapToCreatedError(new Error(${quoted})); }`,
       );
     } else if (context.spec) {
       guards.push(

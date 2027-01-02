@@ -1,0 +1,35 @@
+{
+  "blueprint": "railway/networking/service-domain",
+  "level": "untested",
+  "name": "ServiceDomain",
+  "deletes": false,
+  "deletedStates": {
+    "syncStatus": ["DELETED"]
+  },
+  "waitStates": {
+    "syncStatus": ["CREATING", "UPDATING", "DELETING", "UNSPECIFIED"]
+  },
+  "failedStates": {
+    "syncStatus": []
+  },
+  "fields": {
+    "environmentId": {
+      "external": true
+    },
+    "serviceId": {
+      "external": true
+    },
+    "targetPort": {
+      "rejectReplace": "Notation can't change the port of a domain yet. Change it in Railway, and keep the old TargetPort here"
+    },
+    "projectId": {
+      "external": true
+    }
+  },
+  "completeList": "Railway's API schema describes the answer as \"All domains for a service instance\". The call takes no paging parameter.",
+  "newKeyEvidence": "Railway's API schema describes serviceDomainCreate as \"Creates a new service domain.\"",
+  "updateCalls": [],
+  "outputs": ["domain"],
+  "waitForDelete": true,
+  "rejectReplacement": "A replacement would get another address. Add a ServiceDomain with another ID, and remove this one when nothing uses it."
+}

@@ -1,0 +1,9 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test:e2e": {
+      "env": ["NOTATION_E2E_RAILWAY_ACCOUNT"],
+      "passThroughEnv": ["RAILWAY_API_TOKEN", "RAILWAY_TOKEN"]
+    }
+  }
+}

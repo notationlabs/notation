@@ -55,7 +55,7 @@ priv fn qualified_id(provider: str, kind: str, id: str) -> str {
     let parts = provider.split("/")
     let name = if parts[0].starts_with("@") && parts.len() > 1 {
         let short = parts[1]
-        let known: Vec<str> = ["aws", "cloudflare", "std", "build", "1password", "infisical"]
+        let known: Vec<str> = ["railway", "aws", "cloudflare", "std", "build", "1password", "infisical"]
         if parts[0] == "@notation" && known.contains(short) {
             short.clone()
         } else {
