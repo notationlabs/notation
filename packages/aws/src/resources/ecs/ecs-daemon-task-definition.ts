@@ -1,10 +1,6 @@
 // Checking level: untested
 import * as v from "valibot";
-import {
-  resource,
-  ResourceNotFoundError,
-  type ResourceOpts,
-} from "@notation/resource";
+import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError, errorMetadata } from "@notation/blueprints-core";
 import type {
   RegisterDaemonTaskDefinitionInput,
@@ -16,10 +12,7 @@ import {
   mapToStandardError,
 } from "src/resources/utils/errors";
 import { ecsClient } from "src/resources/ecs/client";
-import {
-  hideContainerValues,
-  revealContainerValues,
-} from "src/resources/ecs/container-values";
+import { sensitiveContainerValues } from "src/resources/ecs/container-values";
 import { checkState, keepContext, waiting } from "src/resources/utils/wait";
 import { replaceTags, tagList, tagsOfList } from "src/resources/utils/tags";
 
@@ -105,6 +98,7 @@ const ecsDaemonTaskDefinitionItems = {
     propertyType: "param",
     presence: "required",
     immutable: true,
+    sensitive: sensitiveContainerValues,
     value: v.array(
       v.object({
         /** The name of the container. */
@@ -418,12 +412,11 @@ const ecsDaemonTaskDefinitionItems = {
 
 const createRequest = (
   params: ECSDaemonTaskDefinitionCreateParams,
-  containerDefinitions: ECSDaemonTaskDefinitionCreateParams["ContainerDefinitions"],
 ): RegisterDaemonTaskDefinitionInput => ({
   family: params.Family,
   taskRoleArn: params.TaskRoleArn,
   executionRoleArn: params.ExecutionRoleArn,
-  containerDefinitions,
+  containerDefinitions: params.ContainerDefinitions,
   cpu: params.Cpu,
   memory: params.Memory,
   volumes: params.Volumes,
@@ -476,17 +469,20 @@ const readTags = async (target: string) => {
   }
 };
 
-const DaemonTaskDefinitionBase = ecsDaemonTaskDefinition
+/**
+ * Untested. Replacement is disabled. Registers a revision of the containers and
+ * volumes that run as an ECS managed daemon.
+ *
+ * Follows the blueprint `aws/ecs/daemon-task-definition` at version 1.0.0.
+ */
+export const ECSDaemonTaskDefinition = ecsDaemonTaskDefinition
   .defineSchema(ecsDaemonTaskDefinitionItems)
   .defineOperations({
     create: async (params) => {
       const ecs = ecsClient();
-      const { containers, scrub } = revealContainerValues(
-        params.ContainerDefinitions,
-      );
       try {
         const output = await ecs.registerDaemonTaskDefinition(
-          createRequest(params, containers),
+          createRequest(params),
         );
         if (
           output == null ||
@@ -500,8 +496,8 @@ const DaemonTaskDefinitionBase = ecsDaemonTaskDefinition
         return { DaemonTaskDefinitionArn: output.daemonTaskDefinitionArn };
       } catch (error) {
         const known = matchError(error);
-        if (known?.kind === "already exists") throw scrub(error);
-        throw scrub(mapToStandardCreateError(error, { known }));
+        if (known?.kind === "already exists") throw error;
+        throw mapToStandardCreateError(error, { known });
       }
     },
 
@@ -572,39 +568,6 @@ const DaemonTaskDefinitionBase = ecsDaemonTaskDefinition
         );
       }),
   });
-
-type BaseInstance = InstanceType<typeof DaemonTaskDefinitionBase>;
-
-/**
- * Untested. Replacement is disabled. Registers a revision of the containers and
- * volumes that run as an ECS managed daemon.
- *
- * Follows the blueprint `aws/ecs/daemon-task-definition` at version 1.0.0.
- *
- * The config of an instance holds a hash in place of each environment variable
- * and log option that can hold a secret. See `hideContainerValues`.
- */
-export class ECSDaemonTaskDefinition extends DaemonTaskDefinitionBase {
-  // Set by the class from `defineOperations`, whose type leaves them abstract.
-  declare type: BaseInstance["type"];
-  declare provider: string;
-  declare schema: BaseInstance["schema"];
-  declare create: BaseInstance["create"];
-  declare read: NonNullable<BaseInstance["read"]>;
-  declare update: NonNullable<BaseInstance["update"]>;
-  declare delete: BaseInstance["delete"];
-  declare deriveParams: BaseInstance["deriveParams"];
-
-  constructor(
-    id: string,
-    options: ResourceOpts<ECSDaemonTaskDefinitionCreateParams, {}>,
-  ) {
-    super(id, {
-      ...options,
-      config: hideContainerValues(id, options?.config),
-    });
-  }
-}
 
 export type ECSDaemonTaskDefinitionInstance = InstanceType<
   typeof ECSDaemonTaskDefinition

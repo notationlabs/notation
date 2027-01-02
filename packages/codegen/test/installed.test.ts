@@ -25,6 +25,8 @@ const packages = path.join(repoDir, "packages");
 const refused: Record<string, string> = {
   "aws/appsync/api-key": "The blueprint has no read operation",
   "aws/appsync/graphql-schema": "The blueprint has no delete operation",
+  "aws/athena/data-catalog":
+    "UpdateDataCatalog sends Type, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateDataCatalog leaves Type unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateDataCatalog would",
   "aws/auto-scaling/auto-scaling-group":
     "DescribeAutoScalingGroups sends AutoScalingGroupNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/auto-scaling/instance-attachment":
@@ -136,6 +138,11 @@ const refused: Record<string, string> = {
     "ModifyCluster sends ExtendedSupport, which the update can't send, since the param is immutable. The blueprint doesn't record that ModifyCluster leaves ExtendedSupport unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names ModifyCluster would",
   "aws/fsx/file-system-alias":
     "AssociateFileSystemAliases sends Aliases[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/glue/registry":
+    "GetRegistry sends RegistryId, which the request can't set",
+  "aws/glue/resource-policy":
+    "PutResourcePolicy doesn't return AccountScope, a key that AWS assigns",
+  "aws/glue/schema": "GetSchema sends SchemaId, which the request can't set",
   "aws/guardduty/member":
     "CreateMembers sends AccountDetails[].AccountId, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
   "aws/guardduty/organization-configuration":
@@ -154,16 +161,26 @@ const refused: Record<string, string> = {
   "aws/iam/user": "DeleteUser sends UserName, which the request can't set",
   "aws/inspector2/filter":
     "ListFilters sends arns[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
-  "aws/macie2/classification-job":
-    "UpdateClassificationJob sends jobStatus, which the request can't set",
+  "aws/kafka/replicator":
+    "UpdateReplicationInfo sends CurrentVersion, which the request can't set",
   "aws/kafka/scram-secret-association":
     "BatchDisassociateScramSecret sends SecretArnList, which the request can't set",
   "aws/kinesis/stream":
     "CreateStream doesn't return StreamARN, a key that AWS assigns",
   "aws/kms/grant": "The blueprint has no read operation",
+  "aws/lakeformation/data-cells-filter":
+    "UpdateDataCellsFilter sends VersionId, which the update can't send, since the param is immutable. The blueprint doesn't record that UpdateDataCellsFilter leaves VersionId unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names UpdateDataCellsFilter would",
+  "aws/lakeformation/data-lake-settings":
+    "The blueprint has no create operation",
+  "aws/lakeformation/lf-tag-assignment":
+    "RemoveLFTagsFromResource sends LFTags, which the request can't set",
+  "aws/lakeformation/permission-grant":
+    "RevokePermissions sends Permissions, which the request can't set",
   "aws/lambda/version": "The blueprint has no read operation",
   "aws/lightsail/instance":
     "CreateInstances sends instanceNames[], but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/macie2/classification-job":
+    "UpdateClassificationJob sends jobStatus, which the request can't set",
   "aws/network-firewall/logging-configuration":
     "UpdateLoggingConfiguration sends LogDestinationConfigs, which the request can't set",
   "aws/network-firewall/rule-group":
@@ -196,6 +213,20 @@ const refused: Record<string, string> = {
   "aws/route53/resource-record-set": "The blueprint has no read operation",
   "aws/route53/tag":
     "ChangeTagsForResource sends AddTags[].Key, but [] means every entry of a list, and a request can only send an entry at a position, such as [0]",
+  "aws/route53resolver/firewall-config":
+    "The blueprint has no create operation",
+  "aws/route53resolver/firewall-domain-list":
+    "UpdateFirewallDomains sends Domains, which the request can't set",
+  "aws/route53resolver/firewall-rule-group-policy":
+    "The blueprint has no delete operation",
+  "aws/route53resolver/resolver-config":
+    "The blueprint has no create operation",
+  "aws/route53resolver/resolver-dnssec-config":
+    "The blueprint has no create operation",
+  "aws/route53resolver/resolver-query-log-config-policy":
+    "The blueprint has no delete operation",
+  "aws/route53resolver/resolver-rule-policy":
+    "The blueprint has no delete operation",
   "aws/s3/accelerate-configuration":
     "PutBucketAccelerateConfiguration sends Status, which the request can't set",
   "aws/s3/bucket":
@@ -227,6 +258,7 @@ const refused: Record<string, string> = {
   "aws/ssm/parameter":
     "PutParameter sends Tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutParameter leaves Tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutParameter would",
   "aws/ssm/tags": "The blueprint has no read operation",
+  "aws/transfer/ssh-public-key": "The blueprint has no read operation",
   "aws/wafv2/rule-group":
     "DeleteRuleGroup sends LockToken, which the request can't set",
   "aws/wafv2/web-acl":
@@ -296,6 +328,14 @@ const typeErrors: Record<string, string[]> = {
   // `SubnetIds` is a list, and the draft derives one ID from the subnet.
   "aws/ec2/transit-gateway-vpc-attachment": [
     "TS2322 Type 'Promise<{ TransitGatewayId: string; SubnetIds: string; }>'",
+  ],
+  // A rule takes one of three match sources, and the draft sends each of them.
+  "aws/route53resolver/firewall-rule": [
+    "TS2322 Type '{ FirewallRuleGroupId: string; FirewallDomainListId: string; ",
+  ],
+  // `SecurityGroupIds` is a list, and the draft derives one ID.
+  "aws/route53resolver/resolver-endpoint": [
+    "TS2322 Type 'Promise<{ SecurityGroupIds: string; ",
   ],
   // A document can require other documents, so the draft imports
   // `SystemsManagerDocumentInstance`, which it also declares.
@@ -391,8 +431,21 @@ const typeErrors: Record<string, string[]> = {
     "TS2322 Type '{ EngineVersion: ",
     "TS2322 Type '{ EnforceWorkGroupConfiguration: ",
   ],
+  // The client requires the name in each format of a classifier, and the draft
+  // has one name next to them.
+  "aws/glue/classifier": [
+    "TS2322 Type '{ Classification: string; GrokPattern: ",
+    "TS2322 Type '{ Classification: string; RowTag: ",
+    "TS2322 Type '{ JsonPath: ",
+    "TS2741 Property 'Name' is missing",
+    "TS2322 Type '{ Classification: string; GrokPattern: ",
+    "TS2322 Type '{ Classification: string; RowTag: ",
+    "TS2322 Type '{ JsonPath: ",
+    "TS2741 Property 'Name' is missing",
+  ],
   // These blueprints also refer to another resource of their own kind, such as
   // the source of a copy. The draft imports the type that it declares.
+  "aws/glue/table": ["TS2440 Import declaration conflicts"],
   "aws/rds/db-cluster-snapshot": ["TS2440 Import declaration conflicts"],
   "aws/rds/db-snapshot": ["TS2440 Import declaration conflicts"],
   "aws/neptune/db-cluster-parameter-group": [

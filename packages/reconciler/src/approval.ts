@@ -17,6 +17,7 @@ import {
   workflowRegistry,
   type ResourceRegistry,
 } from "./resource-registry";
+import { recordHider } from "./sensitive";
 
 export type Approval = { code: string; digest: string };
 export type RunApproval = Approval | "all";
@@ -171,14 +172,16 @@ type ReviewOptions = Omit<CreatePlanOptions, "driftDetection"> & {
 };
 
 export async function reviewChanges(workflow: Workflow, opts: ReviewOptions) {
-  const snapshot = opts.state.reviewSnapshot
+  const saved = opts.state.reviewSnapshot
     ? await opts.state.reviewSnapshot()
     : { records: await opts.state.values() };
-  const { records } = snapshot;
+  // Deploy and destroy compare the approval with records that hide them too.
+  const records = saved.records.map(recordHider(opts));
+  const snapshot = { ...saved, records };
   const { keep } =
     opts.selection ?? (await checkAwsStage({ ...opts, records }, workflow));
   const registry = workflowRegistry(opts);
-  const saved = opts.resources.map((resource) => resource.output);
+  const outputs = opts.resources.map((resource) => resource.output);
   try {
     const plan =
       workflow === "destroy"
@@ -197,7 +200,7 @@ export async function reviewChanges(workflow: Workflow, opts: ReviewOptions) {
     };
   } finally {
     opts.resources.forEach((resource, index) =>
-      resource.setOutput(saved[index]!),
+      resource.setOutput(outputs[index]!),
     );
   }
 }

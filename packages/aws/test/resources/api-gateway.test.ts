@@ -1458,6 +1458,47 @@ describe("API Gateway stage", () => {
     ]);
   });
 
+  it("waits when API Gateway takes the removal of a stage variable for an empty value", async () => {
+    const refusal = (value: string) =>
+      awsError(AwsInvalidInputError, "UpdateStage", {
+        code: "BadRequestException",
+        message: `Invalid stage variable value: ${value}.  Please use values with alphanumeric characters`,
+      });
+    const params = { ...key, StageVariables: { a: "1" } };
+    const update = (context = {}) =>
+      stage.update!(
+        key,
+        { StageVariables: params.StageVariables } as any,
+        params,
+        context as any,
+      );
+    let error: Error | undefined = refusal("");
+    const calls = mockClient({
+      getStage: () => ({ StageVariables: { a: "1", b: "2" } }),
+      updateStage: () => {
+        if (error) throw error;
+        return {};
+      },
+    });
+
+    const pending = await update().catch((caught: unknown) => caught);
+    expect(pending).toSatisfy(ResourceOperationPendingError.is);
+    expect(pending).toMatchObject({ cause: error });
+
+    error = undefined;
+    await update((pending as ResourceOperationPendingError).callbackContext);
+    expect(calls.at(-1)).toMatchObject({
+      method: "updateStage",
+      input: { StageVariables: { a: "1", b: "" } },
+    });
+
+    // A value that config gives is refused for good.
+    error = refusal("$1");
+    const refused = await update().catch((caught: unknown) => caught);
+    expect(refused).toBeInstanceOf(Error);
+    expect(refused).not.toSatisfy(ResourceOperationPendingError.is);
+  });
+
   it("removes the client certificate and resets the default route settings that config no longer sets", async () => {
     const calls = mockClient({
       getStage: () => ({
