@@ -7,3 +7,5 @@ export * from "./se-sv2-email-identity-policy";
 export * from "./se-sv2-email-template";
 export * from "./se-sv2-multi-region-endpoint";
 export * from "./se-sv2-tenant-resource-association";
+export * from "./se-sv2-configuration-set";
+export * from "./se-sv2-suppressed-destination";

@@ -1,0 +1,567 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateClusterSnapshotInput,
+  ModifyClusterSnapshotInput,
+  DescribeClusterSnapshotsOutput,
+} from "@notation/blueprints-aws-redshift";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { redshiftClient } from "src/resources/redshift/client";
+import type { RedshiftClusterInstance } from "src/resources/redshift/redshift-cluster";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+import type { KMSKeyInstance } from "src/resources/kms/kms-key";
+import type { SecretsManagerSecretInstance } from "src/resources/secrets-manager/secrets-manager-secret";
+
+export type RedshiftClusterSnapshotKey = {
+  SnapshotIdentifier: string;
+};
+
+export type RedshiftClusterSnapshotCreateParams = {
+  SnapshotIdentifier: string;
+  ClusterIdentifier: string;
+  ManualSnapshotRetentionPeriod?: number;
+  Tags?: v.InferOutput<(typeof redshiftClusterSnapshotItems)["Tags"]["value"]>;
+};
+
+export type RedshiftClusterSnapshotUpdateParams = {
+  ManualSnapshotRetentionPeriod?: number;
+};
+
+export type RedshiftClusterSnapshotReadResult = {
+  SnapshotCreateTime?: Date;
+  Status?: string;
+  Port?: number;
+  AvailabilityZone?: string;
+  ClusterCreateTime?: Date;
+  MasterUsername?: string;
+  ClusterVersion?: string;
+  EngineFullVersion?: string;
+  SnapshotType?: string;
+  NodeType?: string;
+  NumberOfNodes?: number;
+  DBName?: string;
+  VpcId?: string;
+  Encrypted?: boolean;
+  KmsKeyId?: string;
+  EncryptedWithHSM?: boolean;
+  AccountsWithRestoreAccess?: v.InferOutput<
+    (typeof redshiftClusterSnapshotItems)["AccountsWithRestoreAccess"]["value"]
+  >;
+  OwnerAccount?: string;
+  TotalBackupSizeInMegaBytes?: number;
+  ActualIncrementalBackupSizeInMegaBytes?: number;
+  BackupProgressInMegaBytes?: number;
+  CurrentBackupRateInMegaBytesPerSecond?: number;
+  EstimatedSecondsToCompletion?: number;
+  ElapsedTimeInSeconds?: number;
+  SourceRegion?: string;
+  RestorableNodeTypes?: Array<string>;
+  EnhancedVpcRouting?: boolean;
+  MaintenanceTrackName?: string;
+  ManualSnapshotRemainingDays?: number;
+  SnapshotRetentionStartTime?: Date;
+  MasterPasswordSecretArn?: string;
+  MasterPasswordSecretKmsKeyId?: string;
+  SnapshotArn?: string;
+};
+
+export type RedshiftClusterSnapshotSchema = {
+  Key: RedshiftClusterSnapshotKey;
+  CreateParams: RedshiftClusterSnapshotCreateParams;
+  UpdateParams: RedshiftClusterSnapshotUpdateParams;
+  ReadResult: RedshiftClusterSnapshotReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type RedshiftClusterSnapshotDependencies = {
+  cluster: RedshiftClusterInstance;
+  vpc: EC2VpcInstance;
+  key: KMSKeyInstance;
+  secret: SecretsManagerSecretInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const redshiftClusterSnapshot = resource<RedshiftClusterSnapshotSchema>({
+  type: "aws/redshift/RedshiftClusterSnapshot",
+  provider: "@notation/aws/resources/redshift",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const redshiftClusterSnapshotItems = {
+  // TODO: check: CreateClusterSnapshot: 0 to 2147483647 characters. Cannot be
+  //   null, empty, or blank Must contain from 1 to 255 alphanumeric characters or
+  //   hyphens First character must be a letter Cannot end with a hyphen or
+  //   contain two consecutive hyphens CopyClusterSnapshot: 0 to 2147483647
+  //   characters. Cannot be null, empty, or blank. Must contain from 1 to 255
+  //   alphanumeric characters or hyphens. First character must be a letter.
+  //   Cannot end with a hyphen or contain two consecutive hyphens. Must be unique
+  //   for the Amazon Web Services account that is making the request.
+  /**
+   * A unique identifier for the snapshot that you are requesting.
+   *
+   * Constraint: CreateClusterSnapshot: 0 to 2147483647 characters. Cannot be null, empty, or blank Must contain from 1 to 255 alphanumeric characters or hyphens First character must be a letter Cannot end with a hyphen or contain two consecutive hyphens CopyClusterSnapshot: 0 to 2147483647 characters. Cannot be null, empty, or blank. Must contain from 1 to 255 alphanumeric characters or hyphens. First character must be a letter. Cannot end with a hyphen or contain two consecutive hyphens. Must be unique for the Amazon Web Services account that is making the request.
+   */
+  SnapshotIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2147483647 characters.
+  /**
+   * The cluster identifier for which you want a snapshot.
+   *
+   * Constraint: 0 to 2147483647 characters
+   */
+  ClusterIdentifier: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: Use -1 for indefinite retention or a day count from 1 to 3,653.
+  /** The number of days that a manual snapshot is retained. */
+  ManualSnapshotRetentionPeriod: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  // TODO: Use CreateTags to add or update keys and DeleteTags to remove them,
+  //   addressing the resource by ARN.
+  // TODO: Tags[].Key: check: 0 to 2147483647 characters.
+  // TODO: Tags[].Value: check: 0 to 2147483647 characters.
+  /** A list of tag instances. */
+  Tags: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.array(
+      v.object({
+        /**
+         * The key, or name, for the resource tag.
+         *
+         * Constraint: 0 to 2147483647 characters
+         */
+        Key: v.optional(v.string()),
+        /**
+         * The value for the resource tag.
+         *
+         * Constraint: 0 to 2147483647 characters
+         */
+        Value: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** The time (in UTC format) when Amazon Redshift began the snapshot. */
+  SnapshotCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The snapshot status. */
+  Status: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The port that the cluster is listening on. */
+  Port: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The Availability Zone in which the cluster was created. */
+  AvailabilityZone: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The time (UTC) when the cluster was originally created. */
+  ClusterCreateTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The admin user name for the cluster. */
+  MasterUsername: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The version ID of the Amazon Redshift engine that is running on the cluster. */
+  ClusterVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The cluster version of the cluster used to create the snapshot. */
+  EngineFullVersion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The snapshot type. */
+  SnapshotType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The node type of the nodes in the cluster. */
+  NodeType: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The number of nodes in the cluster. */
+  NumberOfNodes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The name of the database that was created when the cluster was created. */
+  DBName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The VPC identifier of the cluster if the snapshot is from a cluster in a VPC. */
+  VpcId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** If true, the data in the snapshot is encrypted at rest. */
+  Encrypted: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The Key Management Service (KMS) key ID of the encryption key that was used to encrypt data in the cluster from which the snapshot was taken. */
+  KmsKeyId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** A boolean that indicates whether the snapshot data is encrypted using the HSM keys of the source cluster. true indicates that the data is encrypted using HSM keys. */
+  EncryptedWithHSM: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** A list of the Amazon Web Services accounts authorized to restore the snapshot. */
+  AccountsWithRestoreAccess: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The identifier of an Amazon Web Services account authorized to restore a snapshot. */
+        AccountId: v.optional(v.string()),
+        /** The identifier of an Amazon Web Services support account authorized to restore a snapshot. */
+        AccountAlias: v.optional(v.string()),
+      }),
+    ),
+  },
+  /** For manual snapshots, the Amazon Web Services account used to create or copy the snapshot. */
+  OwnerAccount: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The size of the complete set of backup data that would be used to restore the cluster. */
+  TotalBackupSizeInMegaBytes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+  /** The size of the incremental backup. */
+  ActualIncrementalBackupSizeInMegaBytes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+  /** The number of megabytes that have been transferred to the snapshot backup. */
+  BackupProgressInMegaBytes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+  /** The number of megabytes per second being transferred to the snapshot backup. */
+  CurrentBackupRateInMegaBytesPerSecond: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.number(),
+  },
+  /** The estimate of the time remaining before the snapshot backup will complete. */
+  EstimatedSecondsToCompletion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The amount of time an in-progress snapshot backup has been running, or the amount of time it took a completed backup to finish. */
+  ElapsedTimeInSeconds: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The source region from which the snapshot was copied. */
+  SourceRegion: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The list of node types that this cluster snapshot is able to restore into. */
+  RestorableNodeTypes: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(v.string()),
+  },
+  /** An option that specifies whether to create the cluster with enhanced VPC routing enabled. */
+  EnhancedVpcRouting: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.boolean(),
+  },
+  /** The name of the maintenance track for the snapshot. */
+  MaintenanceTrackName: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The number of days until a manual snapshot will pass its retention period. */
+  ManualSnapshotRemainingDays: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** A timestamp representing the start of the retention period for the snapshot. */
+  SnapshotRetentionStartTime: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The Amazon Resource Name (ARN) for the cluster's admin user credentials secret. */
+  MasterPasswordSecretArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The ID of the Key Management Service (KMS) key used to encrypt and store the cluster's admin credentials secret. */
+  MasterPasswordSecretKmsKeyId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) of the snapshot. */
+  SnapshotArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: RedshiftClusterSnapshotCreateParams,
+): CreateClusterSnapshotInput => ({
+  SnapshotIdentifier: params.SnapshotIdentifier,
+  ClusterIdentifier: params.ClusterIdentifier,
+  ManualSnapshotRetentionPeriod: params.ManualSnapshotRetentionPeriod,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: RedshiftClusterSnapshotKey,
+  params: RedshiftClusterSnapshotUpdateParams,
+): ModifyClusterSnapshotInput => ({
+  SnapshotIdentifier: key.SnapshotIdentifier,
+  ManualSnapshotRetentionPeriod: params.ManualSnapshotRetentionPeriod,
+});
+
+const keyRequest = (key: RedshiftClusterSnapshotKey) => ({
+  SnapshotIdentifier: key.SnapshotIdentifier,
+});
+
+const readParams = (
+  output: NonNullable<DescribeClusterSnapshotsOutput["Snapshots"]>[number],
+) => ({
+  ClusterIdentifier: output.ClusterIdentifier,
+  ManualSnapshotRetentionPeriod: output.ManualSnapshotRetentionPeriod,
+  Tags: output.Tags,
+  SnapshotCreateTime: output.SnapshotCreateTime,
+  Status: output.Status,
+  Port: output.Port,
+  AvailabilityZone: output.AvailabilityZone,
+  ClusterCreateTime: output.ClusterCreateTime,
+  MasterUsername: output.MasterUsername,
+  ClusterVersion: output.ClusterVersion,
+  EngineFullVersion: output.EngineFullVersion,
+  SnapshotType: output.SnapshotType,
+  NodeType: output.NodeType,
+  NumberOfNodes: output.NumberOfNodes,
+  DBName: output.DBName,
+  VpcId: output.VpcId,
+  Encrypted: output.Encrypted,
+  KmsKeyId: output.KmsKeyId,
+  EncryptedWithHSM: output.EncryptedWithHSM,
+  AccountsWithRestoreAccess: output.AccountsWithRestoreAccess,
+  OwnerAccount: output.OwnerAccount,
+  TotalBackupSizeInMegaBytes: output.TotalBackupSizeInMegaBytes,
+  ActualIncrementalBackupSizeInMegaBytes:
+    output.ActualIncrementalBackupSizeInMegaBytes,
+  BackupProgressInMegaBytes: output.BackupProgressInMegaBytes,
+  CurrentBackupRateInMegaBytesPerSecond:
+    output.CurrentBackupRateInMegaBytesPerSecond,
+  EstimatedSecondsToCompletion: output.EstimatedSecondsToCompletion,
+  ElapsedTimeInSeconds: output.ElapsedTimeInSeconds,
+  SourceRegion: output.SourceRegion,
+  RestorableNodeTypes: output.RestorableNodeTypes,
+  EnhancedVpcRouting: output.EnhancedVpcRouting,
+  MaintenanceTrackName: output.MaintenanceTrackName,
+  ManualSnapshotRemainingDays: output.ManualSnapshotRemainingDays,
+  SnapshotRetentionStartTime: output.SnapshotRetentionStartTime,
+  MasterPasswordSecretArn: output.MasterPasswordSecretArn,
+  MasterPasswordSecretKmsKeyId: output.MasterPasswordSecretKmsKeyId,
+  SnapshotArn: output.SnapshotArn,
+});
+
+/**
+ * Creates a manual snapshot of the specified cluster.
+ *
+ * Follows the blueprint `aws/redshift/cluster-snapshot` at version 1.0.0.
+ */
+export const RedshiftClusterSnapshot = redshiftClusterSnapshot
+  .defineSchema(redshiftClusterSnapshotItems)
+  .defineOperations({
+    // TODO: CopyClusterSnapshot can make the step instead of
+    //   CreateClusterSnapshot.
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   ClusterSnapshotAlreadyExists already exists.
+    // TODO: Take a manual snapshot only while the source cluster is available.
+    //   CopyClusterSnapshot can create a manual copy of an automated snapshot.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const redshift = redshiftClient();
+      try {
+        await redshift.createClusterSnapshot(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeClusterSnapshots leaves out
+    //   ClusterIdentifier, which no field maps. The identifier of the cluster
+    //   which generated the requested snapshots.
+    // TODO: the request of DescribeClusterSnapshots leaves out SnapshotArn,
+    //   which no field maps. The Amazon Resource Name (ARN) of the snapshot
+    //   associated with the message to describe cluster snapshots.
+    // TODO: the request of DescribeClusterSnapshots leaves out SnapshotType,
+    //   which no field maps. The type of snapshots for which you are requesting
+    //   information.
+    // TODO: the request of DescribeClusterSnapshots leaves out StartTime, which
+    //   no field maps. A value that requests only snapshots created at or after
+    //   the specified time.
+    // TODO: the request of DescribeClusterSnapshots leaves out EndTime, which
+    //   no field maps. A time value that requests only snapshots created at or
+    //   before the specified time.
+    // TODO: the request of DescribeClusterSnapshots leaves out MaxRecords,
+    //   which no field maps. The maximum number of response records to return in
+    //   each call Accepts 20–100.
+    // TODO: the request of DescribeClusterSnapshots leaves out Marker, which no
+    //   field maps. An optional parameter that specifies the starting point to
+    //   return a set of response records.
+    // TODO: the request of DescribeClusterSnapshots leaves out OwnerAccount,
+    //   which no field maps. The Amazon Web Services account used to create or
+    //   copy the snapshot.
+    // TODO: the request of DescribeClusterSnapshots leaves out TagKeys, which
+    //   no field maps. A tag key or keys for which you want to return all
+    //   matching cluster snapshots that are associated with the specified key or
+    //   keys.
+    // TODO: the request of DescribeClusterSnapshots leaves out TagValues, which
+    //   no field maps. A tag value or values for which you want to return all
+    //   matching cluster snapshots that are associated with the specified tag
+    //   value or values.
+    // TODO: the request of DescribeClusterSnapshots leaves out ClusterExists,
+    //   which no field maps. A value that indicates whether to return snapshots
+    //   only for an existing cluster.
+    // TODO: the request of DescribeClusterSnapshots leaves out SortingEntities,
+    //   which no field maps.
+    // TODO: the request of DescribeClusterSnapshots leaves out
+    //   SortingEntities[].Attribute, which no field maps, though
+    //   DescribeClusterSnapshots requires it. The category for sorting the
+    //   snapshots.
+    // TODO: the request of DescribeClusterSnapshots leaves out
+    //   SortingEntities[].SortOrder, which no field maps. The order for listing
+    //   the attributes.
+    // TODO: DescribeClusterSnapshots returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeClusterSnapshotsOutput | undefined;
+      const redshift = redshiftClient();
+      try {
+        output = await redshift.describeClusterSnapshots(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, redshift.describeClusterSnapshots);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.Snapshots?.find(
+        (entry) => entry.SnapshotIdentifier === key.SnapshotIdentifier,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError(
+          "RedshiftClusterSnapshot was not found",
+        );
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: Set the manual retention period in days or use -1 to retain the
+    //   snapshot indefinitely. If the snapshot is older than the new retention
+    //   period, Force allows immediate deletion.
+    // TODO: the request of ModifyClusterSnapshot leaves out Force, which no
+    //   field maps. A Boolean option to override an exception if the retention
+    //   period has already passed.
+    update: async (key, _patch, params) => {
+      const redshift = redshiftClient();
+      try {
+        await redshift.modifyClusterSnapshot(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Delete manual snapshots after removing cross-account restore
+    //   access. The description calls for available state. The SnapshotIdentifier
+    //   entry also lists failed and cancelled states.
+    // TODO: the request of DeleteClusterSnapshot leaves out
+    //   SnapshotClusterIdentifier, which no field maps. The unique identifier of
+    //   the cluster the snapshot was created from.
+    delete: async (key) => {
+      const redshift = redshiftClient();
+      try {
+        await redshift.deleteClusterSnapshot(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, redshift.deleteClusterSnapshot);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<RedshiftClusterSnapshotDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    ClusterIdentifier: deps.cluster.output.ClusterIdentifier,
+  }));
+
+export type RedshiftClusterSnapshotInstance = InstanceType<
+  typeof RedshiftClusterSnapshot
+>;
