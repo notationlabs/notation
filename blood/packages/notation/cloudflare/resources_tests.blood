@@ -322,6 +322,22 @@ test "a read of a Worker never returns the value of a secret" {
     }
 }
 
+test "an update keeps a secret that was never in the code" {
+    provide { Client.Echo } {
+        let i = instance("workers/WorkerScript", r#"{"AccountId":"a","ScriptName":"w","Secrets":{"NEW":"s1"}}"#)
+        let kept = notation.value(worker_script.secret_bindings(i, "v1")?).encode()
+        assert kept.contains(r#""name":"NEW""#)
+        assert kept.contains(r#"{"type":"inherit","name":"KEPT","version_id":"v1"}"#)
+        // A binding in the code takes the name.
+        i.params.insert("Bindings", std.json.decode<std.json.Value>(r#"[{"type":"plain_text","name":"KEPT","text":"x"}]"#)?)
+        assert !notation.value(worker_script.secret_bindings(i, "v1")?).encode().contains("KEPT")
+        let _ = i.params.remove("Bindings")
+        // State has the secret, so it was in the code and is deleted.
+        i.outputs.insert("Secrets", std.json.decode<std.json.Value>(r#"{"KEPT":null}"#)?)
+        assert !notation.value(worker_script.secret_bindings(i, "v1")?).encode().contains("KEPT")
+    }
+}
+
 test "a protected namespace can move or change class, but cannot disappear" {
     let before = instance("workers/WorkerScript", r#"{"DurableObjectNamespaces":[{"id":"carts","className":"Cart"}]}"#)
     let after = instance("workers/WorkerScript", r#"{"BoundDurableObjects":[{"id":"carts","className":"Cart","scriptName":"other"}]}"#)

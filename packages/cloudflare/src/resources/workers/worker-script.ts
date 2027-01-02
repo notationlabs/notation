@@ -120,7 +120,8 @@ type WorkerScriptParams = {
    * value of each secret whose credential has a new version, and has the new
    * version inherit each other secret from the deployed version. A secret
    * that is no longer listed here is left out of the new version, which
-   * removes it.
+   * removes it. A secret that was never listed here, such as one that was
+   * added in the dashboard, is kept.
    */
   Secrets?: Record<string, string>;
   DurableObjectNamespaces?: HostedNamespace[];
@@ -534,7 +535,8 @@ export const WorkerScript = workerScriptSchema
     // is not used. The update compares the namespaces in state with the new
     // ones, so that the version renames, deletes or moves those that changed.
     // A version has only the bindings that it sends, so a secret that the
-    // params no longer list is removed.
+    // params no longer list is removed, and one that deploy never managed is
+    // inherited.
     update: async (key, _patch, params, state, context) => {
       const waiting = deployedVersionOf(context);
       if (waiting) return awaitDeployment(key, waiting, { created: false });
@@ -551,6 +553,7 @@ export const WorkerScript = workerScriptSchema
       const secrets = await secretsOfUpdate(
         key,
         params,
+        state.Secrets,
         versionId,
         lagOf(context),
       );
@@ -876,36 +879,55 @@ export function secretBindings(
 }
 
 /**
+ * Returns the names of the version's secrets that deploy doesn't manage, such
+ * as those that were added in the dashboard or with `wrangler secret put`.
+ * Their values can't be read, so an update that dropped them would lose them.
+ * A secret in `recorded`, the secrets in state, was in the code before.
+ */
+function unmanagedSecrets(
+  version: GetVersionOutput,
+  params: WorkerScriptParams,
+  recorded: Record<string, unknown> = {},
+): string[] {
+  const managed = new Set([
+    ...Object.keys(params.Secrets ?? {}),
+    ...Object.keys(recorded),
+    ...(params.Bindings ?? []).map((binding) => binding.name),
+  ]);
+  return (version.bindings ?? []).flatMap(({ type, name }) =>
+    (type === "secret_text" || type === "secret_key") && !managed.has(name)
+      ? [name]
+      : [],
+  );
+}
+
+/**
  * Returns the secret bindings of an update's version. Each secret that has a
  * value is sent with its value. Each other secret that the deployed version
- * has gets an `inherit` binding, which keeps its value. A secret without a
- * value that the deployed version lacks is left out, because Cloudflare
- * would refuse to inherit it. The next read shows it as drift, so that
- * deploy sends its value.
+ * has gets an `inherit` binding, which keeps its value, and so does each
+ * secret that deploy doesn't manage. A secret without a value that the
+ * deployed version lacks is left out, because Cloudflare would refuse to
+ * inherit it. The next read shows it as drift, so that deploy sends its value.
  */
 async function secretsOfUpdate(
   key: WorkerScriptSchema["Key"],
   params: WorkerScriptParams,
+  recorded: Record<string, unknown> | undefined,
   versionId: string | undefined,
   lag: Lag,
 ): Promise<VersionBinding[]> {
   const secrets: Record<string, string | undefined> = params.Secrets ?? {};
+  if (versionId === undefined) return secretBindings(secrets);
+  const version = await getDeployedVersion(key, versionId, lag);
+  const names = secretNames(version);
   const kept = Object.keys(secrets).filter(
-    (name) => secrets[name] === undefined,
+    (name) => secrets[name] === undefined && names.has(name),
   );
-  if (kept.length === 0 || versionId === undefined) {
-    return secretBindings(secrets);
-  }
-  const names = secretNames(await getDeployedVersion(key, versionId, lag));
   return [
     ...secretBindings(secrets),
-    ...kept
-      .filter((name) => names.has(name))
-      .map((name) => ({
-        type: "inherit" as const,
-        name,
-        version_id: versionId,
-      })),
+    ...[...kept, ...unmanagedSecrets(version, params, recorded)].map(
+      (name) => ({ type: "inherit" as const, name, version_id: versionId }),
+    ),
   ];
 }
 
