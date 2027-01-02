@@ -719,6 +719,73 @@ export function decideDriftAction(opts: {
 }
 
 /**
+ * Adds what a read of the remote shows to an update that is sure to happen:
+ * the params that someone changed outside deploy, which the update sets back,
+ * with their live values. A param that only a replace can change is left to
+ * the next deploy, as the update doesn't touch it. `driftRead` is a read with
+ * the recorded params, so that a credential that changed in code isn't taken
+ * for one that the remote already has.
+ */
+export function withUndoneDrift(
+  update: Extract<ResourceAction, { decision: "update" }>,
+  opts: {
+    resource: BaseResource;
+    stateNode: StateNode;
+    params: Record<string, unknown>;
+    driftRead: DriftRead;
+  },
+): ResourceAction {
+  const { resource, stateNode, params, driftRead } = opts;
+  if (driftRead.kind === "absent") return { decision: "drift-recreate" };
+  const drift = decideDriftAction({
+    resource,
+    params,
+    driftRead: {
+      ...driftRead,
+      output: Object.fromEntries(
+        Object.entries(driftRead.output).filter(([name]) => {
+          const item = resource.schema[name];
+          return !item || !forcesReplacement(item);
+        }),
+      ),
+    },
+    recentUpdates: stateNode.recentUpdates,
+  });
+  const lag = drift.ignoredDrift ? { ignoredDrift: drift.ignoredDrift } : {};
+  if (drift.decision !== "drift-update") return { ...update, ...lag };
+
+  const recorded = withDefaults(resource.schema, stateNode.params);
+  const pending = stateNode.pendingUpdate?.fields ?? [];
+  // A param that changed in code differs from the remote anyway. Someone
+  // changed it outside deploy only if the remote differs from the record too.
+  const isUndone = (name: string) =>
+    !pending.includes(name) &&
+    (!(name in update.patch) ||
+      !sameValue(drift.remote[name], recorded[name] ?? null));
+  const keep = <T>(values: Record<string, T> = {}) =>
+    Object.fromEntries(
+      Object.entries(values).filter(([name]) => isUndone(name)),
+    );
+  const patch = keep(drift.patch);
+  if (Object.keys(patch).length === 0) return { ...update, ...lag };
+  return {
+    ...drift,
+    patch: { ...update.patch, ...patch },
+    diff: mergeDiffs(update.diff, {
+      added: keep(drift.diff.added),
+      deleted: keep(drift.diff.deleted),
+      updated: keep(drift.diff.updated),
+    }),
+    changes: mergeChanges(
+      update.changes,
+      // The field of a change can be a path, such as `Tags.team`.
+      drift.changes.filter(({ field }) => isUndone(field.split(/[.[]/)[0]!)),
+    ),
+    remote: keep(drift.remote),
+  };
+}
+
+/**
  * Returns true when a read value of `name` that fails its validator must not
  * be compared with the params. Such a value may be the provider's fault, or a
  * schema's. A difference that would replace the resource over it could
