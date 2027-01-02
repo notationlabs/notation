@@ -1,0 +1,43 @@
+{
+  "blueprint": "aws/elasticache/serverless-cache",
+  "level": "untested",
+  "deletes": "cached data",
+  "fields": {
+    "KmsKeyId": {
+      "external": true
+    },
+    "SecurityGroupIds": {
+      "external": true,
+      "required": true
+    },
+    "SnapshotArnsToRestore": {
+      "external": true
+    },
+    "UserGroupId": {
+      "external": true,
+      "required": true
+    },
+    "SubnetIds": {
+      "external": true
+    },
+    "Description": {
+      "required": true
+    },
+    "ServerlessCacheName": {
+      "pattern": "^[^A-Z]*$"
+    },
+    "MajorEngineVersion": {
+      "required": true
+    },
+    "CacheUsageLimits": {
+      "required": true
+    },
+    "SnapshotRetentionLimit": {
+      "required": true
+    },
+    "DailySnapshotTime": {
+      "required": true
+    }
+  },
+  "omitRequests": ["RemoveUserGroup", "FinalSnapshotName"]
+}

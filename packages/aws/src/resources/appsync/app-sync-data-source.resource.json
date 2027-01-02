@@ -1,0 +1,44 @@
+{
+  "blueprint": "aws/appsync/data-source",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "description": {
+      "required": true
+    },
+    "serviceRoleArn": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "metricsConfig": {
+      "required": true
+    },
+    "dynamodbConfig": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "lambdaConfig": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "elasticsearchConfig": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "openSearchServiceConfig": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "relationalDatabaseConfig": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "eventBridgeConfig": {
+      "external": true,
+      "clearByOmission": true
+    },
+    "httpConfig": {
+      "clearByOmission": true
+    }
+  }
+}
