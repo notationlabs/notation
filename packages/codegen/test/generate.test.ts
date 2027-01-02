@@ -1,4 +1,5 @@
 import {
+  globSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -535,6 +536,155 @@ it("refuses tags that would replace the resource when they change", () => {
   expect(generate(b, { ...groupSpec, tags: false }).code).not.toContain("Tags");
   field.createOnly = true;
   expect(generate(b, groupSpec).code).toContain("Tags");
+});
+
+describe("tags of an AWS resource whose read returns no ARN", () => {
+  const load = (service: string, name: string, file: string) => {
+    const dir = join(repo, `${awsInstalled}${service}`);
+    const related = new Map(
+      globSync("*.json", { cwd: dir })
+        .filter((entry) => entry !== "package.json")
+        .map((entry) => loadBlueprint(join(dir, entry)))
+        .map((entry) => [entry.id, entry]),
+    );
+    const { tags: _, ...decisions } = JSON.parse(
+      readFileSync(
+        join(repo, `packages/aws/src/resources/${service}/${file}`),
+        "utf8",
+      ),
+    );
+    return (
+      tags?: { resource?: string; arn?: string; arnEvidence?: string } | false,
+      others = related,
+    ) => {
+      const blueprint = related.get(`aws/${service}/${name}`)!;
+      return generate(blueprint, { ...decisions, tags }, others, true).code;
+    };
+  };
+  const workflow = load("glue", "workflow", "glue-workflow.resource.json");
+  const arnEvidence = "The Service Authorization Reference lists it.";
+  const arn = "arn:{partition}:glue:{region}:{account}:workflow/{Name}";
+
+  it("takes the form of the ARN, with evidence", () => {
+    expect(() => workflow()).toThrow(
+      `set tags.arn to its form, such as ${arn}`,
+    );
+    expect(() => workflow({ arn })).toThrow("needs tags.arnEvidence");
+    expect(() => workflow({ arnEvidence })).toThrow("needs tags.arn for");
+    const code = workflow({ arn, arnEvidence });
+    expect(code).toContain(
+      `const target = await resourceArn("${arn}", { Name: key.Name })`,
+    );
+    expect(code).toContain("TagsToRemove: keys");
+    expect(code).toContain("TagsToAdd: tags");
+    // A name that the ARN can't contain is refused before the create.
+    const create = code.split("    create: async")[1]!;
+    expect(create.indexOf("checkArnParts({ Name: params.Name })")).toBeLessThan(
+      create.indexOf("createWorkflow("),
+    );
+    expect(create).toContain("checkArnParts(");
+  });
+
+  it("keeps the tags of others until the config has tags", () => {
+    const code = workflow({ arn, arnEvidence });
+    const tags = /\bTags: \{[^]+?\n  \}/.exec(code)![0];
+    expect(tags).not.toContain("default:");
+    expect(code.replace(/\s+\*?\s*/g, " ")).toContain(
+      "It then removes all tags that aren't in the config",
+    );
+  });
+
+  it("refuses an ARN that could be that of something else", () => {
+    for (const other of [
+      "arn:aws:glue:{region}:{account}:workflow/{Name}",
+      "arn:{partition}:glue:eu-west-1:{account}:workflow/{Name}",
+      "arn:{partition}:glue:{region}:123456789012:workflow/{Name}",
+      "arn:{partition}:glue:{region}::workflow/{Name}",
+      "arn:{partition}:glue:{region}:{account}:workflow/x{Name}",
+      "arn:{partition}:glue:{region}:{account}:workflow/*",
+      "{Name}",
+    ]) {
+      expect(() => workflow({ arn: other, arnEvidence })).toThrow(
+        "needs a tags.arn such as",
+      );
+    }
+    for (const path of [
+      "workflow",
+      "workflow/{Name}/{Name}",
+      "{Role}/{Name}",
+    ]) {
+      const other = arn.replace("workflow/{Name}", path);
+      expect(() => workflow({ arn: other, arnEvidence })).toThrow(
+        "needs each field of the key once",
+      );
+    }
+    for (const other of [
+      arn.replace("workflow/", "job/"),
+      arn.replace(":glue:", ":glu:"),
+      arn.replace("{region}", ""),
+    ]) {
+      expect(() => workflow({ arn: other, arnEvidence })).toThrow(
+        `has another ARN for TagResource in the blueprint, which is ${arn}`,
+      );
+    }
+    // A catalog of another account can have a database of the same name.
+    const database = load("glue", "database", "glue-database.resource.json");
+    expect(() =>
+      database({ arn: arn.replace("workflow", "database"), arnEvidence }),
+    ).toThrow("The key is CatalogId and Name, so check CatalogId");
+  });
+
+  it("refuses the ARN of another blueprint", () => {
+    const tagging = loadBlueprint(
+      join(repo, `${awsInstalled}glue/resource-tags.json`),
+    );
+    // The blueprints then don't have the ARN of a workflow.
+    for (const call of tagging.calls) {
+      for (const entry of call.sends) {
+        if (!("template" in entry) || !entry.template) continue;
+        entry.template = entry.template.filter(
+          (form) => form.blueprintId !== "aws/glue/workflow",
+        ) as typeof entry.template;
+      }
+    }
+    const task = (arn: string) =>
+      workflow({ arn, arnEvidence }, new Map([[tagging.id, tagging]]));
+    expect(task(arn.replace("workflow", "unknown"))).toContain("resourceArn(");
+    expect(() => task(arn.replace("workflow", "job"))).toThrow(
+      "has the ARN of aws/glue/job in tags.arn",
+    );
+  });
+
+  it("refuses to build an ARN that the read returns", () => {
+    expect(() =>
+      generate(scheduleGroup, {
+        ...groupSpec,
+        tags: {
+          arn: "arn:{partition}:scheduler:{region}:{account}:schedule-group/{Name}",
+          arnEvidence,
+        },
+      }),
+    ).toThrow("needs no tags.arn, because the read returns Arn");
+  });
+
+  it("sends the name and the ARN to a service that takes both", () => {
+    const code = load(
+      "lightsail",
+      "bucket",
+      "lightsail-bucket.resource.json",
+    )();
+    expect(code).toContain('const targetArn = tagTarget(output.arn, "arn")');
+    expect(
+      code.match(/resourceName: target, resourceArn: targetArn/g),
+    ).toHaveLength(2);
+    // Its name is that of the load balancer, which has tags of its own.
+    const certificate = load(
+      "lightsail",
+      "load-balancer-tls-certificate",
+      "lightsail-load-balancer-tls-certificate.resource.json",
+    );
+    expect(() => certificate()).toThrow("Set tags to false");
+  });
 });
 
 it("prefers the tags of the resource to those of something that it makes", () => {

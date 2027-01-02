@@ -342,8 +342,35 @@ If the blueprint doesn't say that an update of the other fields keeps the tags, 
 Codegen asks for a decision if the blueprint doesn't say how to find the resource's tags:
 
 - `"tags": { "resource": "Arn" }` names the field whose value the tag calls take. Choose the ARN or ID of the resource itself. The ARN of something else, such as its role, would change the tags of that instead.
+- `"tags": { "arn": "…", "arnEvidence": "…" }` builds the ARN that the tag calls take, if the read doesn't return it. See [below](#an-arn-that-no-read-returns).
 - `"tags": { "resourceType": "customer-gateway" }` is the type that EC2 needs for tags on create, if it isn't the name of the blueprint.
 - `"tags": false` leaves out the tags. Use it if the tags can't be read, changed or set on create, and document that the resource doesn't manage them.
+
+Some tag calls take the name of the resource and also its ARN, as those of Lightsail do. Codegen sends both if the blueprint says that the read returns them, and if the name is the whole key. Otherwise the name could be that of a parent, such as the load balancer of a certificate.
+
+If you remove `"tags": false` from a resource that is already released, people can have set tags on it outside deploy. With `tags.arn`, or with calls that take a name and an ARN, deploy leaves these tags alone until the config has tags, and the docs of the field say so. In every other case, a config without tags means no tags, so the next deploy removes them. Say that in the resource's page in `docs/providers` and in the changeset. Name the permissions of the tag calls there too, because the next deploy of every such resource needs them.
+
+### An ARN that no read returns
+
+Many services take an ARN in their tag calls, but never return it. For example, `GetJob` of Glue returns only the name of the job. Give the form of the ARN, and say where AWS documents it:
+
+```json
+"tags": {
+  "arn": "arn:{partition}:glue:{region}:{account}:job/{Name}",
+  "arnEvidence": "The Service Authorization Reference of AWS Glue lists it for a job, and for the actions TagResource and UntagResource."
+}
+```
+
+Deploy fills in the partition, the region and the account of its own run, and the key of the resource. A wrong ARN could change the tags of another resource, so look up the form in AWS's documentation, such as the [Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/reference_policies_actions-resources-contextkeys.html). Don't derive it from the ARN of a similar resource. The form must hold for every config that the resource accepts. For example, an Application Insights application can monitor a resource group or the whole account, and the documented ARN is only that of the first. Use `"tags": false` if AWS doesn't document the form, or if its documents disagree.
+
+Codegen refuses an ARN
+
+- with a fixed partition, region or account. The region can be empty for a service without regions, but the account can't, because deploy couldn't tell whose resource it is.
+- that lacks a field of the key. For example, the ARN of a Glue database has no `CatalogId`, so it could be a database in another catalog.
+- that differs from the one in the blueprint, or that the blueprint gives for another resource. Report it if the blueprint is wrong.
+- if the read returns the ARN.
+
+A name such as `a/b` could make the ARN that of another resource. So deploy refuses a name with characters other than letters, digits and `. _ - @ + =` and commas, before it creates the resource. Say that in the resource's page if the service allows more. Deploy then also refuses a resource with such a name that it created before.
 
 ## Blood resources
 

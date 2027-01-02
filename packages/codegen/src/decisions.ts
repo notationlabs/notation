@@ -44,6 +44,8 @@ export const decisions = z.strictObject({
       z.literal(false),
       z.strictObject({
         resource: text.optional(),
+        arn: text.optional(),
+        arnEvidence: text.optional(),
         resourceType: text.optional(),
       }),
     ])

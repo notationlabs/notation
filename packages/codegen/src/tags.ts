@@ -18,8 +18,20 @@ import type { Decisions } from "./decisions.ts";
  */
 export type TagShape = { key: string; value: string } | "map";
 
-/** A call about tags. `target` is the request path of the tagged resource. */
-type TagCall = { call: Call; target: string };
+/**
+ * A call about tags. `target` is the request path of the tagged resource. `arn`
+ * is set if the call can take the ARN too, next to the name at `target`.
+ */
+type TagCall = { call: Call; target: string; arn?: string };
+
+/** An ARN that the module builds, because no read returns it. */
+export type BuiltArn = {
+  /** Such as `arn:{partition}:glue:{region}:{account}:job/{Name}`. */
+  template: string;
+
+  /** The key fields that the template names. */
+  fields: string[];
+};
 
 /**
  * The calls that read and change the tags of an AWS resource, when the calls
@@ -30,7 +42,10 @@ export type TagPlan = {
   path: string;
 
   /** The field whose value the calls take to find the resource, such as `Arn`. */
-  target: string;
+  target: string | BuiltArn;
+
+  /** The field with the ARN, if the calls take it next to the target's name. */
+  targetArn?: string;
 
   /** The path of the tags in the create's request. */
   create: { path: string; shape: TagShape; resourceType?: string };
@@ -59,7 +74,7 @@ export type TagPlan = {
 };
 
 const TAGS = /^\w*tags?(list|set)?$/i;
-const KEYS = /^(\w*tag)?keys?(list)?$/i;
+const KEYS = /^((\w*tag)?keys?(list)?|tagstoremove)$/i;
 
 // What a read can take besides the resource. Each has no effect on which
 // resource the read finds when a request leaves it out.
@@ -132,6 +147,7 @@ export function tagPlan(
   related: Map<string, Blueprint>,
   spec: Decisions,
   calls: { create: Call; read: Call; update?: Call },
+  keys: string[],
 ): TagPlan | undefined {
   const field = tagsField(blueprint);
   if (!field || spec.tags === false) return undefined;
@@ -192,7 +208,7 @@ export function tagPlan(
       const tags = tagsAt(source, call.sends, tagShape(field)!);
       const target = tags && targetOf(source, call, tags.path);
       return target && !/[.[]/.test(tags.path)
-        ? { call, target, tags: tags.path, shape: tags.shape }
+        ? { call, ...target, tags: tags.path, shape: tags.shape }
         : undefined;
     },
   );
@@ -202,7 +218,7 @@ export function tagPlan(
     (source, call) => {
       const keys = keysAt(call);
       const target = keys && targetOf(source, call, keys.keys);
-      return target && { call, target, ...keys };
+      return target && { call, ...target, ...keys };
     },
   );
   if (!tag || !untag) return undefined;
@@ -218,12 +234,12 @@ export function tagPlan(
         (source, call) => {
           const tags = tagsAt(source, call.returns, tagShape(field)!);
           const target = tags && targetOf(source, call);
-          if (!target) return undefined;
+          if (!target || target.arn) return undefined;
           const page = pageOf(call);
           if (page === null) return undefined;
           return {
             call,
-            target,
+            ...target,
             tags: tags.path,
             shape: tags.shape,
             page,
@@ -232,11 +248,60 @@ export function tagPlan(
       );
   if (!readReturns && !list) fail("has no call that reads it");
 
-  const target = targetField(blueprint, field, tag, spec);
-  if (!target) {
-    return fail(
-      `can be changed by ${tag.call.name}, but the blueprint doesn't say which field it takes. Set tags.resource to the field with the ${tag.target} of the resource`,
-    );
+  const returned = (path: string) =>
+    calls.read.returns.some((entry) => isMapped(entry) && entry.field === path);
+  const choice = spec.tags || undefined;
+  let target: TagPlan["target"] | undefined;
+  let targetArn: string | undefined;
+  if (tag.arn || untag.arn) {
+    // A name can also be that of another kind of resource, so the calls get the
+    // ARN too, from the same read as the resource.
+    const names = linkedFields(blueprint, field, tag);
+    if (
+      choice?.arn ||
+      choice?.resource ||
+      !tag.arn ||
+      !untag.arn ||
+      !readReturns ||
+      !names ||
+      keys.length !== 1 ||
+      names.target !== keys[0] ||
+      !returned(names.arn)
+    ) {
+      fail(
+        `can be changed by ${tag.call.name}, which takes a name and an ARN, but the blueprint doesn't say that the read returns both for this resource alone. Set tags to false`,
+      );
+    }
+    target = names!.target;
+    targetArn = names!.arn;
+  } else if (choice?.arn) {
+    if (choice.resource) fail("needs tags.resource or tags.arn, not both");
+    const own = targetField(blueprint, field, tag, {
+      ...spec,
+      tags: undefined,
+    });
+    if (own && (keys.includes(own) || returned(own))) {
+      fail(`needs no tags.arn, because the read returns ${own}`);
+    }
+    target = builtArn(blueprint, keys, choice, [tag, untag, list], fail);
+  } else {
+    if (choice?.arnEvidence) fail("needs tags.arn for tags.arnEvidence");
+    target = targetField(blueprint, field, tag, spec);
+    if (!target) {
+      return fail(
+        `can be changed by ${tag.call.name}, but the blueprint doesn't say which field it takes. Set tags.resource to the field with the ${tag.target} of the resource. ${arnAdvice(blueprint, tag)}`,
+      );
+    }
+    if (
+      !choice?.resource &&
+      !keys.includes(target) &&
+      !returned(target) &&
+      /arn/i.test(target)
+    ) {
+      fail(
+        `can be changed by ${tag.call.name}, but ${calls.read.name} doesn't return ${target}. ${arnAdvice(blueprint, tag)}`,
+      );
+    }
   }
   const create = createTags(blueprint, field, calls.create, spec);
   if (!create) {
@@ -250,7 +315,8 @@ export function tagPlan(
   }
   return {
     path: field.name,
-    target,
+    target: target!,
+    targetArn,
     create,
     list,
     tag,
@@ -307,7 +373,7 @@ function tagsAt(
   const roots = new Set(
     entries.flatMap(
       ({ path }) =>
-        /^((?:\w+(?:\[\])?\.)?\w*tags?(?:list|set)?)(?=$|[.[])/i.exec(
+        /^((?:\w+(?:\[\])?\.)?\w*tags?(?:list|set|toadd)?)(?=$|[.[])/i.exec(
           path,
         )?.[1] ?? [],
     ),
@@ -363,10 +429,11 @@ function targetOf(
   source: Blueprint,
   call: Call,
   tags?: string,
-): string | undefined {
+): { target: string; arn?: string } | undefined {
   const index = new FieldIndex(source);
   const targets = new Set<string>();
   const options = new Set<string>();
+  const needed = new Set<string>();
   for (const entry of call.sends) {
     const root = entry.path.split(/[.[]/)[0]!;
     if (root === tags || root === pageOf(call)?.sent) continue;
@@ -376,6 +443,7 @@ function targetOf(
     if (READ_OPTIONS.test(root) && !(required && entry.path === root)) continue;
     const path = entry.path.replace(/\[\]$/, "[0]");
     (isMapped(entry) || required ? targets : options).add(path);
+    if (required) needed.add(path);
   }
   // A call can take a list of resources in place of the resource.
   if (!targets.size) for (const path of options) targets.add(path);
@@ -383,9 +451,21 @@ function targetOf(
   for (const path of targets) {
     if (path.endsWith("[0]")) targets.delete(path.slice(0, -3));
   }
+  // Lightsail takes the name, and optionally the ARN.
+  const [name] = needed;
+  const [arn, ...others] = [...targets].filter((path) => !needed.has(path));
+  if (
+    needed.size === 1 &&
+    /^resourceName$/i.test(name!) &&
+    arn &&
+    /^resourceArn$/i.test(arn) &&
+    !others.length
+  ) {
+    return { target: name!, arn };
+  }
   const [target] = targets;
   return targets.size === 1 && /^\w+(\[0\])?$/.test(target!)
-    ? target
+    ? { target: target! }
     : undefined;
 }
 
@@ -422,6 +502,159 @@ export function pageOf(
   return null;
 }
 
+/** Returns the field that a call is sent at a path, if the blueprint maps one. */
+function sentAt(call: Call, path: string): string | undefined {
+  return call.sends
+    .filter(isMapped)
+    .find((entry) => entry.path.replace(/\[\]$/, "[0]") === path)?.field;
+}
+
+/** Returns the fields with the name and the ARN that the tag calls take. */
+function linkedFields(
+  blueprint: Blueprint,
+  field: Field,
+  tag: TagCall & { source: Blueprint },
+): { target: string; arn: string } | undefined {
+  if (field.subResource?.blueprintId !== tag.source.id) return undefined;
+  const parentOf = (path: string) => {
+    const child = sentAt(tag.call, path);
+    const link = field.subResource!.mappings.find(
+      (entry) => entry.child === child,
+    );
+    return link && "parent" in link ? link.parent : undefined;
+  };
+  const target = parentOf(tag.target);
+  const arn = tag.arn && parentOf(tag.arn);
+  return target && arn ? { target, arn } : undefined;
+}
+
+const isArn = (value: string) => value.startsWith("arn:");
+
+/**
+ * Returns the blueprint's ARN in the form of `tags.arn`. Blueprints write the
+ * partition as `aws`, and can name a field that has the account.
+ */
+function asChoice(value: string): string {
+  return value
+    .replace(/^arn:[^:]+/, "arn:{partition}")
+    .replace(/^((?:[^:]*:){4})\{\w+\}/, "$1{account}");
+}
+
+/** Returns the forms that the blueprints record for the target of a call. */
+function formsOf({ call, target }: TagCall) {
+  return call.sends.flatMap((entry) =>
+    "template" in entry &&
+    entry.template &&
+    entry.path.replace(/\[\]$/, "[0]") === target
+      ? entry.template
+      : [],
+  );
+}
+
+/** Returns the forms for a resource, such as `{Arn}` or an ARN. */
+function ownForms(
+  blueprint: Blueprint,
+  tag: TagCall & { source: Blueprint },
+): string[] {
+  return formsOf(tag)
+    .filter((form) => (form.blueprintId ?? tag.source.id) === blueprint.id)
+    .map((form) => form.value);
+}
+
+function arnAdvice(
+  blueprint: Blueprint,
+  tag: TagCall & { source: Blueprint },
+): string {
+  const form = ownForms(blueprint, tag).find(isArn);
+  return `If the call takes an ARN that the read doesn't return, set tags.arn to its form${form ? `, such as ${asChoice(form)}` : ""}, and tags.arnEvidence to where AWS documents it`;
+}
+
+/**
+ * Checks the ARN that the decisions give for the tag calls. The partition, the
+ * region and the account have to be those of the run, and the whole key has to
+ * be in the ARN. Otherwise the calls could change the tags of something else.
+ */
+function builtArn(
+  blueprint: Blueprint,
+  keys: string[],
+  choice: { arn?: string; arnEvidence?: string },
+  calls: ((TagCall & { source: Blueprint }) | undefined)[],
+  fail: (reason: string) => never,
+): BuiltArn {
+  const template = choice.arn!;
+  if (!choice.arnEvidence) {
+    fail(
+      "needs tags.arnEvidence, which says where AWS documents the form of tags.arn",
+    );
+  }
+  const resource =
+    /^arn:\{partition\}:[a-z0-9-]+:(?:\{region\})?:\{account\}:(.+)$/.exec(
+      template,
+    )?.[1];
+  // A whole placeholder between two separators can't run into the next part.
+  const parts = resource?.split(/[:/]/) ?? [];
+  if (
+    !parts.length ||
+    parts.some((part) => !/^([\w.-]+|\{\w+\})$/.test(part))
+  ) {
+    fail(
+      "needs a tags.arn such as arn:{partition}:glue:{region}:{account}:job/{Name}, with these placeholders for the partition, the region and the account, and a whole part for each field. A service without regions has an empty part in place of {region}",
+    );
+  }
+  const fields = parts.flatMap((part) => /^\{(\w+)\}$/.exec(part)?.[1] ?? []);
+  const wrong =
+    keys.find((key) => !fields.includes(key)) ??
+    fields.find(
+      (name, i) =>
+        !keys.includes(name) ||
+        fields.indexOf(name) !== i ||
+        // Deploy fills in these from the run.
+        /^(partition|region|account)$/.test(name),
+    );
+  if (wrong) {
+    fail(
+      `needs each field of the key once in tags.arn, and no other field. The key is ${keys.join(" and ")}, so check ${wrong}`,
+    );
+  }
+  const other = keys.find(
+    (key) =>
+      !/^(string|enum)$/.test(
+        blueprint.fields.find((entry) => entry.name === key)?.type ?? "",
+      ),
+  );
+  if (other) fail(`can't use tags.arn, because ${other} isn't a string`);
+
+  // Leaves out the partition and the account, which the blueprints name in
+  // different ways.
+  const shapeOf = (value: string) => {
+    const [, , service, region, , ...rest] = value.split(":");
+    return [service, region, ...rest].join(":");
+  };
+  const unnamed = (value: string) => shapeOf(value).replace(/\{\w+\}/g, "{}");
+  for (const entry of calls) {
+    if (!entry) continue;
+    const own = ownForms(blueprint, entry).filter(isArn);
+    const different = own.find((form) => shapeOf(form) !== shapeOf(template));
+    if (different) {
+      fail(
+        `has another ARN for ${entry.call.name} in the blueprint, which is ${asChoice(different)}`,
+      );
+    }
+    const taken =
+      !own.length &&
+      formsOf(entry).find(
+        (form) =>
+          isArn(form.value) && unnamed(form.value) === unnamed(template),
+      );
+    if (taken) {
+      fail(
+        `has the ARN of ${taken.blueprintId ?? entry.source.id} in tags.arn, as ${entry.call.name} takes it`,
+      );
+    }
+  }
+  return { template, fields };
+}
+
 /** Returns the field of the resource whose value the tag calls take. */
 function targetField(
   blueprint: Blueprint,
@@ -438,9 +671,7 @@ function targetField(
   const chosen = (spec.tags || undefined)?.resource;
   if (chosen) return exists(chosen);
 
-  const sent = tag.call.sends
-    .filter(isMapped)
-    .find((entry) => entry.path.replace(/\[\]$/, "[0]") === tag.target)?.field;
+  const sent = sentAt(tag.call, tag.target);
   if (tag.source === blueprint && sent) return exists(sent);
   const linked =
     field.subResource?.blueprintId === tag.source.id
