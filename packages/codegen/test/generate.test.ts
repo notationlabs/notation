@@ -570,6 +570,50 @@ it("takes an AWS resource in a deleted state for missing", () => {
   expect(generate(b, groupSpec).code).toContain(deleted);
 });
 
+it("finds an AWS resource by a key that the request and the list share", () => {
+  const b = structuredClone(scheduleGroup);
+  const call = (name: string) => b.calls.find((call) => call.name === name)!;
+  const read = b.operations.find((op) => op.name === "read")!;
+  read.steps[0]!.oneOfCalls = ["ListScheduleGroups"];
+  const list = call("ListScheduleGroups");
+  // The key is an account and the name of a group in it.
+  const name = b.fields.find((field) => field.name === "Name")!;
+  const account = { ...structuredClone(name), name: "Account" };
+  delete account.requiredBy;
+  b.fields.push(account);
+  b.identity.fields = ["Account", "Name"];
+  const mapping = { path: "Account", field: "Account" };
+  for (const sender of ["CreateScheduleGroup", "DeleteScheduleGroup"]) {
+    call(sender).sends.push(mapping);
+  }
+  list.sends = [mapping, { path: "NextToken", type: "string", text: "" }];
+  const token = list.returns.find((entry) => entry.path === "NextToken")!;
+  const spec = {
+    ...groupSpec,
+    tags: false,
+    omitRequests: ["ClientToken"],
+  };
+
+  // A list of bare names, next to the account that the request has sent.
+  list.returns = [mapping, { path: "Names[]", field: "Name" }, token];
+  const { code } = generate(b, spec);
+  expect(code).toContain("entries: page.Names, next: page.NextToken");
+  expect(code).toContain("(entry) => [entry], [key.Name]");
+
+  // The entries have only the name, so the request has to decide the account.
+  b.identity.fields = ["Name", "Account"];
+  list.returns = [{ path: "Groups[].Name", field: "Name" }, token];
+  expect(() => generate(b, spec)).toThrow("entries of the read lack Account");
+  account.requiredBy = [{ call: "ListScheduleGroups", claims: {} }] as never;
+  expect(generate(b, spec).code).toContain(
+    "(entry) => [entry.Name], [key.Name]",
+  );
+
+  // Entries without any of the key could be anything that the account has.
+  list.returns = [{ path: "Groups[].Arn", field: "Arn" }, token];
+  expect(() => generate(b, spec)).toThrow("entries of the read lack");
+});
+
 it("sends a new idempotency token if an AWS call requires one", () => {
   const b = structuredClone(scheduleGroup);
   const create = b.calls.find((call) => call.name === "CreateScheduleGroup")!;
