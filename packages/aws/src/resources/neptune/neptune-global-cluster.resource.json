@@ -1,0 +1,23 @@
+{
+  "blueprint": "aws/neptune/global-cluster",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": ["AllowMajorVersionUpgrade"],
+  "waitStates": {
+    "Status": ["creating", "modifying"]
+  },
+  "fields": {
+    "SourceDBClusterIdentifier": {
+      "external": true
+    },
+    "EngineVersion": {
+      "required": true
+    },
+    "DeletionProtection": {
+      "required": true
+    },
+    "GlobalClusterIdentifier": {
+      "pattern": "^[a-z](-?[a-z0-9]){0,62}$"
+    }
+  }
+}

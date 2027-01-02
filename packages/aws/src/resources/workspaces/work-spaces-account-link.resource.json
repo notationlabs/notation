@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/workspaces/account-link",
+  "level": "untested",
+  "deletes": false,
+  "deletionRefused": "AWS has no call that removes a link after the other account accepted it. Contact AWS Support.",
+  "updateCall": "AcceptAccountLinkInvitation",
+  "omitRequests": ["ClientToken", "LinkedAccountId"]
+}

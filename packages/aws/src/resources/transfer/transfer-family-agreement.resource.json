@@ -1,0 +1,37 @@
+{
+  "blueprint": "aws/transfer/agreement",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ServerId": {
+      "external": true
+    },
+    "LocalProfileId": {
+      "external": true
+    },
+    "PartnerProfileId": {
+      "external": true
+    },
+    "AccessRole": {
+      "external": true
+    },
+    "Description": {
+      "required": true
+    },
+    "Status": {
+      "required": true
+    },
+    "PreserveFilename": {
+      "clear": "DISABLED"
+    },
+    "EnforceMessageSigning": {
+      "clear": "DISABLED"
+    },
+    "BaseDirectory": {
+      "clearByOmission": true
+    },
+    "CustomDirectories": {
+      "clearByOmission": true
+    }
+  }
+}

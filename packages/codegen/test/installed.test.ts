@@ -92,8 +92,6 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
-  // The provider package exports the client as `dynamoDbClient`.
-  "aws/dynamodb/table": ["TS2724 "],
   // The draft calls DescribeStateMachine without the ARN.
   "aws/sfn/state-machine": ["TS2769 "],
   // `ECRRepository` is always in the registry of the account that deploys.

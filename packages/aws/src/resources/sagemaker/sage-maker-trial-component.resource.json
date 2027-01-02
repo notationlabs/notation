@@ -1,0 +1,37 @@
+{
+  "blueprint": "aws/sagemaker/trial-component",
+  "level": "untested",
+  "deletes": "metrics",
+  "fields": {
+    "DisplayName": {
+      "required": true
+    },
+    "Status": {
+      "required": true
+    },
+    "Parameters": {
+      "required": true
+    },
+    "InputArtifacts": {
+      "required": true
+    },
+    "OutputArtifacts": {
+      "required": true
+    },
+    "MetadataProperties": {
+      "external": true
+    },
+    "StartTime": {
+      "required": true
+    },
+    "EndTime": {
+      "required": true
+    }
+  },
+  "omitRequests": [
+    "ParametersToRemove",
+    "InputArtifactsToRemove",
+    "OutputArtifactsToRemove"
+  ],
+  "deletionRefused": "Disassociate the component from its trials first."
+}

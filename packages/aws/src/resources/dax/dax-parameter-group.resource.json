@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/dax/parameter-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ParameterGroupName": {
+      "pattern": "^[a-z](-?[a-z0-9])*$"
+    }
+  }
+}

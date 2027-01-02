@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/sagemaker/studio-lifecycle-config",
+  "level": "untested",
+  "deletes": false,
+  "outputs": [
+    "StudioLifecycleConfigArn"
+  ]
+}

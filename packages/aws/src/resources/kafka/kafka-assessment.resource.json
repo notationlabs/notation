@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/kafka/assessment",
+  "level": "untested",
+  "waitForDelete": true,
+  "deletes": "assessment report",
+  "fields": {
+    "ClusterArn": {
+      "external": true
+    }
+  }
+}
