@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/efs/mount-target",
+  "level": "untested",
+  "deletes": false,
+  "readCall": "DescribeMountTargets",
+  "omitRequests": ["AccessPointId"],
+  "deletedStates": { "LifeCycleState": ["deleted"] },
+  "fields": {
+    "FileSystemId": { "external": true },
+    "SubnetId": { "external": true },
+    "SecurityGroups": { "external": true, "writeOnly": true, "required": true }
+  }
+}

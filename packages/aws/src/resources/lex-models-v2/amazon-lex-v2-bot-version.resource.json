@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/lex-models-v2/bot-version",
+  "level": "untested",
+  "deletes": "snapshot of the bot",
+  "waitForDelete": true,
+  "readLagsCreate": true,
+  "omitRequests": ["skipResourceInUseCheck"],
+  "fields": {
+    "botId": {
+      "external": true
+    }
+  }
+}

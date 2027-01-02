@@ -1,0 +1,35 @@
+{
+  "blueprint": "aws/global-accelerator/endpoint-group",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "ListenerArn": {
+      "external": true
+    },
+    "EndpointConfigurations": {
+      "writeOnly": true,
+      "required": true
+    },
+    "HealthCheckPort": {
+      "required": true
+    },
+    "PortOverrides": {
+      "required": true
+    },
+    "TrafficDialPercentage": {
+      "clear": 100
+    },
+    "HealthCheckProtocol": {
+      "clear": "TCP"
+    },
+    "HealthCheckPath": {
+      "clear": "/"
+    },
+    "HealthCheckIntervalSeconds": {
+      "clear": 30
+    },
+    "ThresholdCount": {
+      "clear": 3
+    }
+  }
+}

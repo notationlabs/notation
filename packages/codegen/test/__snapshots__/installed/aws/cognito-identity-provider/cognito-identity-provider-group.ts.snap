@@ -1,0 +1,239 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateGroupInput,
+  UpdateGroupInput,
+  GetGroupOutput,
+} from "@notation/blueprints-aws-cognito-identity-provider";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { cognitoIdentityProviderClient } from "src/resources/cognito-identity-provider/client";
+
+export type CognitoIdentityProviderGroupKey = {
+  UserPoolId: string;
+  GroupName: string;
+};
+
+export type CognitoIdentityProviderGroupCreateParams = {
+  UserPoolId: string;
+  GroupName: string;
+  Description?: string;
+  RoleArn?: string;
+  Precedence?: number;
+};
+
+export type CognitoIdentityProviderGroupUpdateParams = {
+  Description?: string;
+  RoleArn?: string;
+  Precedence?: number;
+};
+
+export type CognitoIdentityProviderGroupReadResult = {
+  LastModifiedDate?: Date;
+  CreationDate?: Date;
+};
+
+export type CognitoIdentityProviderGroupSchema = {
+  Key: CognitoIdentityProviderGroupKey;
+  CreateParams: CognitoIdentityProviderGroupCreateParams;
+  UpdateParams: CognitoIdentityProviderGroupUpdateParams;
+  ReadResult: CognitoIdentityProviderGroupReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: depend on aws/cognito-identity-provider/user-pool, which has no
+//   resource in the package yet.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+const cognitoIdentityProviderGroup =
+  resource<CognitoIdentityProviderGroupSchema>({
+    type: "aws/cognito-identity-provider/CognitoIdentityProviderGroup",
+    provider: "@notation/aws/resources/cognito-identity-provider",
+    // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+    deletes: "data",
+  });
+
+const cognitoIdentityProviderGroupItems = {
+  // TODO: check: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$.
+  // TODO: derive UserPoolId, or leave it a param that the user sets.
+  /**
+   * The ID of the user pool where you want to create a user group.
+   *
+   * Constraint: 1 to 55 characters, matching ^[\w-]+_[0-9a-zA-Z]+$
+   */
+  UserPoolId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 128 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$.
+  /**
+   * A name for the group.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\p{L}\p{M}\p{S}\p{N}\p{P}]+$
+   */
+  GroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 2048 characters.
+  /**
+   * A description of the group that you're creating.
+   *
+   * Constraint: 0 to 2048 characters
+   */
+  Description: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: 20 to 2048 characters, matching
+  //   ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$.
+  /**
+   * The Amazon Resource Name (ARN) for the IAM role that you want to associate with the group.
+   *
+   * Constraint: 20 to 2048 characters, matching ^arn:[\w+=/,.@-]+:[\w+=/,.@-]+:([\w+=/,.@-]*)?:[0-9]+:[\w+=/,.@-]+(:[\w+=/,.@-]+)?(:[\w+=/,.@-]+)?$
+   */
+  RoleArn: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: check: at least 0.
+  // TODO: Lower numbers have priority, starting at zero. An unset precedence
+  //   has lower priority than any numeric value. Tied groups with different role
+  //   ARNs leave the preferred role unset.
+  /**
+   * A non-negative integer value that specifies the precedence of this group relative to the other groups that a user can belong to in the user pool.
+   *
+   * Constraint: at least 0
+   */
+  Precedence: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The date and time when the item was modified. */
+  LastModifiedDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+  /** The date and time when the item was created. */
+  CreationDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: CognitoIdentityProviderGroupCreateParams,
+): CreateGroupInput => ({
+  GroupName: params.GroupName,
+  UserPoolId: params.UserPoolId,
+  Description: params.Description,
+  RoleArn: params.RoleArn,
+  Precedence: params.Precedence,
+});
+
+const updateRequest = (
+  key: CognitoIdentityProviderGroupKey,
+  params: CognitoIdentityProviderGroupUpdateParams,
+): UpdateGroupInput => ({
+  GroupName: key.GroupName,
+  UserPoolId: key.UserPoolId,
+  Description: params.Description,
+  RoleArn: params.RoleArn,
+  Precedence: params.Precedence,
+});
+
+const keyRequest = (key: CognitoIdentityProviderGroupKey) => ({
+  GroupName: key.GroupName,
+  UserPoolId: key.UserPoolId,
+});
+
+const readParams = (output: GetGroupOutput) => ({
+  Description: output.Group?.Description,
+  RoleArn: output.Group?.RoleArn,
+  Precedence: output.Group?.Precedence,
+  LastModifiedDate: output.Group?.LastModifiedDate,
+  CreationDate: output.Group?.CreationDate,
+});
+
+/**
+ * Named user group with an optional IAM role and precedence.
+ *
+ * Follows the blueprint `aws/cognito-identity-provider/group` at version 1.0.0.
+ */
+export const CognitoIdentityProviderGroup = cognitoIdentityProviderGroup
+  .defineSchema(cognitoIdentityProviderGroupItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   GroupExistsException already exists.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        await cognitoIdentityProvider.createGroup(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetGroupOutput | undefined;
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        output = await cognitoIdentityProvider.getGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cognitoIdentityProvider.getGroup);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError(
+          "CognitoIdentityProviderGroup was not found",
+        );
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    update: async (key, _patch, params) => {
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        await cognitoIdentityProvider.updateGroup(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: A deleted group stops contributing group and preferred-role claims
+    //   for its members.
+    delete: async (key) => {
+      const cognitoIdentityProvider = cognitoIdentityProviderClient();
+      try {
+        await cognitoIdentityProvider.deleteGroup(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, cognitoIdentityProvider.deleteGroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type CognitoIdentityProviderGroupInstance = InstanceType<
+  typeof CognitoIdentityProviderGroup
+>;

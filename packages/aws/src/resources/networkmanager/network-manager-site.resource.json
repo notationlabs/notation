@@ -1,0 +1,14 @@
+{
+  "blueprint": "aws/networkmanager/site",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "Location": {
+      "required": true
+    }
+  }
+}

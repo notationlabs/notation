@@ -1,0 +1,21 @@
+{
+  "blueprint": "aws/networkmanager/device",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["SiteId"],
+  "fields": {
+    "GlobalNetworkId": {
+      "external": true
+    },
+    "SiteId": {
+      "external": true
+    },
+    "Location": {
+      "required": true
+    },
+    "AWSLocation": {
+      "required": true
+    }
+  }
+}

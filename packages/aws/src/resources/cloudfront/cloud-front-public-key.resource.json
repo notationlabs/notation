@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/cloudfront/public-key",
+  "level": "standard",
+  "deletes": false,
+  "readCall": "GetPublicKey",
+  "fields": {
+    "Comment": { "default": "" },
+    "EncodedKey": {
+      "pattern": "^-----BEGIN PUBLIC KEY-----\\n[A-Za-z0-9+/=\\n]+\\n-----END PUBLIC KEY-----\\n?$"
+    }
+  }
+}
