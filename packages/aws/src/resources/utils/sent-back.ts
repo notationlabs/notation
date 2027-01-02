@@ -8,8 +8,13 @@ import { scrubError, valueScrubber } from "@notation/utils";
 export function hideSentBack<T>(error: T, value: unknown): T {
   const texts = new Set<string>();
   const collect = (part: unknown): void => {
-    if (typeof part === "string") texts.add(part);
-    else if (part && typeof part === "object" && !ArrayBuffer.isView(part)) {
+    if (typeof part === "string") {
+      texts.add(part);
+      // AWS can quote one line of a script. A short line can be any word.
+      for (const line of part.split("\n")) {
+        if (line.trim().length >= 8) texts.add(line.trim());
+      }
+    } else if (part && typeof part === "object" && !ArrayBuffer.isView(part)) {
       for (const member of Object.values(part)) collect(member);
     }
   };

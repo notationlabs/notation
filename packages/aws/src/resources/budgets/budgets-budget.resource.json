@@ -37,13 +37,5 @@
   "omitFields": ["FilterExpression", "NotificationsWithSubscribers"],
   "sendBack": {
     "FilterExpression": "AWS documents that DescribeBudget returns the filter expression if the request sets ShowFilterExpression. UpdateBudget takes the same object."
-  },
-  "sendValues": [
-    {
-      "call": "DescribeBudget",
-      "path": "ShowFilterExpression",
-      "value": true,
-      "evidence": "AWS documents that it only adds the filter expression to the response."
-    }
-  ]
+  }
 }

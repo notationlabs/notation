@@ -2661,7 +2661,7 @@ function checkOmittedFields(
  */
 function addSentBack(
   index: FieldIndex,
-  { omitFields: omitted, sendBack }: Decisions,
+  { omitFields: omitted, sendBack, sendValues }: Decisions,
   read: Call,
   { list }: ReadShape,
   updates: DraftOperation[],
@@ -2688,6 +2688,25 @@ function addSentBack(
         `${read.name} doesn't return ${hidden}, so sendBack can't have ${path}`,
       );
     }
+    // The update would take a value that the read wasn't asked for as missing,
+    // and remove it.
+    const condition = JSON.stringify(field.omittedFromResponseWhen ?? "");
+    const option = index
+      .call(read.name)
+      .sends.find(
+        (entry) =>
+          !isMapped(entry) &&
+          new RegExp(`\\b${entry.path}\\b`).test(condition) &&
+          !new RegExp(`^(include|show)${path}$`, "i").test(entry.path) &&
+          !sendValues.some(
+            (sent) => sent.call === read.name && sent.path === entry.path,
+          ),
+      );
+    if (option) {
+      unsupported(
+        `${read.name} might return ${path} only with ${option.path}. Set it in sendValues, so that the update doesn't send back less than there is`,
+      );
+    }
     const prefix = list ? `${list}[].` : "";
     const returned = entriesOf(index.call(read.name).returns, path);
     const at = returned[0]?.path.startsWith(prefix)
@@ -2705,16 +2724,23 @@ function addSentBack(
         entries.length === 1 &&
         isMapped(entries[0]!) &&
         entries[0].field === path;
+      if (
+        [returned, sent].some((entries) =>
+          /[[\]]/.test(
+            (entries[0]?.path ?? "").slice(
+              entries === returned ? prefix.length : 0,
+            ),
+          ),
+        )
+      ) {
+        unsupported(
+          `${path} is inside a list of ${read.name} or ${update.call.name}, so sendBack can't have it. Write the resource by hand`,
+        );
+      }
       const fixed = membersInside(index, path).find(
         (member) => !namesCall(index.get(member).updatedBy, update.call.name),
       );
-      if (
-        !isWhole(returned) ||
-        !isWhole(sent) ||
-        !at ||
-        /[[\]]/.test(at + sent[0]!.path) ||
-        fixed
-      ) {
+      if (!isWhole(returned) || !isWhole(sent) || !at || fixed) {
         unsupported(
           `${read.name} returns ${path} in another form than ${update.call.name} takes, so sendBack can't have it. Write the resource by hand`,
         );
@@ -6297,7 +6323,8 @@ function newTokens(context: CallContext, operation: DraftOperation): string[] {
  * Returns the options with which a read asks for parts of the resource that AWS
  * leaves out by default, such as `include: ["TAGS"]` of an ECS service. Without
  * them, deploy would take the tags for missing and never remove one. A read
- * doesn't ask for what deploy doesn't compare, such as the value of an API key.
+ * doesn't ask for what deploy doesn't compare, such as the value of an API key,
+ * unless an update sends it back.
  */
 function includedParts(
   context: Pick<CallContext, "blueprint" | "spec">,
@@ -6316,15 +6343,19 @@ function includedParts(
       return [[`[${values.join(", ")}]`, path]];
     }
     const part = /^(?:include|show)(\w+)$/i.exec(path)?.[1]?.toLowerCase();
+    const isSentBack = Object.keys(spec.sendBack).some(
+      (field) => field.toLowerCase() === part,
+    );
     return type === "boolean" &&
-      params.some(
-        (param) =>
-          param.propertyType === "param" &&
-          !param.immutable &&
-          !param.field.sensitive &&
-          !spec.fields[param.path]?.writeOnly &&
-          param.path.toLowerCase() === part,
-      )
+      (isSentBack ||
+        params.some(
+          (param) =>
+            param.propertyType === "param" &&
+            !param.immutable &&
+            !param.field.sensitive &&
+            !spec.fields[param.path]?.writeOnly &&
+            param.path.toLowerCase() === part,
+        ))
       ? [["true", path]]
       : [];
   });
@@ -7509,9 +7540,11 @@ function operationBodies(
         setup,
       );
     }
-    const values = op.sendsBack.map(({ value }) => value).join(", ");
-    return `      const output = await readOutput(key);\n${tryCall(
-      make(op, `${request}(key, params, output)`),
+    const values = op.sendsBack
+      .map(({ value }) => value.replace(/^output\b/, "current"))
+      .join(", ");
+    return `      const current = await readOutput(key);\n${tryCall(
+      make(op, `${request}(key, params, current)`),
       [`throw hideSentBack(mapToStandardError(error), [${values}]);`],
       "mapToStandardError",
       setup,

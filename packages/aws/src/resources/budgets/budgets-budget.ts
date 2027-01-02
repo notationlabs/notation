@@ -456,13 +456,13 @@ export const BudgetsBudget = budgetsBudget
         throw new Error(
           "AWS doesn't document how an update removes the billing view. Set another value instead.",
         );
-      const output = await readOutput(key);
+      const current = await readOutput(key);
       const budgets = budgetsClient();
       try {
-        await budgets.updateBudget(updateRequest(key, params, output));
+        await budgets.updateBudget(updateRequest(key, params, current));
       } catch (error) {
         throw hideSentBack(mapToStandardError(error), [
-          output.Budget?.FilterExpression,
+          current.Budget?.FilterExpression,
         ]);
       }
     },

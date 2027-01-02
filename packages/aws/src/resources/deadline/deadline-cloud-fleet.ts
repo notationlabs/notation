@@ -741,13 +741,15 @@ export const DeadlineCloudFleet = deadlineCloudFleet
             context,
           );
         } else {
-          const output = await readOutput(key);
+          const current = await readOutput(key);
           const deadlineCloud = deadlineCloudClient();
           try {
-            await deadlineCloud.updateFleet(updateRequest(key, params, output));
+            await deadlineCloud.updateFleet(
+              updateRequest(key, params, current),
+            );
           } catch (error) {
             throw hideSentBack(mapToStandardError(error), [
-              output.hostConfiguration,
+              current.hostConfiguration,
             ]);
           }
           throw waiting("the service to update DeadlineCloudFleet", context, {

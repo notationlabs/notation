@@ -20,3 +20,9 @@ it.each([undefined, null, {}, { a: "" }, { a: 1 }])(
     expect(hideSentBack(new Error("Refused"), value).message).toBe("Refused");
   },
 );
+
+it("hides a single line of a script", () => {
+  const script = "#!/bin/sh\nexport TOKEN=s3cret-value\nfi";
+  const error = new Error("Line 2 is wrong: export TOKEN=s3cret-value");
+  expect(hideSentBack(error, script).message).not.toContain("s3cret-value");
+});

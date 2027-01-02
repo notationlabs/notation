@@ -3494,10 +3494,10 @@ describe("what an AWS service does without a word", () => {
         const code = choose(b, choices);
         expect(code).toContain("Config: output.Config");
         expect(code).toMatch(
-          /const output = await readOutput\(key\);[^}]*updateRequest\(key, params, output\)/,
+          /const current = await readOutput\(key\);[^}]*updateRequest\(key, params, current\)/,
         );
         expect(code).toMatch(
-          /hideSentBack\(mapToStandardError\(error\), \[\s*output\.Config/,
+          /hideSentBack\(mapToStandardError\(error\), \[\s*current\.Config/,
         );
         expect(code).not.toMatch(/Config: v\./);
         const readParams = /const readParams[^]*?\n\}\);/.exec(code)![0];
@@ -3509,6 +3509,25 @@ describe("what an AWS service does without a word", () => {
         expect(() => choose(hidden, choices)).toThrow(
           "GetScheduleGroup doesn't return Config.Port",
         );
+      });
+
+      it("asks the read for a part that it leaves out by default", () => {
+        const b = sized();
+        const read = called(b, "GetScheduleGroup");
+        const option = (path: string) => {
+          named(b, "Config").omittedFromResponseWhen =
+            `The request doesn't ask for it with ${path}.`;
+          read.sends.push({ path, type: "boolean" } as never);
+        };
+        option("ShowConfig");
+        expect(choose(b, choices)).toMatch(
+          /readRequest = [^;]+ShowConfig: true/,
+        );
+        read.sends.pop();
+        option("Detailed");
+        expect(() =>
+          choose(b, { ...choices, omitRequests: ["ClientToken", "Detailed"] }),
+        ).toThrow("might return Config only with Detailed");
       });
 
       it("refuses another form than the update takes", () => {
