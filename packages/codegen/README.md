@@ -142,6 +142,8 @@ Most AWS services change tags with separate calls, such as `TagResource` and `Un
 
 An update removes the tags that aren't in the config, then adds the new and changed ones. Tags that start with `aws:` are left out of reads and never removed, because only AWS can set them.
 
+If the blueprint doesn't say that an update of the other fields keeps the tags, deploy reads the tags after each update and makes them match the config again. The resource is without its tags until then, which matters if an IAM policy checks them. Codegen makes the tags required in the config, which can be `{}`. Deploy then manages all of them, and each update removes tags that someone else added. The plan might not mention those tags, because a drift check shows them only if no other field changes in the same deploy. Codegen says so in the docs of the field. With `"tags": false` codegen refuses such an update, because it could remove tags that deploy doesn't know.
+
 Codegen asks for a decision if the blueprint doesn't say how to find the resource's tags:
 
 - `"tags": { "resource": "Arn" }` names the field whose value the tag calls take. Choose the ARN or ID of the resource itself. The ARN of something else, such as its role, would change the tags of that instead.
