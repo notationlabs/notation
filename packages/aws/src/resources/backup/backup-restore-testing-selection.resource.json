@@ -1,0 +1,13 @@
+{
+  "blueprint": "aws/backup/restore-testing-selection",
+  "level": "untested",
+  "deletes": false,
+  "fields": {
+    "RestoreTestingPlanName": { "external": true },
+    "IamRoleArn": { "external": true },
+    "ProtectedResourceArns": { "required": true },
+    "ProtectedResourceConditions": { "clear": {} },
+    "RestoreMetadataOverrides": { "clear": {} },
+    "ValidationWindowHours": { "clear": 0 }
+  }
+}
