@@ -1,0 +1,460 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateSecurityGroupInput,
+  ModifySecurityGroupAttributeInput,
+  DescribeSecurityGroupsOutput,
+} from "@notation/blueprints-aws-ec2";
+import { optionalPackage } from "src/resources/utils/optional-package";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ec2Client } from "src/resources/ec2/client";
+import type { EC2VpcInstance } from "src/resources/ec2/ec2-vpc";
+
+const values = (
+  await optionalPackage(
+    "ec2",
+    () => import("@notation/blueprints-aws-ec2/security-group"),
+  )
+).values;
+
+export type EC2SecurityGroupKey = {
+  GroupId: string;
+};
+
+export type EC2SecurityGroupCreateParams = {
+  Description: string;
+  GroupName: string;
+  VpcId?: string;
+  MaxRules?: number;
+};
+
+export type EC2SecurityGroupUpdateParams = {
+  MaxRules?: number;
+};
+
+export type EC2SecurityGroupReadResult = {
+  SecurityGroupArn?: string;
+  IpPermissionsEgress?: v.InferOutput<
+    (typeof ec2SecurityGroupItems)["IpPermissionsEgress"]["value"]
+  >;
+  MaxRulesUpdate?: v.InferOutput<
+    (typeof ec2SecurityGroupItems)["MaxRulesUpdate"]["value"]
+  >;
+  OwnerId?: string;
+  IpPermissions?: v.InferOutput<
+    (typeof ec2SecurityGroupItems)["IpPermissions"]["value"]
+  >;
+};
+
+export type EC2SecurityGroupSchema = {
+  Key: EC2SecurityGroupKey;
+  CreateParams: EC2SecurityGroupCreateParams;
+  UpdateParams: EC2SecurityGroupUpdateParams;
+  ReadResult: EC2SecurityGroupReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type EC2SecurityGroupDependencies = {
+  vPC: EC2VpcInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: write find, which returns the key of the resource that a create with
+//   the params makes, since AWS assigns GroupId.
+// TODO: Tags is not a param, since CreateSecurityGroup doesn't send it. It is
+//   set by CreateTags of aws/ec2/tag, DeleteTags of aws/ec2/tag.
+const ec2SecurityGroup = resource<EC2SecurityGroupSchema>({
+  type: "aws/ec2/EC2SecurityGroup",
+  provider: "@notation/aws/resources/ec2",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ec2SecurityGroupItems = {
+  /** The ID of the security group. */
+  GroupId: {
+    propertyType: "computed",
+    presence: "required",
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: Up to 255 characters in length.
+  /**
+   * A description for the security group.
+   *
+   * Constraint: Up to 255 characters in length
+   */
+  Description: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: check: Up to 255 characters in length. Can't start with sg-.
+  /**
+   * The name of the security group.
+   *
+   * Constraint: Up to 255 characters in length. Can't start with sg-.
+   */
+  GroupName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The ID of the VPC. */
+  VpcId: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  /** The maximum number of inbound or outbound rules for the security group. */
+  MaxRules: {
+    propertyType: "param",
+    presence: "optional",
+    value: v.pipe(v.number(), v.integer()),
+  },
+  /** The security group ARN. */
+  SecurityGroupArn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AuthorizeSecurityGroupEgress manages the related security group rule.
+  // TODO: RevokeSecurityGroupEgress manages the related security group rule.
+  // TODO: ModifySecurityGroupRules manages the related security group rule.
+  // TODO: UpdateSecurityGroupRuleDescriptionsEgress manages the related
+  //   security group rule.
+  /** The outbound rules associated with the security group. */
+  IpPermissionsEgress: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The IP protocol name (tcp, udp, icmp, icmpv6) or number (see Protocol Numbers). */
+        IpProtocol: v.optional(v.string()),
+        /** If the protocol is TCP or UDP, this is the start of the port range. */
+        FromPort: v.optional(v.pipe(v.number(), v.integer())),
+        /** If the protocol is TCP or UDP, this is the end of the port range. */
+        ToPort: v.optional(v.pipe(v.number(), v.integer())),
+        /** The security group and Amazon Web Services account ID pairs. */
+        UserIdGroupPairs: v.optional(
+          v.array(
+            v.object({
+              /** A description for the security group rule that references this user ID group pair. */
+              Description: v.optional(v.string()),
+              /** The ID of an Amazon Web Services account. */
+              UserId: v.optional(v.string()),
+              /** [Default VPC] The name of the security group. */
+              GroupName: v.optional(v.string()),
+              /** The ID of the security group. */
+              GroupId: v.optional(v.string()),
+              /** The ID of the VPC for the referenced security group, if applicable. */
+              VpcId: v.optional(v.string()),
+              /** The ID of the VPC peering connection, if applicable. */
+              VpcPeeringConnectionId: v.optional(v.string()),
+              /** The status of a VPC peering connection, if applicable. */
+              PeeringStatus: v.optional(v.string()),
+            }),
+          ),
+        ),
+        /** The IPv4 address ranges. */
+        IpRanges: v.optional(
+          v.array(
+            v.object({
+              /** A description for the security group rule that references this IPv4 address range. */
+              Description: v.optional(v.string()),
+              /** The IPv4 address range. */
+              CidrIp: v.optional(v.string()),
+            }),
+          ),
+        ),
+        /** The IPv6 address ranges. */
+        Ipv6Ranges: v.optional(
+          v.array(
+            v.object({
+              /** A description for the security group rule that references this IPv6 address range. */
+              Description: v.optional(v.string()),
+              /** The IPv6 address range. */
+              CidrIpv6: v.optional(v.string()),
+            }),
+          ),
+        ),
+        /** The prefix list IDs. */
+        PrefixListIds: v.optional(
+          v.array(
+            v.object({
+              /** A description for the security group rule that references this prefix list ID. */
+              Description: v.optional(v.string()),
+              /** The ID of the prefix. */
+              PrefixListId: v.optional(v.string()),
+            }),
+          ),
+        ),
+      }),
+    ),
+  },
+  /** The status of the most recent update to MaxRules for the security group. */
+  MaxRulesUpdate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.object({
+      /** The requested MaxRules value. */
+      Value: v.optional(v.pipe(v.number(), v.integer())),
+      /** The status of the update can be one of the following: */
+      Status: v.optional(v.picklist(values["MaxRulesUpdate.Status"])),
+      /** The reason that the update failed. */
+      Message: v.optional(v.string()),
+    }),
+  },
+  /** The Amazon Web Services account ID of the owner of the security group. */
+  OwnerId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  // TODO: AuthorizeSecurityGroupIngress manages the related security group
+  //   rule.
+  // TODO: RevokeSecurityGroupIngress manages the related security group rule.
+  // TODO: ModifySecurityGroupRules manages the related security group rule.
+  // TODO: UpdateSecurityGroupRuleDescriptionsIngress manages the related
+  //   security group rule.
+  /** The inbound rules associated with the security group. */
+  IpPermissions: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.array(
+      v.object({
+        /** The IP protocol name (tcp, udp, icmp, icmpv6) or number (see Protocol Numbers). */
+        IpProtocol: v.optional(v.string()),
+        /** If the protocol is TCP or UDP, this is the start of the port range. */
+        FromPort: v.optional(v.pipe(v.number(), v.integer())),
+        /** If the protocol is TCP or UDP, this is the end of the port range. */
+        ToPort: v.optional(v.pipe(v.number(), v.integer())),
+        /** The security group and Amazon Web Services account ID pairs. */
+        UserIdGroupPairs: v.optional(
+          v.array(
+            v.object({
+              /** A description for the security group rule that references this user ID group pair. */
+              Description: v.optional(v.string()),
+              /** The ID of an Amazon Web Services account. */
+              UserId: v.optional(v.string()),
+              /** [Default VPC] The name of the security group. */
+              GroupName: v.optional(v.string()),
+              /** The ID of the security group. */
+              GroupId: v.optional(v.string()),
+              /** The ID of the VPC for the referenced security group, if applicable. */
+              VpcId: v.optional(v.string()),
+              /** The ID of the VPC peering connection, if applicable. */
+              VpcPeeringConnectionId: v.optional(v.string()),
+              /** The status of a VPC peering connection, if applicable. */
+              PeeringStatus: v.optional(v.string()),
+            }),
+          ),
+        ),
+        /** The IPv4 address ranges. */
+        IpRanges: v.optional(
+          v.array(
+            v.object({
+              /** A description for the security group rule that references this IPv4 address range. */
+              Description: v.optional(v.string()),
+              /** The IPv4 address range. */
+              CidrIp: v.optional(v.string()),
+            }),
+          ),
+        ),
+        /** The IPv6 address ranges. */
+        Ipv6Ranges: v.optional(
+          v.array(
+            v.object({
+              /** A description for the security group rule that references this IPv6 address range. */
+              Description: v.optional(v.string()),
+              /** The IPv6 address range. */
+              CidrIpv6: v.optional(v.string()),
+            }),
+          ),
+        ),
+        /** The prefix list IDs. */
+        PrefixListIds: v.optional(
+          v.array(
+            v.object({
+              /** A description for the security group rule that references this prefix list ID. */
+              Description: v.optional(v.string()),
+              /** The ID of the prefix. */
+              PrefixListId: v.optional(v.string()),
+            }),
+          ),
+        ),
+      }),
+    ),
+  },
+} as const;
+
+const createRequest = (
+  params: EC2SecurityGroupCreateParams,
+): CreateSecurityGroupInput => ({
+  Description: params.Description,
+  GroupName: params.GroupName,
+  VpcId: params.VpcId,
+  MaxRules: params.MaxRules,
+});
+
+const updateRequest = (
+  key: EC2SecurityGroupKey,
+  params: EC2SecurityGroupUpdateParams,
+): ModifySecurityGroupAttributeInput => ({
+  GroupId: key.GroupId,
+  MaxRules: params.MaxRules,
+});
+
+const readRequest = (key: EC2SecurityGroupKey) => ({});
+
+const deleteRequest = (key: EC2SecurityGroupKey) => ({ GroupId: key.GroupId });
+
+const readParams = (
+  output: NonNullable<DescribeSecurityGroupsOutput["SecurityGroups"]>[number],
+) => ({
+  Description: output.Description,
+  GroupName: output.GroupName,
+  VpcId: output.VpcId,
+  MaxRules: output.MaxRules,
+  SecurityGroupArn: output.SecurityGroupArn,
+  IpPermissionsEgress: output.IpPermissionsEgress,
+  MaxRulesUpdate: output.MaxRulesUpdate,
+  OwnerId: output.OwnerId,
+  IpPermissions: output.IpPermissions,
+});
+
+/**
+ * Manages a VPC security group.
+ *
+ * Follows the blueprint `aws/ec2/security-group` at version 1.1.0.
+ */
+export const EC2SecurityGroup = ec2SecurityGroup
+  .defineSchema(ec2SecurityGroupItems)
+  .defineOperations({
+    // TODO: The group name must be unique within the VPC. EC2 reserves the name
+    //   default.
+    // TODO: A new group has no inbound rules and starts with an outbound rule
+    //   that allows all traffic. Manage the generated rule separately.
+    // TODO: the request of CreateSecurityGroup leaves out TagSpecifications,
+    //   which no field maps. The tags to assign to the security group.
+    // TODO: the request of CreateSecurityGroup leaves out
+    //   TagSpecifications[].ResourceType, which no field maps. The type of
+    //   resource to tag on creation.
+    // TODO: the request of CreateSecurityGroup leaves out
+    //   TagSpecifications[].Tags, which no field maps. The tags to apply to the
+    //   resource.
+    // TODO: the request of CreateSecurityGroup leaves out
+    //   TagSpecifications[].Tags[].Key, which no field maps. The key of the tag.
+    // TODO: the request of CreateSecurityGroup leaves out
+    //   TagSpecifications[].Tags[].Value, which no field maps. The value of the
+    //   tag.
+    // TODO: the request of CreateSecurityGroup leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const ec2 = ec2Client();
+      try {
+        const output = await ec2.createSecurityGroup(createRequest(params));
+        return { GroupId: output.GroupId };
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: the request of DescribeSecurityGroups leaves out GroupIds, which no
+    //   field maps. The IDs of the security groups.
+    // TODO: the request of DescribeSecurityGroups leaves out GroupNames, which
+    //   no field maps. [Default VPC] The names of the security groups.
+    // TODO: the request of DescribeSecurityGroups leaves out NextToken, which
+    //   no field maps. The token returned from a previous paginated request.
+    // TODO: the request of DescribeSecurityGroups leaves out MaxResults, which
+    //   no field maps. The maximum number of items to return for this request.
+    // TODO: the request of DescribeSecurityGroups leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of DescribeSecurityGroups leaves out Filters, which no
+    //   field maps. The filters.
+    // TODO: the request of DescribeSecurityGroups leaves out Filters[].Name,
+    //   which no field maps. The name of the filter.
+    // TODO: the request of DescribeSecurityGroups leaves out Filters[].Values,
+    //   which no field maps. The filter values.
+    // TODO: DescribeSecurityGroups sends no field of the key, so the request
+    //   doesn't name the resource.
+    // TODO: DescribeSecurityGroups returns its result in pages, and the draft
+    //   reads only the first page.
+    read: async (key) => {
+      let output: DescribeSecurityGroupsOutput | undefined;
+      const ec2 = ec2Client();
+      try {
+        output = await ec2.describeSecurityGroups(readRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.describeSecurityGroups);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      const entry = output?.SecurityGroups?.find(
+        (entry) => entry.GroupId === key.GroupId,
+      );
+      if (!entry) {
+        throw new ResourceNotFoundError("EC2SecurityGroup was not found");
+      }
+      return { ...key, ...readParams(entry) };
+    },
+
+    // TODO: ResetSecurityGroupAttribute can make the step instead of
+    //   ModifySecurityGroupAttribute.
+    // TODO: Set or reset the group’s optional maximum rule count. Rule contents
+    //   are managed using the rule-specific operations.
+    // TODO: the request of ModifySecurityGroupAttribute leaves out DryRun,
+    //   which no field maps. Checks whether you have the required permissions for
+    //   the action, without actually making the request, and provides an error
+    //   response.
+    update: async (key, _patch, params) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.modifySecurityGroupAttribute(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Remove dependencies before deleting the group. An attached group, a
+    //   group referenced by another group in the VPC, or a group with a VPC
+    //   association can cause DependencyViolation.
+    // TODO: the request of DeleteSecurityGroup leaves out DryRun, which no
+    //   field maps. Checks whether you have the required permissions for the
+    //   action, without actually making the request, and provides an error
+    //   response.
+    // TODO: the request of DeleteSecurityGroup leaves out GroupName, which no
+    //   field maps.
+    delete: async (key) => {
+      const ec2 = ec2Client();
+      try {
+        await ec2.deleteSecurityGroup(deleteRequest(key));
+      } catch (error) {
+        const known = matchError(error, ec2.deleteSecurityGroup);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<EC2SecurityGroupDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    VpcId: deps.vPC.output.VpcId,
+  }));
+
+export type EC2SecurityGroupInstance = InstanceType<typeof EC2SecurityGroup>;

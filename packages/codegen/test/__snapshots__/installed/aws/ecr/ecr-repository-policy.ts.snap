@@ -1,0 +1,192 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  SetRepositoryPolicyInput,
+  GetRepositoryPolicyOutput,
+} from "@notation/blueprints-aws-ecr";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { ecrClient } from "src/resources/ecr/client";
+import type { ECRRepositoryInstance } from "src/resources/ecr/ecr-repository";
+
+export type ECRRepositoryPolicyKey = {
+  RegistryId: string;
+  RepositoryName: string;
+};
+
+export type ECRRepositoryPolicyCreateParams = {
+  RegistryId: string;
+  RepositoryName: string;
+  PolicyText: string;
+};
+
+export type ECRRepositoryPolicyUpdateParams = {
+  PolicyText: string;
+};
+
+export type ECRRepositoryPolicyReadResult = {};
+
+export type ECRRepositoryPolicySchema = {
+  Key: ECRRepositoryPolicyKey;
+  CreateParams: ECRRepositoryPolicyCreateParams;
+  UpdateParams: ECRRepositoryPolicyUpdateParams;
+  ReadResult: ECRRepositoryPolicyReadResult;
+};
+
+// TODO: delete the dependencies that the resource doesn't need.
+export type ECRRepositoryPolicyDependencies = {
+  repository: ECRRepositoryInstance;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+const ecrRepositoryPolicy = resource<ECRRepositoryPolicySchema>({
+  type: "aws/ecr/ECRRepositoryPolicy",
+  provider: "@notation/aws/resources/ecr",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const ecrRepositoryPolicyItems = {
+  // TODO: check: matching ^[0-9]{12}$.
+  /**
+   * The Amazon Web Services account ID associated with the registry that contains the repository.
+   *
+   * Constraint: matching ^[0-9]{12}$
+   */
+  RegistryId: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    secondaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 2 to 256 characters, matching
+  //   ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$.
+  /**
+   * The name of the repository to receive the policy.
+   *
+   * Constraint: 2 to 256 characters, matching ^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(\/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$
+   */
+  RepositoryName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 0 to 10240 characters.
+  /**
+   * The JSON repository policy text to apply to the repository.
+   *
+   * Constraint: 0 to 10240 characters
+   */
+  PolicyText: {
+    propertyType: "param",
+    presence: "required",
+    value: v.string(),
+  },
+} as const;
+
+const createRequest = (
+  params: ECRRepositoryPolicyCreateParams,
+): SetRepositoryPolicyInput => ({
+  registryId: params.RegistryId,
+  repositoryName: params.RepositoryName,
+  policyText: params.PolicyText,
+});
+
+const updateRequest = (
+  key: ECRRepositoryPolicyKey,
+  params: ECRRepositoryPolicyUpdateParams,
+): SetRepositoryPolicyInput => ({
+  registryId: key.RegistryId,
+  repositoryName: key.RepositoryName,
+  policyText: params.PolicyText,
+});
+
+const keyRequest = (key: ECRRepositoryPolicyKey) => ({
+  registryId: key.RegistryId,
+  repositoryName: key.RepositoryName,
+});
+
+const readParams = (output: GetRepositoryPolicyOutput) => ({
+  PolicyText: output.policyText,
+});
+
+/**
+ * The resource-based permissions policy for a private repository.
+ *
+ * Follows the blueprint `aws/ecr/repository-policy` at version 1.0.0.
+ */
+export const ECRRepositoryPolicy = ecrRepositoryPolicy
+  .defineSchema(ecrRepositoryPolicyItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "unknown" and one with other input with "changed".
+    // TODO: the request of SetRepositoryPolicy leaves out force, which no field
+    //   maps. If the policy you are attempting to set on a repository policy
+    //   would prevent you from setting another policy in the future, you must
+    //   force the SetRepositoryPolicy operation.
+    create: async (params) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.setRepositoryPolicy(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    read: async (key) => {
+      let output: GetRepositoryPolicyOutput | undefined;
+      const ecr = ecrClient();
+      try {
+        output = await ecr.getRepositoryPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, ecr.getRepositoryPolicy);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("ECRRepositoryPolicy was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: the request of SetRepositoryPolicy leaves out force, which no field
+    //   maps. If the policy you are attempting to set on a repository policy
+    //   would prevent you from setting another policy in the future, you must
+    //   force the SetRepositoryPolicy operation.
+    update: async (key, _patch, params) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.setRepositoryPolicy(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    delete: async (key) => {
+      const ecr = ecrClient();
+      try {
+        await ecr.deleteRepositoryPolicy(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, ecr.deleteRepositoryPolicy);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  })
+  .requireDependencies<ECRRepositoryPolicyDependencies>()
+  .deriveParams(async ({ deps }) => ({
+    RegistryId: deps.repository.output.RegistryId,
+    RepositoryName: deps.repository.output.RepositoryName,
+  }));
+
+export type ECRRepositoryPolicyInstance = InstanceType<
+  typeof ECRRepositoryPolicy
+>;

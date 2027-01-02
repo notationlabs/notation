@@ -39,6 +39,18 @@ it("fails if the list can't show whether the resource exists", async () => {
   ).rejects.toThrow("same page");
 });
 
+it("fails if a resource of another kind has the key", async () => {
+  const read = (entries: string[], others: unknown[][]) =>
+    findEntry(
+      async () => ({ entries, others }),
+      (entry) => [entry],
+      ["a"],
+    );
+  await expect(read([], [["b"], ["A"]])).rejects.toThrow("another kind");
+  expect(await read(["a"], [["b"]])).toBe("a");
+  expect(await read([], [["b"]])).toBeUndefined();
+});
+
 it("removes the members that only the service sets", () => {
   const value = { a: 1, next: 2, list: [{ b: 1, next: 2 }], map: null };
   expect(withoutOutputs(value, ["next", "list[].next", "map.next"])).toEqual({
