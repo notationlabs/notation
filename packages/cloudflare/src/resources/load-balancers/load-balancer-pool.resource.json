@@ -17,6 +17,10 @@
     },
     "monitor_group": {
       "external": true
+    },
+    "notification_email": {
+      "notSentBack": "It is deprecated, and Cloudflare takes only an empty value."
     }
-  }
+  },
+  "exclusive": [["monitor", "monitor_group"]]
 }

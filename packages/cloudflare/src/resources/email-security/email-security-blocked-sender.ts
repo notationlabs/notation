@@ -11,6 +11,10 @@ import { values } from "@notation/blueprints-cloudflare/email-security/blocked-s
 import { accountId } from "src/api/client";
 import { mapToStandardCreateError, mapToStandardError } from "src/api/errors";
 import { emailSecurity } from "src/api/email-security";
+import {
+  explainUnsetSettings,
+  unsetSettings,
+} from "src/resources/utils/unset-settings";
 
 export type EmailSecurityBlockedSenderKey = {
   AccountId: string;
@@ -145,6 +149,26 @@ const readParams = (output: NonNullable<GetBlockedSenderOutput>) => ({
   PatternType: output.pattern_type,
 });
 
+const readOutput = async (key: EmailSecurityBlockedSenderKey) => {
+  let output: GetBlockedSenderOutput | undefined;
+  try {
+    output = await emailSecurity.getBlockedSender(keyRequest(key));
+  } catch (error) {
+    const known =
+      matchError(error, emailSecurity.getBlockedSender) ??
+      (errorMetadata(error)?.status === 404
+        ? { kind: "not found" as const }
+        : undefined);
+    if (known?.kind !== "not found") {
+      throw mapToStandardError(error, { known });
+    }
+  }
+  if (!output) {
+    throw new ResourceNotFoundError("EmailSecurityBlockedSender was not found");
+  }
+  return output;
+};
+
 /**
  * Untested. Replacement is disabled. Marks every message from a matching sender
  * as malicious, so that it does not reach the inbox.
@@ -173,32 +197,22 @@ export const EmailSecurityBlockedSender = emailSecurityBlockedSender
     },
 
     read: async (key) => {
-      let output: GetBlockedSenderOutput | undefined;
-      try {
-        output = await emailSecurity.getBlockedSender(keyRequest(key));
-      } catch (error) {
-        const known =
-          matchError(error, emailSecurity.getBlockedSender) ??
-          (errorMetadata(error)?.status === 404
-            ? { kind: "not found" as const }
-            : undefined);
-        if (known?.kind !== "not found") {
-          throw mapToStandardError(error, { known });
-        }
-      }
-      if (!output) {
-        throw new ResourceNotFoundError(
-          "EmailSecurityBlockedSender was not found",
-        );
-      }
+      const output = await readOutput(key);
       return { ...key, ...readParams(output) };
     },
 
-    update: async (key, _patch, params) => {
+    update: async (key, patch, params) => {
+      const current = await readOutput(key);
+      const unset = unsetSettings(patch, params, readParams(current), [
+        "Comments",
+        "ExpiresAt",
+      ]);
       try {
-        await emailSecurity.replaceBlockedSender(updateRequest(key, params));
+        await emailSecurity.replaceBlockedSender(
+          updateRequest(key, { ...params, ...unset }),
+        );
       } catch (error) {
-        throw mapToStandardError(error);
+        throw explainUnsetSettings(mapToStandardError(error), unset);
       }
     },
 

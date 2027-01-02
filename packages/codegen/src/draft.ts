@@ -1424,6 +1424,19 @@ export function generate(
       `Remove notSentBack from fields.${needless}, because no update would send the value back`,
     );
   }
+  for (const [path, { sentBackWith }] of Object.entries(spec.fields)) {
+    if (!sentBackWith) continue;
+    if (!needed.some(({ keeps }) => isIn(keeps, path))) {
+      unsupported(
+        `Remove sentBackWith from fields.${path}, because no update sends the value back`,
+      );
+    }
+    if (!params.some((param) => param.path === sentBackWith)) {
+      unsupported(
+        `sentBackWith of fields.${path} needs a setting, and ${sentBackWith} is none`,
+      );
+    }
+  }
   for (const pair of spec.exclusive) {
     const isSent = pair.some((path) =>
       needed.some(({ keeps }) => isIn(keeps, path)),
@@ -2808,7 +2821,7 @@ function unsetParams(
   readValues: Map<string, string>,
 ): { keeps: Param[]; loses: Param[] } {
   const { call } = update;
-  if (index.blueprint.provider !== "AWS" || call.onOmittedFields === "kept") {
+  if (call.onOmittedFields === "kept") {
     return { keeps: [], loses: [] };
   }
   const sent = sentFields(index, index.call(call.name));
@@ -2900,13 +2913,33 @@ function unaskedOption(
 }
 
 /** Says which settings someone must not make outside deploy. */
-function lostSettings(operations: Operations): string {
+function lostSettings(
+  operations: Operations,
+  params: Param[],
+  fields: Decisions["fields"],
+): string {
   const names = updatesOf(operations).flatMap(({ loses = [] }) =>
     loses.map(({ name }) => name),
   );
-  return names.length
+  const lost = names.length
     ? ` An update might remove a value that someone sets outside deploy for ${names.join(", ")}, if the config leaves it out.`
     : "";
+  const dependents = new Map<string, string[]>();
+  for (const { name, path } of params) {
+    const decider = params.find(
+      (param) => param.path === fields[path]?.sentBackWith,
+    );
+    if (!decider) continue;
+    dependents.set(decider.name, [
+      ...(dependents.get(decider.name) ?? []),
+      name,
+    ]);
+  }
+  const dropped = [...dependents].map(
+    ([decider, settings]) =>
+      ` An update that changes ${decider} removes a value that someone sets outside deploy for ${settings.join(", ")}, if the config leaves it out.`,
+  );
+  return [lost, ...dropped].join("");
 }
 
 /** Returns the paths of all fields inside a field. */
@@ -5795,7 +5828,7 @@ function resourceModule(
         : "") +
       (spec?.acceptCreateRace ? createRace(context, spec, params) : "") +
       (spec?.key ? renameRisk(blueprint) : "") +
-      lostSettings(operations),
+      lostSettings(operations, params, spec?.fields ?? {}),
     77,
   )
     .map((line) => ` * ${line}`)
@@ -7738,13 +7771,21 @@ function operationBodies(
       .map((pair) =>
         pair.map((path) => params.find((param) => param.path === path)!.name),
       );
-    // AWS accepts such a setting only with some values of another one.
-    const accepted = keeps.flatMap(({ name, field }) => {
+    // The service accepts such a setting only with some values of another one.
+    const accepted = keeps.flatMap(({ name, path, field }) => {
       const when = field.acceptedWhen;
-      const other = params.find((param) => param.path === when?.field);
-      return when && "is" in when && other
-        ? [[name, [other.name, when.is]] as const]
-        : [];
+      const partner = spec?.fields[path]?.sentBackWith;
+      const values = !partner && when && "is" in when ? when.is : null;
+      const decider = partner ?? (values ? when?.field : undefined);
+      const other = params.find((param) => param.path === decider);
+      if (!other) return [];
+      const fallback = spec?.fields[other.path]?.default;
+      const rule = [
+        other.name,
+        values,
+        ...(fallback == null ? [] : [fallback]),
+      ];
+      return [[name, rule] as const];
     });
     const rules = [
       ...(pairs.length || accepted.length ? [pairs] : []),

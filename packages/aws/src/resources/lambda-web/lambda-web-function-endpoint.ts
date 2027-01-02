@@ -362,7 +362,9 @@ export const LambdaWebFunctionEndpoint = lambdaWebFunctionEndpoint
               "ThrottleConfig",
             ],
             [],
-            { RevisionWeights: ["AutoDeploymentMode", ["Disabled"]] },
+            {
+              RevisionWeights: ["AutoDeploymentMode", ["Disabled"], "Disabled"],
+            },
           );
           const lambdaWeb = lambdaWebClient();
           try {

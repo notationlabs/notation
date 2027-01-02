@@ -199,7 +199,9 @@ const readParams = (output: NonNullable<GetRuleOutput>) => ({
 
 /**
  * Untested. Replacement is disabled. A zone rule that matches an inbound
- * recipient and forwards, drops or routes the message to a Worker.
+ * recipient and forwards, drops or routes the message to a Worker. An update
+ * might remove a value that someone sets outside deploy for OwnerWorkerTag, if
+ * the config leaves it out.
  *
  * Follows the blueprint `cloudflare/email-routing/rule` at version 1.0.1.
  */
