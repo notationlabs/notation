@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/redshift/event-subscription",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "SnsTopicArn": { "external": true },
+    "SourceType": { "required": true },
+    "SourceIds": { "required": true },
+    "EventCategories": { "required": true },
+    "Severity": { "required": true },
+    "Enabled": { "required": true }
+  },
+  "omitRequests": ["TagKeys", "TagValues"]
+}

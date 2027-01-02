@@ -29,6 +29,26 @@ export const digest = new scheduler.Schedule("digest", {
 
 `digestQueue` is a [`queue()`](./sqs.md). Its `arn` is an output ref, so deploy creates the queue before the schedule.
 
+## Schedule groups
+
+> `ScheduleGroup` is **Untested**. Notation hasn't run it against AWS. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a group, even with `--override-loss-protection`.
+
+Every account has a group named `default`. Make your own group to tag schedules together, because Scheduler can't tag a single schedule:
+
+```ts [infra/reports.ts]
+import { scheduler } from "@notation/aws/resources";
+
+export const reports = new scheduler.ScheduleGroup("reports", {
+  config: { Name: "shop-reports", Tags: { team: "finance" } },
+});
+```
+
+Set `GroupName: reports.outputRef("Name")` in a `Schedule` to put it in the group.
+
+**Deleting a group also deletes every schedule in it**, including those that Notation didn't make. Those schedules can still run while AWS deletes the group, and for a short time afterwards. Deploy waits until the group is gone.
+
+Deploy fails if the group already exists, and doesn't take over the `default` group.
+
 ## Execution role
 
 Scheduler assumes the role in `Target.RoleArn` to call the target. Notation doesn't have a resource for this role, so create it outside Notation. The role needs:
@@ -91,6 +111,13 @@ The output `Arn` holds the ARN of the schedule.
 
 `Schedule` doesn't support `EcsParameters.Tags` or event buses of the `eventsv2` service. In `EcsParameters.CapacityProviderStrategy`, set `weight` and `base` on each entry.
 
+### Schedule group config
+
+| Param | Description |
+| :--- | :--- |
+| `Name` | Required. 1 to 64 letters, digits and `-` `_` `.`, unique in the account and region. Can't change |
+| `Tags` | Up to 50 tags as an object, without empty values. Deploy removes a tag that isn't in your code. Scheduler removes spaces at the start and end of keys and values, so leave them out |
+
 ### Existing schedules
 
 Deploy fails if the group already has a schedule with the same name, and doesn't change that schedule. This can also happen when AWS created the schedule but its answer was lost. Check who made the schedule before you delete it (see [Recovery](../../core/recovery.md#unfinished-creates)).
@@ -98,3 +125,5 @@ Deploy fails if the group already has a schedule with the same name, and doesn't
 ### Permissions
 
 Deploy needs `scheduler:CreateSchedule`, `scheduler:GetSchedule`, `scheduler:UpdateSchedule` and `scheduler:DeleteSchedule` on the schedule, and `iam:PassRole` on the execution role. With `KmsKeyArn`, deploy also needs `kms:DescribeKey`, `kms:GenerateDataKey` and `kms:Decrypt` on the key.
+
+For a schedule group, deploy needs `CreateScheduleGroup`, `GetScheduleGroup`, `DeleteScheduleGroup`, `ListTagsForResource`, `TagResource` and `UntagResource` of `scheduler` on the group. To delete a group, it also needs `scheduler:DeleteSchedule` on `schedule/<group>/*`, even if the group is empty.

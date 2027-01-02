@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/bedrock-agent/flow-version",
+  "level": "untested",
+  "deletes": "snapshot of the flow",
+  "fields": {
+    "id": {
+      "name": "FlowId",
+      "external": true
+    }
+  },
+  "omitRequests": ["clientToken", "includedData", "skipResourceInUseCheck"]
+}

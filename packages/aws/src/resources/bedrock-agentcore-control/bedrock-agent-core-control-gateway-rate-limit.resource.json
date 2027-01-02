@@ -1,0 +1,15 @@
+{
+  "blueprint": "aws/bedrock-agentcore-control/gateway-rate-limit",
+  "level": "untested",
+  "deletes": false,
+  "waitForDelete": true,
+  "omitRequests": ["clientToken"],
+  "fields": {
+    "gatewayIdentifier": {
+      "external": true
+    },
+    "description": {
+      "required": true
+    }
+  }
+}
