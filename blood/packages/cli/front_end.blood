@@ -183,6 +183,11 @@ priv fn graph_inputs(
     resource: notation.Resource, known: Map<str, notation.Instance>, evaluation: Evaluation,
 ) -> Inputs needs { std.sys.Clock, std.sys.Process, Progress } fails { EngineError } {
     let answer = ask_program(program, notation.value(question_for(resource, known, evaluation)))?
+    if answer.get_view("missing") is .Some(ref) {
+        fail EngineError {
+            message: "State has only a hash of an output that ${resource.id} takes", missing: (try std.json.decode<notation.OutputOf>(ref.encode())).ok(),
+        }
+    }
     let params = answer.get_view("params") ?? fail EngineError {
         message: "$NOTATION_JS did not print the params of ${resource.id}",
     }

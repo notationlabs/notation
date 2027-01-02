@@ -186,7 +186,7 @@ test "a refused replacement cannot update a fixed credential or a worker whose d
 
 test "a worker whose replacement never started gets the new value" {
     provide { Simulation } {
-        let world = World {}
+        let world = World { plain: true }
         let_block(mut world, .Route, [.Worker])
         Lab.put(world)
         let app = token_and(["a"])

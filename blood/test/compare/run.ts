@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { ResourceCreationUnknownError } from "../../../packages/resource/src/resource-operation";
+import { revealSensitive } from "../../../packages/reconciler/test/helpers/resources";
+import { clearHeldCredentials } from "../../../packages/reconciler/src/credentials";
+import { resourceStateStore } from "../../../packages/reconciler/src/durable/stores";
 import { createPlan } from "../../../packages/reconciler/src/planner";
 import { defineWorld } from "../../../packages/reconciler/test/helpers/fake-cloud";
 import { createRuntime } from "../../../packages/reconciler/test/helpers/in-memory-runtime";
@@ -123,6 +126,7 @@ export async function run(
 
   async function plans(app: Item[], replace?: string, overlap = false) {
     const writesBefore = world.calls.length;
+    clearHeldCredentials();
     phase = "typescript plan";
     const ts = await createPlan({
       app: "shop",
@@ -215,6 +219,13 @@ export async function run(
     phase = "prepare";
     const { drift, replace } = step;
     let { app } = step;
+    if (step.legacy) {
+      for (const record of await state.values()) {
+        await runtime.stores
+          .store(resourceStateStore, state.storeId(record.id))
+          .update(() => revealSensitive(record));
+      }
+    }
     if (step.switch) engine = other(engine);
     if (drift) {
       const key = (await state.get(drift.id))?.params.name as string;

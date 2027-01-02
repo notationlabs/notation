@@ -69,6 +69,8 @@ export type CodeResource = {
   type: string;
   deps: Dep[];
   value?: string;
+  /** Whether the value is in a sensitive param, `password`. */
+  hidden?: boolean;
 };
 export type Scenario = {
   types: Record<string, TypeInfo>;
@@ -83,6 +85,7 @@ type Live = {
   type: string;
   path: string;
   value?: string;
+  hidden?: boolean;
   keys: string[];
   links: string[];
   /** The keys of producers that the resource has in its params. */
@@ -270,6 +273,12 @@ export function defineWorld(
             propertyType: "param",
             value: v.string(),
           },
+          password: {
+            presence: "optional",
+            propertyType: "param",
+            sensitive: true,
+            value: v.string(),
+          },
           keys: {
             presence: "optional",
             propertyType: "param",
@@ -351,6 +360,9 @@ export function defineWorld(
               type: name,
               path: params.path,
               ...(params.value !== undefined ? { value: params.value } : {}),
+              ...(params.password !== undefined
+                ? { value: params.password, hidden: true }
+                : {}),
               keys: params.keys,
               links: params.links,
               secrets: params.secrets ?? [],
@@ -388,7 +400,9 @@ export function defineWorld(
               name: key.name,
               rid: found.rid,
               path: found.path,
-              ...(found.value !== undefined ? { value: found.value } : {}),
+              ...(found.value !== undefined
+                ? { [found.hidden ? "password" : "value"]: found.value }
+                : {}),
               keys: found.keys,
               links: found.links,
               ...(info.revision
@@ -414,7 +428,8 @@ export function defineWorld(
               assertLive(key.name, secrets);
               found.secrets = secrets;
             }
-            if (patch.value !== undefined) found.value = patch.value;
+            const value = patch.value ?? patch.password;
+            if (value !== undefined) found.value = value;
             found.links = params.links;
             found.taken = takenBy(params);
             if (info.revision === "moves") found.revision += 1;
@@ -448,6 +463,12 @@ export function defineWorld(
   function declare(code: CodeResource[], paths: Record<string, string>) {
     const byId = new Map<string, BaseResource>();
     const typeById = new Map(code.map(({ id, type }) => [id, type]));
+    // Each sensitive param costs a slow hash, so only give one that is used.
+    const issues = Object.values(types).some((t) => t.producer || t.source);
+    const secretsOf = (used: Dep[]) =>
+      issues
+        ? { secrets: used.filter((dep) => dep.credential).map(secret) }
+        : {};
     const inCloud = (dep: Dep) => !isSource(typeById.get(dep.id)!);
     const ref = (dep: Dep) => byId.get(dep.id)!.outputRef("name");
     const secret = (dep: Dep) => {
@@ -466,7 +487,7 @@ export function defineWorld(
         ...(outputLinks.length > 0 ? { outputLinks } : {}),
       };
     };
-    for (const { id, type, deps, value } of code) {
+    for (const { id, type, deps, value, hidden } of code) {
       const info = types[type]!;
       const declared = deps.filter((dep) => byId.has(dep.id));
       const Class = classes[type] as any;
@@ -477,12 +498,14 @@ export function defineWorld(
               ...(info.createFirst || info.assigned ? {} : { name: id }),
               rid: id,
               path: pathOf(paths, id),
-              ...(value !== undefined ? { value } : {}),
+              ...(value !== undefined
+                ? { [hidden ? "password" : "value"]: value }
+                : {}),
               keys: declared.filter((dep) => dep.key && inCloud(dep)).map(ref),
               links: declared
                 .filter((dep) => !dep.key && inCloud(dep))
                 .map(ref),
-              secrets: declared.filter((dep) => dep.credential).map(secret),
+              ...secretsOf(declared),
               ...outputParams(declared),
             },
           });
@@ -496,7 +519,7 @@ export function defineWorld(
       if (forward.length > 0 && !isSource(type)) {
         byId.get(id)!.contribute({
           links: forward.filter(inCloud).map(ref),
-          secrets: forward.filter((dep) => dep.credential).map(secret),
+          ...secretsOf(forward),
         } as any);
       }
     }
