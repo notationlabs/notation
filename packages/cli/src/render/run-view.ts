@@ -60,6 +60,8 @@ export type RunViewOptions = {
 export type RunView = {
   emit: (event: RunEvent) => void;
   print: (...lines: string[]) => void;
+  /** See `Screen.pause`. */
+  pause: Screen["pause"];
   /** Prints the heading, if nothing has printed it yet. */
   head: () => void;
   /** Prints the result and closes the screen. */
@@ -505,6 +507,7 @@ export function createRunView(opts: RunViewOptions): RunView {
   return {
     emit,
     print,
+    pause: screen.pause,
     head() {
       if (opts.heading && !headed) print();
     },
