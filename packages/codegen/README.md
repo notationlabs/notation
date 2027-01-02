@@ -331,7 +331,7 @@ Many services take an ARN in their tag calls, but never return it. For example, 
 }
 ```
 
-Deploy fills in the partition, the region and the account of its own run, and the key of the resource. A wrong ARN could change the tags of another resource, so look up the form in AWS's documentation, such as the [Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/reference_policies_actions-resources-contextkeys.html). Don't derive it from the ARN of a similar resource. Use `"tags": false` if AWS doesn't document the form, or if its documents disagree.
+Deploy fills in the partition, the region and the account of its own run, and the key of the resource. A wrong ARN could change the tags of another resource, so look up the form in AWS's documentation, such as the [Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/reference_policies_actions-resources-contextkeys.html). Don't derive it from the ARN of a similar resource. The form must hold for every config that the resource accepts. For example, an Application Insights application can monitor a resource group or the whole account, and the documented ARN is only that of the first. Use `"tags": false` if AWS doesn't document the form, or if its documents disagree.
 
 Codegen refuses an ARN
 
