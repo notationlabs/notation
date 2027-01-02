@@ -2,9 +2,9 @@
 "@notation/aws": minor
 ---
 
-Add 26 optional AWS resources. Install the package of each service that you use, and import its classes from `@notation/aws/resources/<service>`:
+Add 25 optional AWS resources. Install the package of each service that you use, and import its classes from `@notation/aws/resources/<service>`:
 
-- AWS Network Security Manager (`network-security-manager`), a new service: `NetworkSecurityManagerRule`, `NetworkSecurityManagerTemplate`, `NetworkSecurityManagerScope` and `NetworkSecurityManagerDeployment`
+- AWS Network Security Manager (`network-security-manager`), a new service: `NetworkSecurityManagerTemplate`, `NetworkSecurityManagerScope` and `NetworkSecurityManagerDeployment`
 - Route 53 Recovery Control Config (`route53-recovery-control-config`), a new service: `Route53ApplicationRecoveryControllerCluster`, `Route53ApplicationRecoveryControllerControlPanel` and `Route53ApplicationRecoveryControllerRoutingControl`
 - Route 53 Global Resolver (`route53globalresolver`), a new service: `Route53GlobalResolverGlobalResolver`, `Route53GlobalResolverDNSView`, `Route53GlobalResolverAccessSource` and `Route53GlobalResolverAccessToken`
 - AWS Security Agent (`securityagent`): `SecurityAgentAgentSpace` and `SecurityAgentSecurityRequirementPack`

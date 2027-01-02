@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/ec2/network-insights-analysis",
+  "level": "untested",
+  "deletes": false,
+  "omitRequests": [
+    "DryRun",
+    "ClientToken",
+    "NetworkInsightsAnalysisIds",
+    "NetworkInsightsPathId",
+    "AnalysisStartTime",
+    "AnalysisEndTime"
+  ],
+  "fields": {
+    "NetworkInsightsPathId": {
+      "external": true
+    }
+  },
+  "newKeyEvidence": "Each request starts an analysis, and AWS assigns its NetworkInsightsAnalysisId and StartDate. The blueprint records a quota of many analyses and of concurrent ones, and no unique lookup. The only recorded link to an earlier request is ClientToken, with IdempotentParameterMismatch as its error."
+}

@@ -1,13 +1,16 @@
 # AWS Elastic Load Balancing
 
-An Application, Network or Gateway Load Balancer sends traffic to a target group. The group lists the servers, IP addresses or functions that can answer, and says how AWS checks that they are healthy. A listener takes connections on a port of the load balancer, and decides where they go.
+An Application, Network or Gateway Load Balancer spreads traffic over your servers. A listener takes connections on one port of the load balancer, and its rules decide where each request goes. Most requests go to a target group, which lists the servers, IP addresses or functions that can answer.
 
-| Class                                                | Manages                                           | Status       |
-| :--------------------------------------------------- | :------------------------------------------------ | :----------- |
-| [`ElasticLoadBalancingV2TargetGroup`](#target-group) | A target group and its health check               |              |
-| [`ElasticLoadBalancingV2Listener`](#listener)        | A port of a load balancer and its default actions | **Untested** |
+| Class | Manages | Status |
+| :--- | :--- | :--- |
+| [`ElasticLoadBalancingV2LoadBalancer`](#load-balancer) | A load balancer, its subnets and its attributes | **Untested** |
+| [`ElasticLoadBalancingV2TargetGroup`](#target-group) | A target group, its health check and its attributes | |
+| [`ElasticLoadBalancingV2Listener`](#listener) | A port of a load balancer and its default actions | **Untested** |
+| [`ElasticLoadBalancingV2ListenerRule`](#listener-rule) | A rule that sends some requests elsewhere | **Untested** |
+| [`ElasticLoadBalancingV2ListenerCertificate`](#further-certificates) | A further certificate of a listener | **Untested** |
 
-> **The listener is Untested.** It only follows AWS's documentation. Try it on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still update and destroy it.
+> **All of them but the target group are Untested.** They only follow AWS's documentation, because a test would need a load balancer, which costs money. Try them on a stage without production traffic first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) an untested resource, even with `--override-loss-protection`. You can still update and destroy it.
 
 Elastic Load Balancing is an [optional service](./overview.md#optional-services), so install its package first:
 
@@ -17,11 +20,79 @@ Elastic Load Balancing is an [optional service](./overview.md#optional-services)
 
 Import the classes from the path of the service, `@notation/aws/resources/elastic-load-balancing-v2`.
 
-Notation doesn't manage the load balancers, the rules of their listeners or the targets yet, so create those with another tool. For the previous generation, see [Classic Load Balancer](./elastic-load-balancing.md).
+Notation doesn't manage the targets of a group, trust stores or capacity reservations yet, so create those with another tool. For the previous generation, see [Classic Load Balancer](./elastic-load-balancing.md).
+
+## Load balancer
+
+This Application Load Balancer is public, stays in two subnets, and writes its access logs to a bucket:
+
+```ts [infra/load-balancer.ts]
+import { ElasticLoadBalancingV2LoadBalancer } from "@notation/aws/resources/elastic-load-balancing-v2";
+
+export const shop = new ElasticLoadBalancingV2LoadBalancer("shop", {
+  config: {
+    LoadBalancerName: "shop",
+    Scheme: "internet-facing",
+    Subnets: ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"],
+    SecurityGroups: ["sg-0123456789abcdef0"],
+    Attributes: {
+      "deletion_protection.enabled": "true",
+      "access_logs.s3.enabled": "true",
+      "access_logs.s3.bucket": "shop-access-logs",
+    },
+  },
+});
+```
+
+**A load balancer costs money for as long as it exists.** Deploy waits until it is active, which takes a few minutes. Then point a DNS record at `shop.outputRef("DNSName")`. An alias record in Route 53 also needs `CanonicalHostedZoneId`.
+
+These parameters are fixed when AWS creates the load balancer:
+
+| Parameter | Description |
+| :--- | :--- |
+| `LoadBalancerName` | Required. Up to 32 letters, digits and hyphens. It can't start with `internal-` |
+| `Type` | `"application"`, `"network"` or `"gateway"`. Defaults to `"application"` |
+| `Scheme` | `"internet-facing"` or `"internal"`. Leave it out for a gateway |
+| `CustomerOwnedIpv4Pool` | The address pool of an Application Load Balancer on an Outpost |
+
+Deploy can change these in place:
+
+| Parameter | Description |
+| :--- | :--- |
+| `Subnets` | The subnets, with one for each Availability Zone. Set either this or `SubnetMappings` |
+| `SubnetMappings` | The subnets of a Network Load Balancer, each with its own address, such as an `AllocationId` |
+| `SecurityGroups` | The security groups. A Network Load Balancer that starts without one can't get one later |
+| `EnforceSecurityGroupInboundRulesOnPrivateLinkTraffic` | Whether a Network Load Balancer checks PrivateLink traffic, as `"on"` or `"off"` |
+| `IpAddressType` | `"ipv4"`, `"dualstack"` or `"dualstack-without-public-ipv4"` |
+| `EnablePrefixForIpv6SourceNat` | Source NAT for the UDP listeners of a Network Load Balancer. Defaults to `"off"` |
+| `IpamPools` | The `Ipv4IpamPoolId` of the pool for the public addresses |
+| `Attributes` | See [Attributes](#attributes) |
+| `Tags` | An object with a value for each key |
+
+- **Deletion protection** – With `deletion_protection.enabled` set to `"true"`, Notation refuses to delete the load balancer, and never turns the protection off by itself. Set it to `"false"` and deploy before you remove the load balancer from your code. [`notation destroy`](../../cli/destroy.md) deletes the listeners first, so the protection keeps the load balancer but not its listeners.
+- **What a delete removes** – AWS deletes the listeners and rules of the load balancer too, and its DNS name stops working. The targets stay in their target groups.
+- **Subnets and security groups** – Deploy deletes the load balancer before the subnets and security groups that it uses. AWS can hold on to them for a few minutes, so a delete of them can fail. Run it again later.
+- **Gateways** – AWS can't remove a subnet from a Gateway Load Balancer, so deploy refuses that.
+- **Static addresses** – Deploy compares the subnets of `SubnetMappings` with AWS, but not their addresses.
+- **Capacity** – You can't reserve a minimum capacity with Notation, because AWS charges for the reservation.
+
+## Attributes
+
+An attribute is a setting with a key and a text value. Load balancers, target groups and listeners each have their own. Set them with `Attributes`:
+
+| Resource | For example |
+| :--- | :--- |
+| Load balancer | `deletion_protection.enabled`, `idle_timeout.timeout_seconds`, `access_logs.s3.enabled`, `load_balancing.cross_zone.enabled` |
+| Target group | `deregistration_delay.timeout_seconds`, `stickiness.enabled`, `slow_start.duration_seconds` |
+| Listener | `tcp.idle_timeout.seconds`, `routing.http.response.server.enabled` |
+
+**Deploy manages only the attributes that you set.** It repairs them if someone changes them outside Notation, and leaves every other one as it is. Once your code sets an attribute, deploy refuses to remove it, because AWS would keep the value. Set the value that you want instead.
+
+AWS takes attributes only after the create. If it refuses one of them, deploy deletes the new resource, so that you can correct the value and deploy again.
 
 ## Target group
 
-This group sends HTTP requests to port 8080 of the targets, and asks each one for `/health` every 15 seconds:
+This group sends HTTP requests to port 8080 of the targets, and asks each one for `/health` every 15 seconds. A visitor stays with the same target for an hour:
 
 ```ts [infra/load-balancer.ts]
 import { ElasticLoadBalancingV2TargetGroup } from "@notation/aws/resources/elastic-load-balancing-v2";
@@ -36,6 +107,12 @@ export const web = new ElasticLoadBalancingV2TargetGroup("web", {
     HealthCheckPath: "/health",
     HealthCheckIntervalSeconds: 15,
     Matcher: { HttpCode: "200-299" },
+    Attributes: {
+      "deregistration_delay.timeout_seconds": "30",
+      "stickiness.enabled": "true",
+      "stickiness.type": "lb_cookie",
+      "stickiness.lb_cookie.duration_seconds": "3600",
+    },
     Tags: { app: "shop" },
   },
 });
@@ -67,6 +144,7 @@ Deploy can change these in place:
 | `HealthCheckTimeoutSeconds`                        | `2` to `120`                                                                         |
 | `HealthyThresholdCount`, `UnhealthyThresholdCount` | The number of checks in a row that change the state of a target, from `2` to `10`    |
 | `Matcher`                                          | The codes of a healthy answer, as `HttpCode` or `GrpcCode`                           |
+| `Attributes`                                       | See [Attributes](#attributes)                                                        |
 | `Tags`                                             | An object with a value for each key                                                  |
 
 Once your code sets a health check parameter, deploy refuses to remove it, because Notation can't reset it. Set the value that you want instead.
@@ -83,10 +161,7 @@ Deploy fails if the account already has a target group with the same name in the
 
 If a deploy stops while AWS creates the group, the next one can refuse the group that it finds. Check that the group is yours, delete it, then deploy again.
 
-### What deploy doesn't see
-
-- **Attributes** – Deploy doesn't manage settings such as `deregistration_delay.timeout_seconds` or stickiness. It leaves them as they are.
-- **Fixed parameters** – Deploy doesn't compare them with AWS.
+Deploy doesn't compare the fixed parameters with AWS.
 
 ## Listener
 
@@ -97,8 +172,7 @@ import { ElasticLoadBalancingV2Listener } from "@notation/aws/resources/elastic-
 
 export const http = new ElasticLoadBalancingV2Listener("http", {
   config: {
-    LoadBalancerArn:
-      "arn:aws:elasticloadbalancing:eu-west-1:123456789012:loadbalancer/app/shop/50dc6c495c0c9188",
+    LoadBalancerArn: shop.outputRef("LoadBalancerArn"),
     Protocol: "HTTP",
     Port: 80,
     DefaultActions: [
@@ -125,21 +199,131 @@ export const http = new ElasticLoadBalancingV2Listener("http", {
 | `SslPolicy` | The TLS versions and ciphers of an HTTPS or TLS listener |
 | `AlpnPolicy` | The ALPN policy of a TLS listener |
 | `MutualAuthentication` | How the listener checks client certificates |
+| `OidcClientSecret` | The secret of an [OpenID Connect action](#sign-users-in), as a credential |
+| `Attributes` | See [Attributes](#attributes) |
 | `Tags` | Tags as an object. Deploy removes a tag that isn't in your code |
 
 **Deleting a listener stops the traffic on its port.** Its rules are deleted too, so deploy and [`notation destroy`](../../cli/destroy.md) ask you to approve the loss first.
 
-- **Existing listeners** – Deploy refuses a port that already has a listener. Without `Port`, it refuses a load balancer that has any listener. If someone else creates the same listener at the same moment, deploy could take it over.
+- **Existing listeners** – Deploy refuses a port that already has a listener. Without `Port`, it refuses a load balancer that has any listener. If someone else creates a listener with the same settings at the same moment, deploy could take it over.
 - **Interrupted deploys** – If a deploy stops while it creates the listener, the next one refuses the listener that it finds. Delete that listener if it is yours, then deploy again.
-- **Removing a parameter** – Deploy refuses to remove an optional parameter other than `Tags`, because AWS would keep the old value. You can set another value.
+- **Removing a parameter** – Deploy refuses to remove an optional parameter other than `Tags` and `OidcClientSecret`, because AWS would keep the old value. You can set another value.
+- **QUIC** – AWS can't change the port of a `"QUIC"` or `"TCP_QUIC"` listener, so deploy refuses that.
 - **From HTTPS to HTTP** – Deploy refuses this change, because it would remove the certificate. Declare another listener instead.
-- **Repeated changes** – AWS can add members to `DefaultActions` or `MutualAuthentication`. If each deploy plans the same change, copy the value that the plan shows as the current one.
+- **Repeated changes** – AWS adds defaults to the actions, and deploy ignores the ones that AWS documents. If each deploy still plans the same change, copy the value that the plan shows as the current one.
 
-Notation has no OpenID Connect action, because its client secret would end up in the deployment's state. It also doesn't manage the rules, further certificates or attributes of a listener, such as its TCP idle timeout.
+### Sign users in
+
+An `"authenticate-oidc"` action sends visitors to an identity provider before the next action runs. It needs the client secret of the provider. **Pass the secret as a [credential](../../core/secrets.md) in `OidcClientSecret`**, next to the actions:
+
+```ts [infra/load-balancer.ts]
+import { ElasticLoadBalancingV2Listener } from "@notation/aws/resources/elastic-load-balancing-v2";
+import { sources } from "@notation/std/resources";
+
+const clientSecret = new sources.Env("oidc-client-secret", {
+  config: { key: "OIDC_CLIENT_SECRET", track: "hmac" },
+});
+
+export const https = new ElasticLoadBalancingV2Listener("https", {
+  config: {
+    LoadBalancerArn: shop.outputRef("LoadBalancerArn"),
+    Protocol: "HTTPS",
+    Port: 443,
+    Certificates: [
+      {
+        CertificateArn:
+          "arn:aws:acm:eu-west-1:123456789012:certificate/12345678-1234-1234-1234-123456789012",
+      },
+    ],
+    DefaultActions: [
+      {
+        Type: "authenticate-oidc",
+        AuthenticateOidcConfig: {
+          Issuer: "https://login.example.org",
+          AuthorizationEndpoint: "https://login.example.org/authorize",
+          TokenEndpoint: "https://login.example.org/token",
+          UserInfoEndpoint: "https://login.example.org/userinfo",
+          ClientId: "shop",
+        },
+      },
+      { Type: "forward", TargetGroupArn: web.outputRef("TargetGroupArn") },
+    ],
+    OidcClientSecret: clientSecret.credentials.value, // [!code highlight]
+  },
+});
+```
+
+Notation refuses a secret as plain text, and keeps it out of the state, plans, logs and errors. It also refuses a `ClientSecret` inside the action. All OpenID Connect actions of one listener share the secret. AWS doesn't return it, so deploy can't see if someone changes it outside Notation.
+
+## Listener rule
+
+Requests to `/api/` go to another target group here, but only if they come from your CDN, which adds a secret header to them:
+
+```ts [infra/load-balancer.ts]
+import { ElasticLoadBalancingV2ListenerRule } from "@notation/aws/resources/elastic-load-balancing-v2";
+
+const originSecret = new sources.Env("origin-secret", {
+  config: { key: "ORIGIN_SECRET", track: "hmac" },
+});
+
+export const api = new ElasticLoadBalancingV2ListenerRule("api", {
+  config: {
+    ListenerArn: https.outputRef("ListenerArn"),
+    Priority: 10,
+    Conditions: [
+      { Field: "path-pattern", PathPatternConfig: { Values: ["/api/*"] } },
+    ],
+    SecretHeaders: { "X-Origin-Verify": originSecret.credentials.value }, // [!code highlight]
+    Actions: [
+      { Type: "forward", TargetGroupArn: apiGroup.outputRef("TargetGroupArn") },
+    ],
+  },
+});
+```
+
+| Parameter | Description |
+| :--- | :--- |
+| `ListenerArn` | Required. Can't change |
+| `Priority` | Required. From 1 to 50000. AWS checks the rule with the lowest number first |
+| `Conditions` | Required. A request must match each one. The list can be empty if you set `SecretHeaders` |
+| `SecretHeaders` | The headers that a request must have with a secret value, by name. Each value is a credential |
+| `Actions` | Required. The same actions as those of a [listener](#listener) |
+| `OidcClientSecret` | The secret of an [OpenID Connect action](#sign-users-in), as a credential |
+| `Transforms` | Rewrites of the host or the URL |
+| `Tags` | Tags as an object. Deploy removes a tag that isn't in your code |
+
+**The values in `Conditions` are stored in the state and shown in plans, so never put a secret there.** Deploy refuses a header in `Conditions` whose name suggests a secret, such as `Authorization` or `X-Api-Key`, but it can't recognise every one. In `SecretHeaders`, Notation refuses plain text, and a secret with `*` or `?`, which AWS takes as wildcards.
+
+- **Taken priorities** – If another rule has the priority, deploy waits for about a minute and then fails. It never takes over that rule. To swap two rules, move one to a free priority, deploy, and then set the final numbers.
+- **Interrupted deploys** – If a deploy stops while it creates the rule, the next one can find the priority taken. Delete that rule if it is yours, then deploy again.
+- **Changes outside Notation** – Deploy can't see another value in a secret header, but it does see a missing header. When another condition changes, deploy sends the value that AWS has for the secret header. To set your own value again, give the credential a new version.
+- **Deleting a rule** – The default actions of the listener then handle its requests, so those requests could reach something that the rule kept them from.
+
+## Further certificates
+
+A listener has one default certificate. This adds another, for another domain:
+
+```ts [infra/load-balancer.ts]
+import { ElasticLoadBalancingV2ListenerCertificate } from "@notation/aws/resources/elastic-load-balancing-v2";
+
+export const admin = new ElasticLoadBalancingV2ListenerCertificate("admin", {
+  config: {
+    ListenerArn: https.outputRef("ListenerArn"),
+    CertificateArn:
+      "arn:aws:acm:eu-west-1:123456789012:certificate/87654321-4321-4321-4321-210987654321",
+  },
+});
+```
+
+Neither parameter can change. To renew a certificate under another ARN, declare the new one with another ID, deploy, then remove the old one. Deploy refuses a certificate that the listener already has as a further one, and never removes the default certificate.
 
 ## Permissions
 
 Deploy needs these permissions of `elasticloadbalancing`.
 
-- **Target group** – `CreateTargetGroup`, `DescribeTargetGroups`, `ModifyTargetGroup`, `DeleteTargetGroup`, `DescribeTags`, `AddTags` and `RemoveTags`.
-- **Listener** – `CreateListener`, `DescribeListeners`, `ModifyListener`, `DeleteListener`, `AddTags`, `RemoveTags` and `DescribeTags`.
+- **All but the certificate** – `DescribeTags`, `AddTags` and `RemoveTags`.
+- **Load balancer** – `CreateLoadBalancer`, `DescribeLoadBalancers`, `DescribeLoadBalancerAttributes`, `ModifyLoadBalancerAttributes`, `SetSubnets`, `SetSecurityGroups`, `SetIpAddressType`, `ModifyIpPools` and `DeleteLoadBalancer`.
+- **Target group** – `CreateTargetGroup`, `DescribeTargetGroups`, `DescribeTargetGroupAttributes`, `ModifyTargetGroup`, `ModifyTargetGroupAttributes` and `DeleteTargetGroup`.
+- **Listener** – `CreateListener`, `DescribeListeners`, `DescribeListenerAttributes`, `ModifyListener`, `ModifyListenerAttributes` and `DeleteListener`.
+- **Rule** – `CreateRule`, `DescribeRules`, `ModifyRule`, `SetRulePriorities` and `DeleteRule`.
+- **Certificate** – `AddListenerCertificates`, `DescribeListenerCertificates` and `RemoveListenerCertificates`.
