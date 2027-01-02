@@ -18,20 +18,20 @@
   "waitForDelete": true,
   "fields": {
     "type": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "env": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "environment": {
-      "replace": true,
-      "external": true
+      "external": true,
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "noEnv": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "visibility": {
-      "replace": true
+      "rejectReplace": "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it"
     },
     "from": {
       "external": true,

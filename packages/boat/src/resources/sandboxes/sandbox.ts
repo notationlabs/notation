@@ -87,6 +87,8 @@ const sandboxItems = {
     presence: "optional",
     immutable: true,
     default: "default",
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.picklist(values.type),
   },
   /**
@@ -116,6 +118,8 @@ const sandboxItems = {
     presence: "optional",
     immutable: true,
     sensitive: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.record(v.string(), v.string()),
   },
   /** Name of the sandbox environment to attach to this sandbox. */
@@ -123,6 +127,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.string(),
   },
   /** Create a sandbox with none of the secrets attached to your account (no environment variables, secret files, or credentials), confined to itself so it cannot act on your account or other sandboxes. */
@@ -130,6 +136,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.boolean(),
   },
   /** Only with `from` and `noEnv: true`. */
@@ -175,6 +183,8 @@ const sandboxItems = {
     propertyType: "param",
     presence: "optional",
     immutable: true,
+    rejectReplace: () =>
+      "Notation can't change this yet, and a new sandbox would lose the files of this one. Add a sandbox with another ID, and remove this one when nothing uses it",
     value: v.picklist(values.visibility),
   },
   /** Create the sandbox from a saved snapshot (saved with `POST /saved-snapshots`, or `boat snapshot <id> <name>` in the CLI). */
