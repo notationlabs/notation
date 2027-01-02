@@ -4811,7 +4811,7 @@ function createdKey(
         const member = entry[2] && `?.${entry[2].replace(/\./g, "?.")}`;
         guards.push(
           `const created = ${list}?.length === 1 ? ${list}[0]${member} : undefined;`,
-          `if (created == null${param.field.type === "string" ? ' || created === ""' : ""}) { ${checks.map((check) => `${check} `).join("")}throw new Error("Create did not return one ${param.name}. Check the provider before retrying."); }`,
+          `if (created == null${param.field.type === "string" ? ' || created === ""' : ""}) { throw new Error("Create did not return one ${param.name}. Check the provider before retrying."); }`,
         );
         return `${param.name}: created`;
       }
