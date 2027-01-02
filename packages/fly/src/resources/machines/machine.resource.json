@@ -28,13 +28,15 @@
       "writeOnly": true
     }
   },
-  "omitFields": ["lease_ttl", "skip_service_registration"],
+  "omitFields": ["lease_ttl", "skip_service_registration", "image_pins"],
   "omitRequests": ["version", "include_leases", "current_version"],
   "secrets": {
+    "incomplete_config.containers[].env_from[].env_var": false,
     "incomplete_config.containers[].files[].secret_name": false,
     "incomplete_config.containers[].secrets[].env_var": false,
     "incomplete_config.containers[].secrets[].name": false,
     "incomplete_config.files[].secret_name": false,
+    "incomplete_config.processes[].env_from[].env_var": false,
     "incomplete_config.processes[].ignore_app_secrets": false,
     "incomplete_config.processes[].secrets[].env_var": false,
     "incomplete_config.processes[].secrets[].name": false,
