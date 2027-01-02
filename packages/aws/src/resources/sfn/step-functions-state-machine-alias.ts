@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
@@ -30,7 +30,6 @@ const stepFunctionsStateMachineAlias =
     type: "aws/sfn/StepFunctionsStateMachineAlias",
     provider: "@notation/aws/resources/sfn",
     deletes: false,
-    untested: true,
     // AWS deletes the aliases with the state machine.
     blocksDeleteOf: [StepFunctionsStateMachine.type],
     // The blueprint says that a read can return the previous settings, but not
@@ -102,10 +101,10 @@ const stepFunctionsStateMachineAliasSchema =
   } as const);
 
 /**
- * Untested. Replacement is disabled. A name that starts one version of a state
- * machine, or splits the starts between two. Create fails when the state
- * machine has an alias with the name, and deploy doesn't take it over. Delete
- * succeeds when the alias is already gone.
+ * A name that starts one version of a state machine, or splits the starts
+ * between two. Create fails when the state machine has an alias with the name,
+ * and deploy doesn't take it over. Delete succeeds when the alias is already
+ * gone.
  *
  * Follows the blueprint `aws/sfn/state-machine-alias` at version 1.1.1.
  */
@@ -184,6 +183,11 @@ export const StepFunctionsStateMachineAlias =
         throw mapToStandardError(error);
       }
     },
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this StepFunctionsStateMachineAlias would break the callers that start the workflow with it. To change the name, declare a second alias with its own ID, move the callers to it, and then remove this one."
+        : undefined,
   });
 
 export type StepFunctionsStateMachineAliasInstance = InstanceType<

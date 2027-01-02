@@ -31,8 +31,6 @@ export const digest = new scheduler.Schedule("digest", {
 
 ## Schedule groups
 
-> `ScheduleGroup` is **Untested**. Notation hasn't run it against AWS. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) a group, even with `--override-loss-protection`.
-
 Every account has a group named `default`. Make your own group to tag schedules together, because Scheduler can't tag a single schedule:
 
 ```ts [infra/reports.ts]
@@ -47,7 +45,11 @@ Set `GroupName: reports.outputRef("Name")` in a `Schedule` to put it in the grou
 
 **Deleting a group also deletes every schedule in it**, including those that Notation didn't make. Those schedules can still run while AWS deletes the group, and for a short time afterwards. Deploy waits until the group is gone.
 
+For the same reason, deploy refuses to change `Name`, which would [replace](../../core/reconciliation.md#replacement) the group. Declare a second group with another ID, move the schedules to it, and then remove the old one.
+
 Deploy fails if the group already exists, and doesn't take over the `default` group.
+
+The live test creates an empty group, changes its tags, repairs it and destroys it. It doesn't delete a group that has schedules.
 
 ## Execution role
 

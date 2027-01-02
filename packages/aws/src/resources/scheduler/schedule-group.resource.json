@@ -1,6 +1,6 @@
 {
   "blueprint": "aws/scheduler/schedule-group",
-  "level": "untested",
+  "level": "standard",
   "name": "ScheduleGroup",
   "deletes": "schedules",
   "omitRequests": ["ClientToken"],

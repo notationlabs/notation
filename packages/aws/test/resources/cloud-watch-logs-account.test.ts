@@ -151,11 +151,11 @@ const document = (service: string) => ({
     },
   ],
 });
-const deployPolicy = (service = "es.amazonaws.com") =>
+const deployPolicy = (service = "es.amazonaws.com", PolicyName = "search") =>
   fake.deploy(
     () =>
       new CloudWatchLogsResourcePolicy("search", {
-        config: { PolicyName: "search", PolicyDocument: document(service) },
+        config: { PolicyName, PolicyDocument: document(service) },
       }),
   );
 
@@ -188,6 +188,15 @@ it("doesn't take over the policy of an interrupted deploy", async () => {
   await expect(deployPolicy()).rejects.toThrow("policy named search");
   await expect(fake.destroy()).rejects.toThrow("Cannot confirm");
   expect(policies).toHaveProperty("search");
+});
+
+it("refuses another name, and keeps the policy", async () => {
+  await deployPolicy();
+  calls();
+  await expect(deployPolicy("es.amazonaws.com", "other")).rejects.toThrow(
+    "would stop the services",
+  );
+  expect(calls()).toEqual([]);
 });
 
 type Query = NonNullable<

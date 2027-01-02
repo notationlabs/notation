@@ -1,11 +1,7 @@
 // Checking level: standard
 import * as v from "valibot";
-import {
-  resource,
-  ResourceNotFoundError,
-  ResourceOperationPendingError,
-} from "@notation/resource";
-import { errorMetadata, matchError } from "@notation/blueprints-core";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
 import type {
   DescribeSubscriptionFiltersOutput,
   PutSubscriptionFilterInput,
@@ -23,6 +19,7 @@ import {
 import { inConfigOrder } from "src/resources/utils/config-order";
 import { findEntry } from "src/resources/utils/find-entry";
 import { AwsSchema } from "src/resources/utils/types";
+import { destinationError } from "./shared";
 
 export type CloudWatchLogsSubscriptionFilterKey = {
   LogGroupName: string;
@@ -283,36 +280,3 @@ const putRequest = (
   fieldSelectionCriteria: params.FieldSelectionCriteria ?? undefined,
   emitSystemFields: params.EmitSystemFields ?? undefined,
 });
-
-// CloudWatch Logs calls the destination before it stores the filter. It refuses
-// a filter with one of these messages while a new permission or role doesn't
-// apply yet, and also if the permission is missing.
-const DESTINATION_MESSAGES = [
-  "Could not execute the lambda function",
-  "Could not deliver test message to specified",
-];
-
-/**
- * Returns a pending error if the destination refused the test, so that deploy
- * tries again. Returns undefined for any other error.
- */
-function destinationError(
-  error: unknown,
-): ResourceOperationPendingError | undefined {
-  if (
-    !(error instanceof Error) ||
-    errorMetadata(error)?.code !== "InvalidParameterException" ||
-    !DESTINATION_MESSAGES.some((start) => error.message.startsWith(start))
-  ) {
-    return undefined;
-  }
-  return new ResourceOperationPendingError(
-    `Waiting for the destination to accept CloudWatch Logs: ${error.message}`,
-    {
-      retryAfterMs: 2_000,
-      cause: error,
-      advice:
-        "Check that the destination exists, and that a LambdaPermission or the role in RoleArn lets CloudWatch Logs use it.",
-    },
-  );
-}

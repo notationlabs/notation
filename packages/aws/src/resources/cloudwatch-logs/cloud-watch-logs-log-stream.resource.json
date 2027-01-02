@@ -1,6 +1,6 @@
 {
   "blueprint": "aws/cloudwatch-logs/log-stream",
-  "level": "untested",
+  "level": "standard",
   "deletes": "log events",
   "fields": {
     "logGroupName": {

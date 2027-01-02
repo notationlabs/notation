@@ -1,4 +1,4 @@
-// Checking level: untested
+// Checking level: standard
 import * as v from "valibot";
 import { resource, ResourceNotFoundError } from "@notation/resource";
 import type { DescribeDestinationsOutput } from "@notation/blueprints-aws-cloudwatch-logs";
@@ -10,7 +10,10 @@ import {
   readOrMissing,
   remove,
 } from "src/resources/utils/calls";
-import { mapToStandardCreateError } from "src/resources/utils/errors";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
 import { findEntry } from "src/resources/utils/find-entry";
 import {
   checkCreated,
@@ -23,9 +26,9 @@ import {
   policyDocument,
   type PolicyDocument,
 } from "src/resources/utils/policy-document";
-import { tagMap, tagsOfMap, type Tags } from "src/resources/utils/tags";
+import { tagMap, type Tags } from "src/resources/utils/tags";
 import { samePolicy } from "src/resources/s3-policy-document";
-import { writeTags } from "./shared";
+import { destinationError, readTags, writeTags } from "./shared";
 
 export type CloudWatchLogsDestinationKey = { DestinationName: string };
 
@@ -53,7 +56,6 @@ const cloudWatchLogsDestination = resource<CloudWatchLogsDestinationSchema>({
   // A delete disables the subscription filters that use the destination, also
   // those of other accounts.
   deletes: "log delivery from the accounts that use it",
-  untested: true,
   // PutDestination changes a destination with the name, whoever made it.
   requireCreateResult: true,
   // The blueprint doesn't say how soon a list has a new destination.
@@ -74,7 +76,7 @@ const cloudWatchLogsDestinationSchema = cloudWatchLogsDestination.defineSchema({
     rejectReplace: () =>
       "DestinationName can't change, because other accounts send their logs to this destination. Set it back. To move to another name, declare a second destination with its own ID, move the subscription filters to it, and then remove this one.",
   },
-  /** The ARN of the Kinesis stream that gets the log events. */
+  /** The ARN of the Kinesis or Firehose stream that gets the log events. */
   TargetArn: {
     propertyType: "param",
     presence: "required",
@@ -122,10 +124,10 @@ const cloudWatchLogsDestinationSchema = cloudWatchLogsDestination.defineSchema({
 } as const);
 
 /**
- * Untested. Replacement is disabled. Lets other accounts send the events of
- * their log groups to a Kinesis stream in this account. Deploy reads the
- * destination before it creates it, and refuses one that exists. If someone
- * else creates it between the read and the create, deploy overwrites it.
+ * Lets other accounts send the events of their log groups to a Kinesis or
+ * Firehose stream in this account. Deploy reads the destination before it
+ * creates it, and refuses one that exists. If someone else creates it between
+ * the read and the create, deploy overwrites it.
  *
  * Follows the blueprints `aws/cloudwatch-logs/destination` at version 1.0.0 and
  * `aws/cloudwatch-logs/log-group` at version 1.3.0.
@@ -146,7 +148,7 @@ export const CloudWatchLogsDestination =
             tags: tagMap(params.Tags),
           });
         } catch (error) {
-          throw mapToStandardCreateError(error);
+          throw destinationError(error) ?? mapToStandardCreateError(error);
         }
       }
       // A new destination has no policy, so nobody can use it yet.
@@ -161,7 +163,7 @@ export const CloudWatchLogsDestination =
         TargetArn: live.targetArn,
         RoleArn: live.roleArn,
         AccessPolicy: observedPolicy(policyOf(live), params?.AccessPolicy),
-        Tags: await getTags(live.arn),
+        Tags: await readTags(NAME, live.arn),
         Arn: live.arn,
       };
     },
@@ -169,9 +171,13 @@ export const CloudWatchLogsDestination =
     update: async ({ DestinationName }, patch, params) => {
       const wanted = { ...params, DestinationName };
       if ("TargetArn" in patch || "RoleArn" in patch) {
-        await change(() =>
-          cloudWatchLogsClient().putDestination(destinationRequest(wanted)),
-        );
+        try {
+          await cloudWatchLogsClient().putDestination(
+            destinationRequest(wanted),
+          );
+        } catch (error) {
+          throw destinationError(error) ?? mapToStandardError(error);
+        }
       }
       // The blueprint doesn't say that PutDestination keeps the policy and the
       // tags, so this compares both.
@@ -182,7 +188,7 @@ export const CloudWatchLogsDestination =
       ) {
         await change(() => putPolicy(wanted));
       }
-      await writeTags(live.arn, await getTags(live.arn), params.Tags);
+      await writeTags(live.arn, await readTags(NAME, live.arn), params.Tags);
     },
 
     delete: ({ DestinationName }) =>
@@ -191,6 +197,11 @@ export const CloudWatchLogsDestination =
           destinationName: DestinationName,
         }),
       ),
+
+    rejectChange: (_previous, _desired, { replace }) =>
+      replace
+        ? "Replacing this CloudWatchLogsDestination would disable the subscription filters that send logs to it, also those of other accounts. To move them, declare a second destination with its own ID and name, point the filters to it, and then remove this one."
+        : undefined,
   });
 
 export type CloudWatchLogsDestinationInstance = InstanceType<
@@ -222,15 +233,6 @@ async function findDestination(name: string): Promise<Destination> {
 
 const policyOf = (live: Destination): PolicyDocument =>
   parsePolicy(live.accessPolicy) ?? { Version: "2012-10-17", Statement: [] };
-
-const getTags = async (resourceArn: string): Promise<Tags> =>
-  tagsOfMap(
-    (
-      await readOrMissing(NAME, () =>
-        cloudWatchLogsClient().listTagsForResource({ resourceArn }),
-      )
-    ).tags,
-  );
 
 const destinationRequest = (
   params: CloudWatchLogsDestinationSchema["CreateParams"],

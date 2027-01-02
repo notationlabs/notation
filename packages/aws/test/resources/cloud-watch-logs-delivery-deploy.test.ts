@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   CloudWatchLogsDelivery,
+  CloudWatchLogsDeliveryDestination,
   CloudWatchLogsDeliveryDestinationPolicy,
+  CloudWatchLogsDeliverySource,
   CloudWatchLogsDestination,
 } from "src/resources/cloudwatch-logs";
 import { awsError, fakeDeploys, sdkClient } from "./fake-aws-deploy";
@@ -13,6 +15,8 @@ const RoleArn = "arn:aws:iam::123456789012:role/logs";
 
 let deliveries: Record<string, any>[];
 let destinations: Record<string, any>[];
+/** The delivery sources and the delivery destinations, by ARN. */
+let ends: Map<string, Record<string, any>>;
 let tags: Record<string, Record<string, string>>;
 let policy: string | undefined;
 let made: number;
@@ -43,10 +47,44 @@ const page = (entries: object[], nextToken = "0") => {
     nextToken: at + 1 < entries.length ? String(at + 1) : undefined,
   };
 };
+/** Answers the calls for a delivery source or a delivery destination. */
+const endAnswers = (kind: string, member: string, fixed: string[]) => {
+  const arn = ({ name }: any) => arnOf(`${kind}:${name}`);
+  const call = member[0]!.toUpperCase() + member.slice(1);
+  const found = (input: any) => {
+    const live = ends.get(arn(input));
+    if (!live) throw notFound();
+    return live;
+  };
+  return {
+    // The answer has no tags, although AWS documents them.
+    [`Get${call}`]: (input: any) => ({ [member]: found(input) }),
+    [`Put${call}`]({ tags: added, ...input }: any) {
+      const live = ends.get(arn(input));
+      if (live && fixed.some((name) => live[name] !== input[name])) {
+        throw awsError("ConflictException");
+      }
+      // A put removes what it leaves out, but keeps the tags.
+      ends.set(arn(input), { ...input, arn: arn(input) });
+      if (!live) tags[arn(input)] = added ?? {};
+    },
+    [`Delete${call}`](input: any) {
+      found(input);
+      ends.delete(arn(input));
+    },
+  };
+};
 const stored = (s3?: Record<string, any>) =>
   s3?.suffixPath ? { ...s3, suffixPath: prefix + s3.suffixPath } : s3;
 
 const answers: Record<string, (input: any) => unknown> = {
+  ...endAnswers("delivery-source", "deliverySource", [
+    "resourceArn",
+    "logType",
+  ]),
+  ...endAnswers("delivery-destination", "deliveryDestination", [
+    "outputFormat",
+  ]),
   DescribeDeliveries({ deliverySourceNames, nextToken }) {
     const { entries, ...rest } = page(
       deliveries.filter((entry) =>
@@ -70,8 +108,7 @@ const answers: Record<string, (input: any) => unknown> = {
     return { delivery: entry };
   },
   GetDelivery({ id }) {
-    const entry = delivery(id);
-    return { delivery: { ...entry, tags: tags[entry.arn] } };
+    return { delivery: delivery(id) };
   },
   UpdateDeliveryConfiguration({ id, s3DeliveryConfiguration, ...rest }) {
     // The worst case: what the request leaves out is removed.
@@ -135,6 +172,7 @@ const answers: Record<string, (input: any) => unknown> = {
 beforeEach(() => {
   deliveries = [];
   destinations = [];
+  ends = new Map();
   tags = {};
   policy = undefined;
   made = 0;
@@ -145,7 +183,9 @@ beforeEach(() => {
     sdkClient("cloudwatch-logs", "CloudWatchLogsClient"),
     [
       CloudWatchLogsDelivery,
+      CloudWatchLogsDeliveryDestination,
       CloudWatchLogsDeliveryDestinationPolicy,
+      CloudWatchLogsDeliverySource,
       CloudWatchLogsDestination,
     ],
     Object.fromEntries(
@@ -273,6 +313,17 @@ describe("CloudWatchLogsDelivery", () => {
     expect(writes()).toEqual([]);
   });
 
+  // `--replace` keeps the params, so only this check sees it.
+  it.each([CloudWatchLogsDelivery, CloudWatchLogsDestination])(
+    "refuses a replacement that someone asks for",
+    (Class) => {
+      const check = Class.rejectChange as any;
+      const context = { replace: true, requested: true };
+      expect(check({}, {}, context)).toContain("Replacing this");
+      expect(check({}, undefined, { replace: false })).toBeUndefined();
+    },
+  );
+
   it("never takes over a delivery", async () => {
     const theirs = (id: string, arn: string) => ({
       id,
@@ -295,6 +346,142 @@ describe("CloudWatchLogsDelivery", () => {
     await expect(deploy()).rejects.toThrow();
     await expect(deploy()).rejects.toThrow();
     expect(deliveries).toHaveLength(1);
+  });
+});
+
+describe("CloudWatchLogsDeliverySource", () => {
+  type Config = Partial<
+    ConstructorParameters<typeof CloudWatchLogsDeliverySource>[1]["config"]
+  >;
+  const deploy = (config: Config = {}) =>
+    fake.deploy(() => {
+      new CloudWatchLogsDeliverySource("source", {
+        config: {
+          DeliverySourceName: "cdn",
+          ResourceArn: "arn:aws:cloudfront::123456789012:distribution/ONE",
+          LogType: "ACCESS_LOGS",
+          Tags: { team: "shop" },
+          ...config,
+        },
+      });
+    });
+
+  it("reads the tags, and changes only those that differ", async () => {
+    await deploy();
+    await deploy();
+    expect(writes()).toEqual(["PutDeliverySource"]);
+    tags[arnOf("delivery-source:cdn")] = { team: "theirs", added: "1" };
+    await deploy();
+    expect(writes()).toEqual(["UntagResource", "TagResource"]);
+    expect(tags[arnOf("delivery-source:cdn")]).toEqual({ team: "shop" });
+    await fake.destroy();
+    expect(ends.size).toBe(0);
+  });
+
+  it.each([
+    { DeliverySourceName: "other" },
+    { ResourceArn: "arn:aws:cloudfront::123456789012:distribution/TWO" },
+    { LogType: "OTHER_LOGS" },
+  ])("refuses to change %o, and keeps the source", async (change) => {
+    await deploy();
+    fake.takeWrites();
+    await expect(deploy(change)).rejects.toThrow("would stop its deliveries");
+    expect(writes()).toEqual([]);
+  });
+
+  it("refuses a source that someone made again with another type", async () => {
+    await deploy();
+    fake.takeWrites();
+    ends.get(arnOf("delivery-source:cdn"))!.logType = "OTHER_LOGS";
+    await expect(deploy()).rejects.toThrow("would stop its deliveries");
+    expect(writes()).toEqual([]);
+  });
+
+  it("never changes or deletes the source of someone else", async () => {
+    const arn = arnOf("delivery-source:cdn");
+    ends.set(arn, { name: "cdn", arn });
+    await expect(deploy()).rejects.toThrow("already exists");
+    await fake.destroy();
+    expect(writes()).toEqual([]);
+  });
+});
+
+describe("CloudWatchLogsDeliveryDestination", () => {
+  const bucket = (name: string) => ({
+    destinationResourceArn: `arn:aws:s3:::${name}`,
+  });
+  type Config = Partial<
+    ConstructorParameters<typeof CloudWatchLogsDeliveryDestination>[1]["config"]
+  >;
+  const deploy = (config: Config = {}) =>
+    fake.deploy(() => {
+      new CloudWatchLogsDeliveryDestination("destination", {
+        config: {
+          DeliveryDestinationName: "archive",
+          OutputFormat: "json",
+          DeliveryDestinationConfiguration: bucket("one"),
+          Tags: { team: "shop" },
+          ...config,
+        },
+      });
+    });
+
+  it("changes the bucket, and keeps the format and a role", async () => {
+    await deploy();
+    await deploy();
+    expect(writes()).toEqual(["PutDeliveryDestination"]);
+    const live = () => ends.get(arnOf("delivery-destination:archive"))!;
+    live().roleArn = RoleArn;
+    await deploy({ DeliveryDestinationConfiguration: bucket("two") });
+    expect(writes()).toEqual(["PutDeliveryDestination"]);
+    expect(live()).toMatchObject({
+      outputFormat: "json",
+      deliveryDestinationConfiguration: bucket("two"),
+      roleArn: RoleArn,
+    });
+    await fake.destroy();
+    expect(ends.size).toBe(0);
+  });
+
+  it.each([
+    { DeliveryDestinationName: "other" },
+    { OutputFormat: "plain" as const },
+    { OutputFormat: undefined },
+    { DeliveryDestinationType: "S3" as const },
+  ])("refuses to change %o, and keeps the destination", async (change) => {
+    await deploy();
+    fake.takeWrites();
+    await expect(deploy(change)).rejects.toThrow("would stop its deliveries");
+    expect(writes()).toEqual([]);
+  });
+
+  it("sends the bucket of config, and not that of someone else", async () => {
+    await deploy({ RoleArn });
+    const live = () => ends.get(arnOf("delivery-destination:archive"))!;
+    live().deliveryDestinationConfiguration = bucket("theirs");
+    await deploy({ RoleArn: `${RoleArn}-2` });
+    expect(live()).toMatchObject({
+      deliveryDestinationConfiguration: bucket("one"),
+      roleArn: `${RoleArn}-2`,
+    });
+    await deploy();
+    expect(live().roleArn).toBeUndefined();
+  });
+
+  it("refuses a destination that someone made again as another", async () => {
+    await deploy();
+    fake.takeWrites();
+    ends.get(arnOf("delivery-destination:archive"))!.outputFormat = "plain";
+    await expect(deploy()).rejects.toThrow("would stop its deliveries");
+    expect(writes()).toEqual([]);
+  });
+
+  it("never changes or deletes the destination of someone else", async () => {
+    const arn = arnOf("delivery-destination:archive");
+    ends.set(arn, { name: "archive", arn });
+    await expect(deploy()).rejects.toThrow("already exists");
+    await fake.destroy();
+    expect(writes()).toEqual([]);
   });
 });
 
@@ -374,6 +561,32 @@ describe("CloudWatchLogsDestination", () => {
       "PutDestinationPolicy",
       "PutDestinationPolicy",
     ]);
+  });
+
+  it("waits for a new role, also when the role changes", async () => {
+    const refused = () =>
+      awsError(
+        "InvalidParameterException",
+        "Could not deliver test message to specified destination. Check if the destination is valid.",
+      );
+    refusals.PutDestination = [refused(), refused()];
+    await deploy();
+    expect(writes().slice(-2)).toEqual([
+      "PutDestination",
+      "PutDestinationPolicy",
+    ]);
+    refusals.PutDestination = [refused()];
+    await deploy({ RoleArn: `${RoleArn}-2` });
+    expect(destination("central").roleArn).toBe(`${RoleArn}-2`);
+  });
+
+  it("refuses another name, and keeps the destination", async () => {
+    await deploy();
+    fake.takeWrites();
+    await expect(deploy({ DestinationName: "other" })).rejects.toThrow(
+      "DestinationName can't change",
+    );
+    expect(writes()).toEqual([]);
   });
 
   it("never overwrites or deletes the destination of someone else", async () => {

@@ -37,6 +37,10 @@ const refused: Record<string, string> = {
   "aws/bedrock/guardrail-version": "The blueprint has no read operation",
   "aws/bedrock/imported-model": "The blueprint has no create operation",
   "aws/bedrock/model-import-job": "The blueprint has no delete operation",
+  "aws/cloudwatch-logs/delivery-destination":
+    "PutDeliveryDestination sends tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutDeliveryDestination leaves tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutDeliveryDestination would",
+  "aws/cloudwatch-logs/delivery-source":
+    "PutDeliverySource sends tags, which the update can't send, since the param is immutable. The blueprint doesn't record that PutDeliverySource leaves tags unchanged when the request leaves it out, as createOnly or an ignoredOnUpdateBy that names PutDeliverySource would",
   "aws/cloudwatch-logs/destination": "The blueprint has no read operation",
   "aws/cloudwatch-logs/query-definition": "The blueprint has no read operation",
   "aws/cloudwatch-logs/resource-policy":

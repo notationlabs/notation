@@ -235,6 +235,16 @@ describe("TopicPermission", () => {
     expect(partner()).toEqual(before);
   });
 
+  it.each([{ Label: "other" }, { TopicArn: `${TopicArn}-2` }])(
+    "refuses to change %o, and keeps the access",
+    async (change) => {
+      await deploy();
+      takeWrites();
+      await expect(deploy(change)).rejects.toThrow("take the access");
+      expect(takeWrites()).toEqual([]);
+    },
+  );
+
   it("explains why SNS keeps the only statement", async () => {
     await deploy();
     statements!.shift();

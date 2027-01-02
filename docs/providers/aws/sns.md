@@ -168,8 +168,6 @@ If a deploy stops while it creates a topic, Notation can't tell whether it made 
 
 ## Let other accounts use a topic
 
-> **`TopicPermission` is Untested.** No test of Notation runs it against SNS. Try it on a stage without production messages first. Plan and deploy refuse any change that would [replace](../../core/reconciliation.md#replacement) it, even with `--override-loss-protection`. You can still destroy it.
-
 The access policy of a topic is a list of statements that say who can use it. `sns.TopicPermission` adds one statement and leaves the others alone. This lets another account publish orders:
 
 ```ts [infra/orders.ts]
@@ -187,9 +185,13 @@ The other account also needs an IAM policy of its own that allows the action on 
 
 - **`AWSAccountId` takes only account IDs of 12 digits.** SNS also accepts `*`, but Notation refuses it, because it opens the topic to everyone.
 - **The accounts lose their access for a moment when you change the accounts or the actions.** SNS can't change a statement, so deploy removes it and adds the new one. If SNS refuses the new one, deploy adds the old one again. If that fails too, the error says so, and the accounts have no access until you deploy again.
-- `TopicArn` and `Label` are fixed. Deploy refuses a label that the policy already has. If someone else adds the same label with the same accounts and actions in the moment between that check and the create, deploy takes the statement over.
+- `TopicArn` and `Label` are fixed. Deploy refuses to change them, because [replacing](../../core/reconciliation.md#replacement) the permission would take the access away. Declare a second permission with another ID, deploy, and then remove the old one.
+- **Deploy also refuses to replace the topic while your code has a permission for it**, for example when you change `FifoTopic`. Remove the permissions first. The accounts lose their access until you add them again.
+- Deploy refuses a label that the policy already has. If someone else adds the same label with the same accounts and actions in the moment between that check and the create, deploy takes the statement over.
 - SNS never removes the last statement of a policy. Deploy and destroy then fail and keep it. A new topic has a statement for its own account, so this only happens if someone removed that one.
 - If someone adds a condition to the statement, or changes its effect, deploy writes the statement again.
+
+The live test gives the access to its own account. It doesn't test that another account can use the topic.
 
 Notation can't add a statement for an AWS service, such as the one with which S3 publishes its events. Use another tool for those.
 
@@ -294,7 +296,7 @@ The outputs are `Name` and `TopicArn`.
 
 The outputs are `SubscriptionArn` and `PendingConfirmation`. Notation doesn't manage the delivery policy of a subscription or the replay of archived messages.
 
-`sns.TopicPermission` (`aws/sns/TopicPermission`) is **Untested** and requires all of its config parameters:
+`sns.TopicPermission` (`aws/sns/TopicPermission`) requires all of its config parameters:
 
 | Parameter | Description |
 | :--- | :--- |
