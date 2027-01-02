@@ -699,6 +699,25 @@ describe("a provider without a layout of its own", () => {
     expect(() => generate(source, { ...decisions, secrets })).not.toThrow();
   });
 
+  it("refuses a secret that the create might not return", () => {
+    const source = withCall(milestone, calls.create, {
+      returns: [
+        map("number"),
+        map("title"),
+        { ...map("token"), nullWhen: "the model allows it" },
+      ],
+    } as Partial<Call>);
+    source.fields.push(
+      field("token", "output", "string", { sensitive: true }) as never,
+    );
+    const decisions = { blueprint: source.id, deletes: false as const };
+    expect(() => generate(source, decisions)).toThrow(
+      "doesn't always return this secret",
+    );
+    const { code } = generate(source, { ...decisions, omitFields: ["token"] });
+    expect(code).not.toContain("Token");
+  });
+
   it("can replace a resource whose field only an unused call changes", () => {
     const moved = structuredClone(milestone);
     moved.fields.push(

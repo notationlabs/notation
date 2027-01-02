@@ -2260,10 +2260,11 @@ function checkOmittedFields(
         sentFields(index, index.call(call.name)).includes(path),
     );
     // Another resource can manage a whole field, such as a network policy.
+    // A resource can also do without a secret that the create returns.
     const managedElsewhere =
       shared &&
       index.ancestors(path).length === 0 &&
-      top.role === "input" &&
+      (top.role === "input" || Boolean(top.sensitive)) &&
       !resets;
     const refused =
       index.blueprint.provider === "AWS" &&
@@ -7394,8 +7395,12 @@ function createdSecrets(
       refuse(path, `it's a secret of the type ${field.type}`);
     }
     // Deploy fails if a create doesn't return a credential.
-    if (field.omittedFromResponseWhen) {
-      refuse(path, "the create doesn't always return this secret");
+    const entry = returned(path)!;
+    if (field.omittedFromResponseWhen || "nullWhen" in entry) {
+      refuse(
+        path,
+        "the create doesn't always return this secret. If the resource can do without it, add it to omitFields",
+      );
     }
     const name = paramName(blueprint, path);
     const item = `${jsDocOf(field, "  ")}  ${name}: { propertyType: "credential", value: v.string() },`;
