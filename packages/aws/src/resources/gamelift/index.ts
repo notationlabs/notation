@@ -1,3 +1,5 @@
+export * from "./game-lift-alias";
+export * from "./game-lift-build";
 export * from "./game-lift-game-server-group";
 export * from "./game-lift-location";
 export * from "./game-lift-matchmaking-configuration";

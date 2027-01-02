@@ -7,6 +7,8 @@ Amazon EKS runs Kubernetes clusters. These resources manage who can use a cluste
 | Class | Manages | Status |
 | :--- | :--- | :--- |
 | [`EKSAccessEntry`](#access-entry) | The access of an IAM role or user to the cluster | **Untested** |
+| [`EKSAccessPolicyAssociation`](#access-policy) | The permissions of an access entry | **Untested** |
+| [`EKSPodIdentityAssociation`](#pod-identity) | The IAM role of a Kubernetes service account | **Untested** |
 | [`EKSAddon`](#add-on) | Software that AWS installs in the cluster | **Untested** |
 | [`EKSFargateProfile`](#fargate-profile) | Which pods run on Fargate | **Untested** |
 | [`EKSCertificateAuthority`](#certificate-authority) | The next certificate authority of the cluster | **Untested** |
@@ -17,9 +19,9 @@ EKS is an [optional service](./overview.md#optional-services), so install its pa
 @pm.add("@notation/blueprints-aws-eks")
 ```
 
-Import the classes from `@notation/aws/resources/eks`. Every resource needs `ClusterName`, which can't change. Deploy refuses an access entry, an add-on or a Fargate profile that already exists.
+Import the classes from `@notation/aws/resources/eks`. Every resource needs `ClusterName`, which can't change. Deploy refuses every resource that already exists, except for a certificate authority, which is always a new one.
 
-`Tags` is an object, such as `{ team: "shop" }`. Deploy removes a tag that isn't in your code. Certificate authorities have no tags.
+`Tags` is an object, such as `{ team: "shop" }`. Deploy removes a tag that isn't in your code. Certificate authorities and access policies have no tags.
 
 ## Access entry
 
@@ -47,6 +49,68 @@ Leave out `Type`, so that the entry is a standard one for people and apps. The o
 If you delete an IAM role and create it again with the same name, the entry no longer works. Delete the entry in AWS too, and the next deploy creates it again.
 
 **When you remove the entry, the role or user loses this access to the cluster.** Keep another way in before you remove your own.
+
+## Access policy
+
+AWS has ready-made sets of Kubernetes permissions, which it calls access policies. This gives one of them to the access entry, but only in the namespace `shop`:
+
+```ts [infra/cluster.ts]
+import { EKSAccessPolicyAssociation } from "@notation/aws/resources/eks";
+
+export const developersEdit = new EKSAccessPolicyAssociation(
+  "shop:developers-edit",
+  {
+    config: {
+      ClusterName: "shop",
+      PrincipalArn: developers.outputRef("PrincipalArn"),
+      PolicyArn:
+        "arn:aws:eks::aws:cluster-access-policy/AmazonEKSEditPolicy",
+      AccessScope: { type: "namespace", namespaces: ["shop"] },
+    },
+  },
+);
+```
+
+Use `AccessScope: { type: "cluster" }` for the whole cluster. EKS doesn't check that the namespaces exist. It accepts access policies only for standard entries.
+
+Deploy changes `AccessScope` in place. `PrincipalArn` and `PolicyArn` can't change. An entry can have several policies, which add up, and deploy changes only its own.
+
+If someone else gives the entry the same policy just before deploy does, deploy overwrites its scope, and a later destroy removes it. **Destroying the resource takes these permissions away.**
+
+## Pod identity
+
+A pod runs as a Kubernetes service account. This gives the pods of the service account `checkout` an IAM role, so that they can call AWS:
+
+```ts [infra/cluster.ts]
+import { EKSPodIdentityAssociation } from "@notation/aws/resources/eks";
+
+export const checkout = new EKSPodIdentityAssociation("shop:checkout", {
+  config: {
+    ClusterName: "shop",
+    Namespace: "shop",
+    ServiceAccount: "checkout",
+    RoleArn: "arn:aws:iam::123456789012:role/checkout",
+  },
+});
+```
+
+The role must trust `pods.eks.amazonaws.com`. A service account can have one association, and `Namespace` and `ServiceAccount` can't change. Manage the association of an add-on with the [add-on](#add-on) instead.
+
+| Parameter | Description |
+| :--- | :--- |
+| `RoleArn` | Required. The role, in the account of the cluster |
+| `TargetRoleArn` | A second role that the first one assumes, such as one in another account |
+| `Policy` | An IAM policy as a JSON text, which limits the role further. Needs `DisableSessionTags: true` |
+| `DisableSessionTags` | Whether EKS leaves out its session tags |
+| `WorkloadIdentityConfig` | The settings of AWS Workload Identity |
+| `Tags` | The tags as an object |
+
+- **Deploy refuses to remove `TargetRoleArn`, `Policy`, `DisableSessionTags` or `WorkloadIdentityConfig`**, because AWS doesn't document how. To turn a setting off, give it another value or change it in AWS.
+- **Always set all three members of `WorkloadIdentityConfig`.** AWS keeps the old value of a member that you leave out. To turn it off, use `{ enabled: false, templateArn: "", providerArn: "" }`.
+- **Changes take effect after some seconds**, and a pod can keep its old credentials until they expire.
+- **If someone else creates an association for the same service account just before deploy does**, deploy can take it over, and a later destroy removes it.
+
+**When you remove the association, the pods lose the role.**
 
 ## Add-on
 
@@ -135,6 +199,8 @@ The identity that deploys needs these actions of `eks`:
 | Used for | Actions |
 | :--- | :--- |
 | `EKSAccessEntry` | `CreateAccessEntry`, `DescribeAccessEntry`, `UpdateAccessEntry`, `DeleteAccessEntry` |
+| `EKSAccessPolicyAssociation` | `AssociateAccessPolicy`, `ListAssociatedAccessPolicies`, `DisassociateAccessPolicy` |
+| `EKSPodIdentityAssociation` | `CreatePodIdentityAssociation`, `DescribePodIdentityAssociation`, `ListPodIdentityAssociations`, `UpdatePodIdentityAssociation`, `DeletePodIdentityAssociation`, and `iam:PassRole` for its roles. A template also needs `iam:PassWorkloadIdentityTemplate` |
 | `EKSAddon` | `CreateAddon`, `DescribeAddon`, `UpdateAddon`, `DeleteAddon`, and `iam:PassRole` for its roles |
 | `EKSFargateProfile` | `CreateFargateProfile`, `DescribeFargateProfile`, `DeleteFargateProfile`, and `iam:PassRole` for its role |
 | `EKSCertificateAuthority` | `CreateCertificateAuthority`, `DescribeCertificateAuthority`, `DeleteCertificateAuthority` |

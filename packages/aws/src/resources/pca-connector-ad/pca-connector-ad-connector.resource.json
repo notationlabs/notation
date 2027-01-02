@@ -1,0 +1,19 @@
+{
+  "blueprint": "aws/pca-connector-ad/connector",
+  "level": "untested",
+  "deletes": false,
+  "newKeyEvidence": "The blueprint records ConnectorArn as the assigned identity, with no unique name or other unique lookup. The only documented link to an earlier request is ClientToken, which the resource never repeats.",
+  "fields": {
+    "DirectoryId": {
+      "external": true
+    },
+    "CertificateAuthorityArn": {
+      "external": true
+    },
+    "VpcInformation": {
+      "external": true
+    }
+  },
+  "omitRequests": ["ClientToken"],
+  "name": "PCAConnectorADConnector"
+}

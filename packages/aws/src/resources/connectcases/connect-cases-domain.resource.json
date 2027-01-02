@@ -1,0 +1,10 @@
+{
+  "blueprint": "aws/connectcases/domain",
+  "level": "untested",
+  "deletes": "cases",
+  "acceptCreateRace": {
+    "createEvidence": "CreateDomain takes only the name, and the blueprint says that the name of a Cases domain must be unique for the AWS account. So it can affect only the domain with that name.",
+    "readEvidence": "The blueprint says that ListDomains returns the domains of the account with their names, and the name has one form."
+  },
+  "fields": {}
+}
