@@ -1,0 +1,247 @@
+import * as v from "valibot";
+import { resource, ResourceNotFoundError } from "@notation/resource";
+import { matchError } from "@notation/blueprints-core";
+import type {
+  CreateInstanceProfileInput,
+  TagInstanceProfileInput,
+  GetInstanceProfileOutput,
+} from "@notation/blueprints-aws-iam";
+import {
+  mapToStandardCreateError,
+  mapToStandardError,
+} from "src/resources/utils/errors";
+import { iamClient } from "src/resources/utils/aws-clients";
+
+export type IAMInstanceProfileKey = {
+  InstanceProfileName: string;
+};
+
+export type IAMInstanceProfileCreateParams = {
+  InstanceProfileName: string;
+  Path?: string;
+  Tags: v.InferOutput<(typeof iamInstanceProfileItems)["Tags"]["value"]>;
+};
+
+export type IAMInstanceProfileUpdateParams = {
+  Tags: v.InferOutput<(typeof iamInstanceProfileItems)["Tags"]["value"]>;
+};
+
+export type IAMInstanceProfileReadResult = {
+  InstanceProfileId?: string;
+  Arn?: string;
+  CreateDate?: Date;
+};
+
+export type IAMInstanceProfileSchema = {
+  Key: IAMInstanceProfileKey;
+  CreateParams: IAMInstanceProfileCreateParams;
+  UpdateParams: IAMInstanceProfileUpdateParams;
+  ReadResult: IAMInstanceProfileReadResult;
+};
+
+// TODO: This blueprint has not been tested. Its claims, including those of
+//   notes marked verified, come only from AWS's documentation and API model.
+// TODO: Roles is not a param, since CreateInstanceProfile doesn't send it. It
+//   is set by AddRoleToInstanceProfile, RemoveRoleFromInstanceProfile.
+// TODO: depend on aws/iam/role, which has no resource in the package yet.
+const iamInstanceProfile = resource<IAMInstanceProfileSchema>({
+  type: "aws/iam/IAMInstanceProfile",
+  provider: "@notation/aws/resources",
+  // TODO: Name the data a delete loses, or set deletes to false if it loses none.
+  deletes: "data",
+});
+
+const iamInstanceProfileItems = {
+  // TODO: check: 1 to 128 characters, matching ^[\w+=,.@-]+$.
+  /**
+   * The name of the instance profile to create.
+   *
+   * Constraint: 1 to 128 characters, matching ^[\w+=,.@-]+$
+   */
+  InstanceProfileName: {
+    propertyType: "param",
+    presence: "required",
+    immutable: true,
+    primaryKey: true,
+    value: v.string(),
+  },
+  // TODO: check: 1 to 512 characters, matching
+  //   ^(\u002F)|(\u002F[\u0021-\u007E]+\u002F)$.
+  /**
+   * The path to the instance profile.
+   *
+   * Constraint: 1 to 512 characters, matching ^(\u002F)|(\u002F[\u0021-\u007E]+\u002F)$
+   *
+   * Default: `/`.
+   */
+  Path: {
+    propertyType: "param",
+    presence: "optional",
+    immutable: true,
+    value: v.string(),
+  },
+  // TODO: required, since TagInstanceProfile refuses a request without it,
+  //   though CreateInstanceProfile accepts one.
+  // TODO: check: 0 to 50 entries.
+  // TODO: a change keeps the entries that it leaves out.
+  // TODO: Tags[].Key: check: 1 to 128 characters, matching
+  //   ^[\p{L}\p{Z}\p{N}_.:/=+\-@]+$.
+  // TODO: Tags[].Value: check: 0 to 256 characters, matching
+  //   ^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$.
+  /**
+   * A list of tags that you want to attach to the newly created IAM instance profile.
+   *
+   * Constraint: 0 to 50 entries
+   */
+  Tags: {
+    propertyType: "param",
+    presence: "required",
+    value: v.array(
+      v.object({
+        /**
+         * The key name that can be used to look up or retrieve the associated value.
+         *
+         * Constraint: 1 to 128 characters, matching ^[\p{L}\p{Z}\p{N}_.:/=+\-@]+$
+         */
+        Key: v.string(),
+        /**
+         * The value associated with this tag.
+         *
+         * Constraint: 0 to 256 characters, matching ^[\p{L}\p{Z}\p{N}_.:/=+\-@]*$
+         */
+        Value: v.string(),
+      }),
+    ),
+  },
+  /** The stable and unique string identifying the instance profile. */
+  InstanceProfileId: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The Amazon Resource Name (ARN) specifying the instance profile. */
+  Arn: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.string(),
+  },
+  /** The date when the instance profile was created. */
+  CreateDate: {
+    propertyType: "computed",
+    presence: "optional",
+    value: v.date(),
+  },
+} as const;
+
+const createRequest = (
+  params: IAMInstanceProfileCreateParams,
+): CreateInstanceProfileInput => ({
+  InstanceProfileName: params.InstanceProfileName,
+  Path: params.Path,
+  Tags: params.Tags,
+});
+
+const updateRequest = (
+  key: IAMInstanceProfileKey,
+  params: IAMInstanceProfileUpdateParams,
+): TagInstanceProfileInput => ({
+  InstanceProfileName: key.InstanceProfileName,
+  Tags: params.Tags,
+});
+
+const keyRequest = (key: IAMInstanceProfileKey) => ({
+  InstanceProfileName: key.InstanceProfileName,
+});
+
+const readParams = (output: GetInstanceProfileOutput) => ({
+  Path: output.InstanceProfile?.Path,
+  Tags: output.InstanceProfile?.Tags,
+  InstanceProfileId: output.InstanceProfile?.InstanceProfileId,
+  Arn: output.InstanceProfile?.Arn,
+  CreateDate: output.InstanceProfile?.CreateDate,
+});
+
+/**
+ * A container that passes an IAM role to an Amazon EC2 instance.
+ *
+ * Follows the blueprint `aws/iam/instance-profile` at version 1.0.0.
+ */
+export const IAMInstanceProfile = iamInstanceProfile
+  .defineSchema(iamInstanceProfileItems)
+  .defineOperations({
+    // TODO: when the resource exists, AWS answers a create with the same input
+    //   with "refused" and one with other input with "refused", with
+    //   EntityAlreadyExistsException already exists.
+    // TODO: An invalid tag or a tag count over the limit rejects the entire
+    //   creation request.
+    // TODO: Create the profile first, then use AddRoleToInstanceProfile to
+    //   assign the role.
+    // TODO: Use the InstanceProfileExists waiter to retry GetInstanceProfile
+    //   until it can read the profile.
+    // TODO: mapToStandardCreateError returns ResourceAlreadyExistsError after
+    //   an "already exists" error, and deploy takes the existing resource over.
+    //   Throw another error in the catch to fail instead.
+    create: async (params) => {
+      const iam = iamClient();
+      try {
+        await iam.createInstanceProfile(createRequest(params));
+      } catch (error) {
+        throw mapToStandardCreateError(error);
+      }
+    },
+
+    // TODO: after GetInstanceProfile, make ListInstanceProfileTags.
+    read: async (key) => {
+      let output: GetInstanceProfileOutput | undefined;
+      const iam = iamClient();
+      try {
+        output = await iam.getInstanceProfile(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.getInstanceProfile);
+        if (known?.kind !== "not found") {
+          throw mapToStandardError(error, { known });
+        }
+      }
+      if (!output) {
+        throw new ResourceNotFoundError("IAMInstanceProfile was not found");
+      }
+      return { ...key, ...readParams(output) };
+    },
+
+    // TODO: make TagInstanceProfile only when When adding tags or changing tag
+    //   values.
+    // TODO: before TagInstanceProfile, make AddRoleToInstanceProfile when When
+    //   assigning a role to an empty profile.
+    // TODO: before TagInstanceProfile, make RemoveRoleFromInstanceProfile when
+    //   When removing or replacing the assigned role.
+    // TODO: after TagInstanceProfile, make UntagInstanceProfile when When
+    //   removing tag keys.
+    // TODO: Wait for the role change to propagate before relying on it in EC2.
+    //   Reassociate the profile or stop and start the instance to force the
+    //   change.
+    update: async (key, _patch, params) => {
+      const iam = iamClient();
+      try {
+        await iam.tagInstanceProfile(updateRequest(key, params));
+      } catch (error) {
+        throw mapToStandardError(error);
+      }
+    },
+
+    // TODO: Remove the role first. Removing a role or deleting the profile
+    //   while an EC2 instance uses it can break applications on that instance.
+    delete: async (key) => {
+      const iam = iamClient();
+      try {
+        await iam.deleteInstanceProfile(keyRequest(key));
+      } catch (error) {
+        const known = matchError(error, iam.deleteInstanceProfile);
+        if (known?.kind === "not found") return;
+        throw mapToStandardError(error, { known });
+      }
+    },
+  });
+
+export type IAMInstanceProfileInstance = InstanceType<
+  typeof IAMInstanceProfile
+>;

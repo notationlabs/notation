@@ -9,6 +9,9 @@ type Page<T> = {
 
   /** The keys of the resources of other kinds, which share the same names. */
   others?: unknown[][];
+
+  /** What the call couldn't read, without the resources that don't exist. */
+  failures?: unknown[];
 };
 
 type FindOptions = {
@@ -32,8 +35,8 @@ type FindOptions = {
  * undefined if it isn't on any page.
  *
  * Throws if the entries can't show whether the resource exists: several have the
- * key, one has it in another case or form, a resource of another kind has it, or
- * the list has more entries but no token for them. Some services store a name in
+ * key, one has it in another case or form, a resource of another kind has it,
+ * the call couldn't read something, or the list has more entries but no token for them. Some services store a name in
  * lower case. Deploy would create a resource again if it took that one for
  * missing.
  */
@@ -54,11 +57,12 @@ export async function findEntry<T>(
   const lowerCase = (part: unknown) => String(part).toLowerCase();
   let otherForm: T | undefined;
   let otherKind: unknown[] | undefined;
+  const failed: unknown[] = [];
   const tokens = new Set<string>();
   let token: string | undefined;
   let incomplete = false;
   do {
-    const { entries, next, more, others } = await page(token);
+    const { entries, next, more, others, failures = [] } = await page(token);
     if (needsList && entries === undefined) {
       throw new Error(
         `The answer has no list, so it can't show whether ${wanted.join(", ")} exists`,
@@ -75,6 +79,7 @@ export async function findEntry<T>(
       (entry) => same(entry, lowerCase) || sameOwnParts(entry),
     );
     otherKind ??= others?.find((key) => sameKey(key, lowerCase));
+    failed.push(...failures);
     token = next || undefined;
     if (token && tokens.has(token)) {
       throw new Error("The list returned the same page again");
@@ -82,6 +87,11 @@ export async function findEntry<T>(
     if (token) tokens.add(token);
     incomplete = Boolean(more) && !token;
   } while (token);
+  if (failed.length) {
+    throw new Error(
+      `Can't read ${wanted.join(", ")}: ${JSON.stringify(failed)}`,
+    );
+  }
   if (otherKind) {
     throw new Error(
       `A resource of another kind has the key ${otherKind.join(", ")}`,
@@ -89,7 +99,7 @@ export async function findEntry<T>(
   }
   if (otherForm) {
     throw new Error(
-      `The service stores ${wanted.join(", ")} as ${keyOf(otherForm).join(", ")}. Use that form`,
+      `The service stores ${wanted.join(", ")} as ${keyOf(otherForm).join(", ")}. Use that form if it is the same resource, or else another value`,
     );
   }
   if (incomplete) {

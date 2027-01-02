@@ -1,0 +1,8 @@
+{
+  "blueprint": "aws/athena/system-table-configuration",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "omitRequests": ["ClientRequestToken"],
+  "fields": { "KmsKeyArn": { "external": true, "clear": "" } }
+}

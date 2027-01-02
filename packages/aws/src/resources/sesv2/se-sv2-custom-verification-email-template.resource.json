@@ -1,0 +1,11 @@
+{
+  "blueprint": "aws/sesv2/custom-verification-email-template",
+  "level": "untested",
+  "deletes": false,
+  "tags": false,
+  "fields": {
+    "FromEmailAddress": {
+      "external": true
+    }
+  }
+}

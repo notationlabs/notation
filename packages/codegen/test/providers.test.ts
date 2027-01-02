@@ -254,7 +254,7 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain("findEntry(async (token)");
     expect(code).toContain("after: token");
     expect(code).toContain(
-      "next: page.volumes?.pageInfo?.hasNextPage ? page.volumes?.pageInfo?.endCursor : undefined",
+      "next: page.volumes?.pageInfo?.hasNextPage !== false ? page.volumes?.pageInfo?.endCursor : undefined",
     );
   });
 
@@ -363,7 +363,9 @@ describe("a provider without a layout of its own", () => {
       ...decisions,
       completeList: "The docs say that closed ones are included.",
     });
-    expect(code).toContain("next: page.hasMore ? page.nextCursor : undefined");
+    expect(code).toContain(
+      "next: page.hasMore !== false ? page.nextCursor : undefined",
+    );
     expect(code).toContain("more: page.hasMore");
     expect(code).toContain("{ needsList: true }");
   });
@@ -460,8 +462,9 @@ describe("a provider without a layout of its own", () => {
     expect(code).toContain(
       'Token: { propertyType: "credential", value: v.string() }',
     );
-    expect(code).toContain("Create did not return Token");
-    expect(code).toContain("Number: output.number, Token: output.token");
+    // Deploy has to record the number even if the secret is missing.
+    expect(code).not.toContain("Create did not return Token");
+    expect(code).toContain("Number: output.number, Token: output?.token!");
     expect(code).not.toContain("Token: string");
   });
 
@@ -492,6 +495,53 @@ describe("a provider without a layout of its own", () => {
     source.calls[0]!.sends.push(map("env") as never);
     const { code } = generate(source, { blueprint: source.id, deletes: false });
     expect(code).toMatch(/Env: \{[^}]*sensitive: true/);
+  });
+
+  it("still refuses an existing resource if the create returns only a secret", () => {
+    const named = withCall(milestone, calls.create, {
+      returns: [map("token")],
+    });
+    named.identity.fields = ["owner", "repo", "title"];
+    named.fields = [
+      ...named.fields.filter(({ name }) => name !== "number"),
+      field("token", "output", "string", { sensitive: true }) as never,
+    ].map((entry) => ({ ...entry, updatedBy: undefined })) as never;
+    for (const call of named.calls.slice(1)) {
+      call.sends = [...repo, map("title")] as never;
+      call.returns = [map("title")] as never;
+    }
+    named.operations = named.operations.filter(({ name }) => name !== "update");
+    const { code } = generate(named, {
+      blueprint: named.id,
+      deletes: false,
+      acceptCreateRace: { createEvidence: "a", readEvidence: "b" },
+    });
+    expect(code).toContain("Refusing to take over an existing");
+    expect(code).toContain("Token: output?.token!");
+  });
+
+  it("refuses a secret that deploy can't pass on", () => {
+    const secret = (name: string, more = {}) => {
+      const source = withCall(milestone, calls.create, {
+        returns: [map("number"), map("title"), map(name)],
+      });
+      source.fields.push(
+        field(name, "output", "string", { sensitive: true, ...more }) as never,
+      );
+      if (name.includes(".")) {
+        source.fields.push(
+          field(name.split(".")[0]!, "output", "object", {
+            fields: [field("secret", "output", "string", { sensitive: true })],
+          }) as never,
+        );
+        source.fields = source.fields.filter((entry) => entry.name !== name);
+      }
+      return () => generate(source, { blueprint: source.id, deletes: false });
+    };
+    expect(secret("signing.secret")).toThrow("in an object");
+    expect(
+      secret("token", { omittedFromResponseWhen: "There is no URL." }),
+    ).toThrow("doesn't always return");
   });
 
   it("can replace a resource whose field only an unused call changes", () => {
@@ -574,6 +624,40 @@ describe("a provider without a layout of its own", () => {
         waitForDelete: false,
       });
       expect(code).not.toContain("checkState");
+    });
+
+    it("asks about a state that the blueprint doesn't explain", () => {
+      const source = withState(["create"], [...states, "provisioned"]);
+      expect(() =>
+        generate(source, { ...decisions, waitForDelete: true }),
+      ).toThrow("whether provisioned of state means");
+      const { code } = generate(source, {
+        ...decisions,
+        waitForDelete: true,
+        waitStates: { state: ["provisioning", "provisioned"] },
+      });
+      expect(code).toContain('"changing":["provisioning","provisioned"]');
+
+      const unlisted = withState([]);
+      const state = unlisted.fields.find(({ name }) => name === "state")!;
+      Object.assign(state, { type: "string", values: undefined });
+      expect(() => generate(unlisted, decisions)).toThrow(
+        "doesn't list the values of state",
+      );
+    });
+
+    it("takes a resource in a deleted state for missing", () => {
+      const source = withState([], ["active", "revoked"]);
+      expect(() => generate(source, decisions)).toThrow("Set deletedStates");
+      const { code } = generate(source, {
+        ...decisions,
+        deletedStates: { state: ["revoked"] },
+      });
+      expect(code).toContain("revoked");
+      expect(code).toContain("ResourceNotFoundError");
+      expect(() =>
+        generate(source, { ...decisions, deletedStates: { other: ["x"] } }),
+      ).toThrow("deletedStates needs one field");
     });
 
     it("asks whether a delete finishes later", () => {
