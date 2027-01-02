@@ -1281,6 +1281,16 @@ export function generate(
       unsupported(`${param.path} is not an unreadable mutable input`);
     }
   }
+  for (const path of Object.keys(spec.unordered)) {
+    const returned = [
+      values.at,
+      ...operations.laterReads.map((later) => later.values),
+    ];
+    const problem = unorderedProblem(index, path, params, (name) =>
+      returned.some((read) => read.has(name)),
+    );
+    if (problem) unsupported(problem);
+  }
   if (values.missing.size) {
     const listed = [...values.missing].filter((name) =>
       values.inEntries.has(name),
@@ -1756,6 +1766,33 @@ function generatedParams(
     );
   }
   return params;
+}
+
+/**
+ * Returns why deploy can't compare a list without its order, if so. An entry of
+ * another list has no fixed place, so a list inside it has no counterpart in the
+ * config.
+ */
+function unorderedProblem(
+  index: FieldIndex,
+  path: string,
+  params: Param[],
+  isRead: (name: string) => boolean,
+): string | undefined {
+  const isList =
+    index.blueprint.provider === "AWS" &&
+    index.has(path) &&
+    index.get(path).role === "input" &&
+    parseType(index.get(path).type).collections[0] === "list" &&
+    index.ancestors(path).every((other) => index.get(other).type === "object");
+  if (!isList) {
+    return `Remove ${path} from unordered, which needs an AWS input that is a list and isn't inside another list or a map`;
+  }
+  const param = params.find((param) => param.path === topField(index, path));
+  if (!param || param.tags || param.immutable || !isRead(param.name)) {
+    return `Remove ${path} from unordered, because deploy doesn't compare it with a read`;
+  }
+  return undefined;
 }
 
 /**
@@ -5034,6 +5071,7 @@ ${kept
       leavesOutputs: [read, ...laterReads].some(({ code }) =>
         code.includes("withoutOutputs("),
       ),
+      ordersLists: body.code.some((code) => code.includes("inConfigOrder(")),
       waits: ["checkState", "keepContext", "waiting"].filter((name) =>
         body.code.some((code) => code.includes(`${name}(`)),
       ),
@@ -5145,6 +5183,9 @@ type ImportedNames = {
   /** Whether the read leaves out the outputs inside an input. */
   leavesOutputs: boolean;
 
+  /** Whether the read puts lists in the order of the config. */
+  ordersLists: boolean;
+
   /** The functions that make deploy wait. */
   waits: string[];
 
@@ -5249,6 +5290,9 @@ function resourceImports(
             names: ["withoutOutputs"],
           },
         ]
+      : []),
+    ...(names.ordersLists
+      ? [{ from: "src/resources/utils/config-order", names: ["inConfigOrder"] }]
       : []),
     ...(names.tagHelpers.length > 0
       ? [{ from: "src/resources/utils/tags", names: names.tagHelpers }]
@@ -6590,12 +6634,27 @@ function operationBodies(
       ? [`const output = ${made}`, ...checks].join("\n        ")
       : made;
   };
+  const unordered = Object.keys(spec?.unordered ?? {}).map((path) => {
+    const top = topField(context.index, path);
+    const { name } = params.find((param) => param.path === top)!;
+    return `${name}${path.slice(top.length)}`;
+  });
+  const inOrderOfConfig = (value: string) =>
+    unordered.length
+      ? `inConfigOrder(${value}, params, ${JSON.stringify(unordered)})`
+      : value;
+  const readArguments = unordered.length
+    ? `, ${waits?.create ? "context" : "_context"}, params`
+    : waits?.create
+      ? ", context"
+      : "";
   // A list answers without an error when it has no such resource.
   const sharedRead = Boolean(
     tags ||
     operations.beforeDelete ||
     (spec &&
-      (checksOf(remove).length > 0 ||
+      (unordered.length > 0 ||
+        checksOf(remove).length > 0 ||
         shape.list !== undefined ||
         shape.deleted ||
         shape.waits ||
@@ -6711,9 +6770,9 @@ function operationBodies(
       "mapToStandardCreateError",
       !preflight || sharedRead || Boolean(context.lookup),
     )}\n    },`,
-    `${todoLines(readTodos, "    ")}    read: async (key${waits?.create ? ", context" : ""}) => {\n${
+    `${todoLines(readTodos, "    ")}    read: async (key${readArguments}) => {\n${
       sharedRead
-        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return { ...key, ...readParams(output)${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} };`
+        ? `      const output = await readOutput(key);\n${waits?.create ? checkState(waits.create) : ""}      return ${inOrderOfConfig(`{ ...key, ...readParams(output)${later}${tags ? `, ${tags.name}: ${tags.read}` : ""} }`)};`
         : `${readOutput}\n      return { ...key, ...readParams(${lookup.value})${later} };`
     }\n    },`,
     ...(update || tags ? [updateOperation()] : []),

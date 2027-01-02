@@ -150,6 +150,7 @@ function decisions(id: string, fields: Decisions["fields"]): Decisions {
     omitRequests: [],
     omitFields: [],
     documents: {},
+    unordered: {},
     secrets: {},
     sendValues: [],
     laterReadEvidence: {},

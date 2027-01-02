@@ -36,6 +36,7 @@ Put `<module>.resource.json` in `packages/<provider>/src/resources/<service>/`. 
 | `omitFields`                                         | For AWS, the fields that the resource can't manage, such as `["Config.Port"]`. See [objects](#objects-with-a-member-that-the-resource-cant-manage)                                                                                                                                        |
 | `secrets`                                            | Which values are secrets that the blueprint doesn't mark, such as `{ "AuthToken": true }`. See [secrets](#secrets)                                                                                                                                                                        |
 | `documents`                                          | For AWS, the JSON inputs in which the service accepts any JSON, with the evidence. See [JSON](#json-without-a-known-shape)                                                                                                                                                                |
+| `unordered`                                          | For AWS, the lists whose order has no meaning to the service, with the evidence. See [lists](#lists-without-an-order)                                                                                                                                                                     |
 | `sendValues`                                         | For AWS, a fixed value for an option that no field has, such as `force` of `DeleteService`. See [fixed values](#fixed-values-in-a-request)                                                                                                                                                |
 | `applyImmediately`                                   | For AWS, whether a change is made at once (`true`) or can wait for the maintenance window (`false`), if a call has a param such as `ApplyImmediately`                                                                                                                                     |
 | `tags`                                               | For AWS, how to change the tags, as [below](#tags-of-aws-resources). `false` leaves them out of the resource                                                                                                                                                                              |
@@ -226,6 +227,20 @@ So codegen asks about each of these inputs. If the service accepts any JSON, say
 ```
 
 Otherwise, leave it out with [`omitFields`](#objects-with-a-member-that-the-resource-cant-manage). Only a member of an object can be left out. If the resource needs the value, write the resource by hand, or have the shape added to the blueprint.
+
+## Lists without an order
+
+Some services return a list in an order of their own. For example, RDS returns the subnets of a subnet group in another order than the request had. Deploy compares lists in order, so each deploy would take that for a change. If the order has no meaning to the service, say in `unordered` how you know that:
+
+```json
+"unordered": {
+  "Subnets": "A subnet group is a set of subnets. RDS returned them in the reverse order of their IDs, whatever order the request had."
+}
+```
+
+Name a list inside an object as `VpcConfig.SubnetIds`. If the read has the same entries as the config, each the same number of times, deploy finds no change. Otherwise it compares the list as the service returned it. Each request still sends the list in the order of the config, and a new order in the config leads to an update.
+
+Evidence that the service returns another order isn't enough, because the order can still have a meaning, such as a priority. Deploy would then no longer notice that someone else changed the order. Codegen accepts only an AWS input that a read returns and that an update can change. It refuses a list inside another list or a map.
 
 ## Objects with a member that the resource can't manage
 
