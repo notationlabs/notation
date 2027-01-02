@@ -1,0 +1,12 @@
+{
+  "blueprint": "aws/codedeploy/on-premises-instance",
+  "level": "untested",
+  "deletes": false,
+  "createCall": "RegisterOnPremisesInstance",
+  "deletedWhenSet": "deregisterTime",
+  "tags": false,
+  "fields": {
+    "iamSessionArn": { "external": true },
+    "iamUserArn": { "external": true }
+  }
+}

@@ -84,8 +84,6 @@ const refused: Record<string, string> = {
  *   doesn't allow, usually `null`.
  */
 const typeErrors: Record<string, string[]> = {
-  // The provider package exports the client as `dynamoDbClient`.
-  "aws/dynamodb/table": ["TS2724 "],
   // `ECRRepository` is always in the registry of the account that deploys.
   "aws/ecr/lifecycle-policy": ["TS2339 Property 'RegistryId' does not exist"],
   "aws/ecr/repository-policy": ["TS2339 Property 'RegistryId' does not exist"],
