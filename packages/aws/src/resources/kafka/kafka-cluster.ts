@@ -24,7 +24,7 @@ import {
   tagsOfMap,
   type Tags,
 } from "src/resources/utils/tags";
-import { keepContext, waiting } from "src/resources/utils/wait";
+import { keepContext, waitingLong } from "src/resources/utils/wait";
 import { kafkaClient } from "./client";
 import {
   checkCluster,
@@ -420,7 +420,7 @@ export const KafkaCluster = kafkaClusterSchema.defineOperations({
           throw mapToStandardError(error);
         }
         // MSK makes one update at a time.
-        throw waiting(
+        throw waitingLong(
           `MSK to update ${name} of the cluster ${live.ClusterName}`,
           context,
           { made: [...made, name], operation },
@@ -451,14 +451,14 @@ export const KafkaCluster = kafkaClusterSchema.defineOperations({
             `MSK accepted the delete of the cluster ${live.ClusterName}, but the cluster has the state ${live.State}. Check it in the MSK console before you try again.`,
           );
         }
-        throw waiting(
+        throw waitingLong(
           `MSK to delete the cluster ${live.ClusterName}`,
           context,
           { deletedAt },
         );
       }
       if (live.State === "CREATING" || live.State === "UPDATING") {
-        throw waiting(
+        throw waitingLong(
           `the cluster ${live.ClusterName}, which is ${live.State}`,
           context,
         );
@@ -471,9 +471,13 @@ export const KafkaCluster = kafkaClusterSchema.defineOperations({
         if (known?.kind === "not found") return;
         throw mapToStandardError(error, { known });
       }
-      throw waiting(`MSK to delete the cluster ${live.ClusterName}`, context, {
-        deletedAt: waits,
-      });
+      throw waitingLong(
+        `MSK to delete the cluster ${live.ClusterName}`,
+        context,
+        {
+          deletedAt: waits,
+        },
+      );
     }),
 
   rejectChange: (previous, desired, { replace }) => {
@@ -971,5 +975,5 @@ async function checkOperation(
       `MSK reports ${info.OperationState} for the operation ${info.OperationType}. ${[ErrorCode, ErrorString].filter(Boolean).join(": ")} Fix the cause, then deploy again.`,
     );
   }
-  throw waiting(`MSK to finish ${info.OperationType}`, context);
+  throw waitingLong(`MSK to finish ${info.OperationType}`, context);
 }

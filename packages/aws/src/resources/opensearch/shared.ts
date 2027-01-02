@@ -1,34 +1,14 @@
 import {
   isPlainObject,
   isUnknownAfterApply,
-  ResourceOperationPendingError,
   type ResourceOperationContext,
 } from "@notation/resource";
 import { settingsToSend } from "src/resources/utils/settings";
-import { waiting } from "src/resources/utils/wait";
 
 export type Context = ResourceOperationContext | undefined;
 
 /** How often a resource can look unchanged after the call that changes it. */
 export const STALE_READS = 3;
-
-/**
- * Like `waiting`, but waits longer after the first ten attempts, because a
- * change of a domain can take more than half an hour.
- */
-export function waitingLong(
-  reason: string,
-  context: Context,
-  done: ResourceOperationContext = {},
-): ResourceOperationPendingError {
-  const error = waiting(reason, context, done);
-  return Number(context?.waits ?? 0) < 10
-    ? error
-    : new ResourceOperationPendingError(error.message, {
-        retryAfterMs: 180_000,
-        callbackContext: error.callbackContext,
-      });
-}
 
 /** How many waits have passed since the one whose number `name` has. */
 export const waitsSince = (context: Context, name: string) =>

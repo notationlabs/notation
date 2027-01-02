@@ -18,6 +18,8 @@ export async function shortWaits(original: () => Promise<unknown>) {
     ...wait,
     waiting: (...args: Parameters<typeof wait.waiting>) =>
       short(wait.waiting(...args)),
+    waitingLong: (...args: Parameters<typeof wait.waitingLong>) =>
+      short(wait.waitingLong(...args)),
     checkState: (...args: Parameters<typeof wait.checkState>) => {
       try {
         wait.checkState(...args);
