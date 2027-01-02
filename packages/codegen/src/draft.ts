@@ -5828,7 +5828,7 @@ function resourceModule(
         : "") +
       (spec?.acceptCreateRace ? createRace(context, spec, params) : "") +
       (spec?.key ? renameRisk(blueprint) : "") +
-      lostSettings(operations, params, spec.fields),
+      lostSettings(operations, params, spec?.fields ?? {}),
     77,
   )
     .map((line) => ` * ${line}`)
