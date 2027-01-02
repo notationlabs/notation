@@ -13,7 +13,11 @@
     },
     "TransitGatewayId": {
       "external": true
+    },
+    "Options": {
+      "writeOnly": true,
+      "rejectClear": "AWS does not document how to reset the options. Set each option to the value that you want instead."
     }
   },
-  "omitFields": ["Options"]
+  "omitFields": ["Options.DynamicRouting"]
 }

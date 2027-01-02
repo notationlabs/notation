@@ -1,7 +1,7 @@
 {
   "blueprint": "aws/ec2/snapshot",
   "level": "untested",
-  "updateCalls": ["ModifySnapshotAttribute"],
+  "updateCalls": [],
   "deletes": "backup",
   "createCall": "CreateSnapshot",
   "omitRequests": ["DryRun", "OwnerIds", "RestorableByUserIds"],

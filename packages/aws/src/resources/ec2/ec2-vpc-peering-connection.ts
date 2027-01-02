@@ -4,10 +4,8 @@ import { resource, ResourceNotFoundError } from "@notation/resource";
 import { matchError } from "@notation/blueprints-core";
 import type {
   CreateVpcPeeringConnectionInput,
-  ModifyVpcPeeringConnectionOptionsInput,
   DescribeVpcPeeringConnectionsOutput,
 } from "@notation/blueprints-aws-ec2";
-import { optionalPackage } from "src/resources/utils/optional-package";
 import {
   mapToStandardCreateError,
   mapToStandardError,
@@ -15,7 +13,6 @@ import {
 import { ec2Client } from "src/resources/ec2/client";
 import { keepContext, waiting } from "src/resources/utils/wait";
 import { findEntry } from "src/resources/utils/find-entry";
-import { withoutOutputs } from "src/resources/utils/without-outputs";
 import {
   replaceTags,
   tagList,
@@ -23,22 +20,12 @@ import {
   tagsOfList,
 } from "src/resources/utils/tags";
 
-const values = (
-  await optionalPackage(
-    "ec2",
-    () => import("@notation/blueprints-aws-ec2/vpc-peering-connection"),
-  )
-).values;
-
 export type EC2VpcPeeringConnectionKey = {
   VpcPeeringConnectionId: string;
 };
 
 export type EC2VpcPeeringConnectionCreateParams = {
   PeerRegion?: string;
-  RequesterPeeringConnectionOptions: v.InferOutput<
-    (typeof ec2VpcPeeringConnectionItems)["RequesterPeeringConnectionOptions"]["value"]
-  >;
   VpcId: string;
   PeerVpcId?: string;
   PeerOwnerId?: string;
@@ -46,9 +33,6 @@ export type EC2VpcPeeringConnectionCreateParams = {
 };
 
 export type EC2VpcPeeringConnectionUpdateParams = {
-  RequesterPeeringConnectionOptions: v.InferOutput<
-    (typeof ec2VpcPeeringConnectionItems)["RequesterPeeringConnectionOptions"]["value"]
-  >;
   Tags?: Record<string, string>;
 };
 
@@ -82,38 +66,6 @@ const ec2VpcPeeringConnectionItems = {
     presence: "optional",
     immutable: true,
     value: v.string(),
-  },
-  /** The VPC peering connection options to apply to the requester VPC. */
-  RequesterPeeringConnectionOptions: {
-    propertyType: "param",
-    presence: "required",
-    value: v.pipe(
-      v.any(),
-      v.check(
-        (value) => value?.["AllowDnsResolutionFromRemoteVpc"] === undefined,
-        "This resource doesn't support AllowDnsResolutionFromRemoteVpc",
-      ),
-      v.check(
-        (value) =>
-          value?.["AllowEgressFromLocalClassicLinkToRemoteVpc"] === undefined,
-        "This resource doesn't support AllowEgressFromLocalClassicLinkToRemoteVpc",
-      ),
-      v.check(
-        (value) =>
-          value?.["AllowEgressFromLocalVpcToRemoteClassicLink"] === undefined,
-        "This resource doesn't support AllowEgressFromLocalVpcToRemoteClassicLink",
-      ),
-      v.object({
-        /** Specifies whether you allow multipath resilience for the requester VPC. */
-        AllowMultipathResilience: v.optional(v.boolean()),
-        /** The multipath resilience mode. */
-        MultipathResilienceMode: v.optional(
-          v.picklist(
-            values["RequesterPeeringConnectionOptions.MultipathResilienceMode"],
-          ),
-        ),
-      }),
-    ),
   },
   /** The ID of the requester VPC. */
   VpcId: {
@@ -153,19 +105,10 @@ const createRequest = (
   params: EC2VpcPeeringConnectionCreateParams,
 ): CreateVpcPeeringConnectionInput => ({
   PeerRegion: params.PeerRegion,
-  RequesterPeeringConnectionOptions: params.RequesterPeeringConnectionOptions,
   VpcId: params.VpcId,
   PeerVpcId: params.PeerVpcId,
   PeerOwnerId: params.PeerOwnerId,
   TagSpecifications: tagSpecifications(params.Tags, "vpc-peering-connection"),
-});
-
-const updateRequest = (
-  key: EC2VpcPeeringConnectionKey,
-  params: EC2VpcPeeringConnectionUpdateParams,
-): ModifyVpcPeeringConnectionOptionsInput => ({
-  RequesterPeeringConnectionOptions: params.RequesterPeeringConnectionOptions,
-  VpcPeeringConnectionId: key.VpcPeeringConnectionId,
 });
 
 const readRequest = (key: EC2VpcPeeringConnectionKey) => ({});
@@ -178,16 +121,7 @@ const readParams = (
   output: NonNullable<
     DescribeVpcPeeringConnectionsOutput["VpcPeeringConnections"]
   >[number],
-) => ({
-  RequesterPeeringConnectionOptions: withoutOutputs(
-    output.RequesterVpcInfo?.PeeringOptions,
-    [
-      "AllowDnsResolutionFromRemoteVpc",
-      "AllowEgressFromLocalClassicLinkToRemoteVpc",
-      "AllowEgressFromLocalVpcToRemoteClassicLink",
-    ],
-  ),
-});
+) => ({});
 
 const readOutput = async (key: EC2VpcPeeringConnectionKey) => {
   let output:
@@ -205,7 +139,10 @@ const readOutput = async (key: EC2VpcPeeringConnectionKey) => {
         });
         return {
           entries: page.VpcPeeringConnections?.filter(
-            (entry) => !["deleted"].includes(String(entry.Status?.Code)),
+            (entry) =>
+              !["deleted", "rejected", "failed", "expired"].includes(
+                String(entry.Status?.Code),
+              ),
           ),
           next: page.NextToken,
         };
@@ -271,15 +208,6 @@ export const EC2VpcPeeringConnection = ec2VpcPeeringConnection
 
     update: async (key, patch, params) => {
       const ec2 = ec2Client();
-      if (Object.keys(patch).some((name) => name !== "Tags")) {
-        try {
-          await ec2.modifyVpcPeeringConnectionOptions(
-            updateRequest(key, params),
-          );
-        } catch (error) {
-          throw mapToStandardError(error);
-        }
-      }
       if (!("Tags" in patch)) return;
       const output = await readOutput(key);
       const target = key.VpcPeeringConnectionId;

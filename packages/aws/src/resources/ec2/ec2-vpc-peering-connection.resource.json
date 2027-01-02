@@ -2,14 +2,12 @@
   "blueprint": "aws/ec2/vpc-peering-connection",
   "level": "untested",
   "deletes": false,
-  "omitRequests": [
-    "DryRun",
-    "AccepterPeeringConnectionOptions",
-    "VpcPeeringConnectionIds"
-  ],
+  "omitRequests": ["DryRun", "VpcPeeringConnectionIds"],
   "deleteCall": "DeleteVpcPeeringConnection",
-  "updateCalls": ["ModifyVpcPeeringConnectionOptions"],
-  "deletedStates": { "Status.Code": ["deleted"] },
+  "updateCalls": [],
+  "deletedStates": {
+    "Status.Code": ["deleted", "rejected", "failed", "expired"]
+  },
   "waitForDelete": true,
   "fields": {
     "VpcId": {
@@ -17,14 +15,7 @@
     },
     "PeerVpcId": {
       "external": true
-    },
-    "RequesterPeeringConnectionOptions": {
-      "required": true
     }
   },
-  "omitFields": [
-    "RequesterPeeringConnectionOptions.AllowDnsResolutionFromRemoteVpc",
-    "RequesterPeeringConnectionOptions.AllowEgressFromLocalClassicLinkToRemoteVpc",
-    "RequesterPeeringConnectionOptions.AllowEgressFromLocalVpcToRemoteClassicLink"
-  ]
+  "omitFields": ["RequesterPeeringConnectionOptions"]
 }
